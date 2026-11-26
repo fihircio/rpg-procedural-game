@@ -139,6 +139,14 @@ export function calculateDayNumber(elapsedSec: number): number {
   return 1 + Math.floor(elapsedSec / 60);
 }
 
+export const LEAP_COOLDOWN = 3.6;
+export const LEAP_DURATION = 0.42;
+export const LEAP_DISTANCE = 230;
+export const LEAP_AOE_RADIUS = 135;
+export const LEAP_STUN_BASE = 1.2;
+export const NEST_RADIUS = 180;
+export const NEST_MAX_FOOD = 200;
+
 export function getBiomeDisplayName(id: BiomeId): string {
   switch (id) {
     case 'canopy':
@@ -149,6 +157,8 @@ export function getBiomeDisplayName(id: BiomeId): string {
       return 'Overgrown Ruins';
     case 'caldera':
       return 'Thermal Caldera';
+    case 'glacier':
+      return 'Frozen Glacier';
   }
 }
 
@@ -203,6 +213,9 @@ export function pickBiomeWeather(biome: BiomeId, roll: number): WeatherKind {
     case 'fernglade':
       // Misty fernglade strongly favors dense fog
       return roll < 0.72 ? 'dense_fog' : 'acid_rain';
+    case 'glacier':
+      // Frozen glacier favors dense biting fog and occasional freezing acid drizzle
+      return roll < 0.82 ? 'dense_fog' : 'acid_rain';
     case 'canopy':
     default:
       // Emerald canopy has balanced fog and occasional acid rain

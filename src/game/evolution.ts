@@ -2,7 +2,15 @@ import { EGG_HATCH_TIME, MAX_BROOD_TOTAL, SLASH_RANGE } from './rules';
 
 export type CrestStyle = 'swept' | 'crown' | 'razor' | 'spire';
 export type ClawStyle = 'triple' | 'scythe' | 'crusher';
-export type EvolutionUpgradeId = 'broodSpeed' | 'broodDps' | 'broodCap' | 'bodyGrowth';
+export type EvolutionUpgradeId =
+  | 'broodSpeed'
+  | 'broodDps'
+  | 'broodCap'
+  | 'bodyGrowth'
+  | 'thermalOverdrive'
+  | 'glacierLeap'
+  | 'spikedCarapace'
+  | 'broodVariant';
 
 export interface CharacterFeatures {
   dorsalSpines: boolean;
@@ -28,6 +36,10 @@ export interface EvolutionState {
   broodDps: number;
   broodCap: number;
   bodyGrowth: number;
+  thermalOverdrive: number;
+  glacierLeap: number;
+  spikedCarapace: number;
+  broodVariant: number;
 }
 
 export interface EvolutionUpgradeDef {
@@ -51,6 +63,7 @@ export interface ComputedBroodStats {
   lifeSec: number;
   maxBrood: number;
   eggHatchTime: number;
+  hasSpitters: boolean;
 }
 
 export interface ComputedMatriarchStats {
@@ -60,6 +73,12 @@ export interface ComputedMatriarchStats {
   slashRangeBonus: number;
   slashRangeTotal: number;
   radiusMultiplier: number;
+  thermalRangeTotal: number;
+  thermalConeMultiplier: number;
+  puddleChance: number;
+  leapUnlocked: boolean;
+  leapStunSec: number;
+  reflectRatio: number;
 }
 
 export interface AppearancePreset {
@@ -153,6 +172,46 @@ export const EVOLUTION_UPGRADES: EvolutionUpgradeDef[] = [
     costStep: 14,
     formatStat: (lvl) => `+${lvl * 8}% Body · +${lvl * 15} HP · +${lvl * 6} Claw`,
   },
+  {
+    id: 'thermalOverdrive',
+    name: 'Thermal Overdrive',
+    category: 'Matriarch',
+    description: 'Expands fire/acid breath cone, extends reach, and leaves burning caustic scorch puddles.',
+    maxLevel: 3,
+    baseCost: 26,
+    costStep: 16,
+    formatStat: (lvl) => `+${lvl * 25}% Cone · +${lvl * 45}px Range · Caustic Puddles`,
+  },
+  {
+    id: 'glacierLeap',
+    name: 'Glacier Leap / Pounce',
+    category: 'Matriarch',
+    description: 'Unlocks a soaring bound (Q or Space) that leaps over obstacles and stuns foes with a frost shockwave.',
+    maxLevel: 3,
+    baseCost: 24,
+    costStep: 16,
+    formatStat: (lvl) => (lvl === 0 ? 'Locked' : `Bound Leap · ${(1.2 + lvl * 0.4).toFixed(1)}s Frost Stun`),
+  },
+  {
+    id: 'spikedCarapace',
+    name: 'Spiked Carapace',
+    category: 'Matriarch',
+    description: 'Fortifies dorsal exoskeleton to reflect melee damage directly back at attacking beasts.',
+    maxLevel: 3,
+    baseCost: 25,
+    costStep: 16,
+    formatStat: (lvl) => `${lvl * 35}% Melee Damage Reflected`,
+  },
+  {
+    id: 'broodVariant',
+    name: 'Brood Specialization',
+    category: 'Brood',
+    description: 'Mutates brood clutches to spawn Mini Acid Spitters alongside razor-claw Skirmishers.',
+    maxLevel: 2,
+    baseCost: 30,
+    costStep: 20,
+    formatStat: (lvl) => (lvl === 0 ? 'Skirmishers Only' : 'Mini Acid Spitters Unlocked'),
+  },
 ];
 
 export function createDefaultAppearance(): CharacterAppearance {
@@ -220,6 +279,10 @@ export function createInitialEvolutionState(): EvolutionState {
     broodDps: 0,
     broodCap: 0,
     bodyGrowth: 0,
+    thermalOverdrive: 0,
+    glacierLeap: 0,
+    spikedCarapace: 0,
+    broodVariant: 0,
   };
 }
 
@@ -271,6 +334,7 @@ export function computeBroodStats(state: EvolutionState): ComputedBroodStats {
   const lifeSec = 45 + state.broodDps * 7;
   const maxBrood = MAX_BROOD_TOTAL + state.broodCap;
   const eggHatchTime = Math.max(1.8, EGG_HATCH_TIME - state.broodCap * 0.35);
+  const hasSpitters = state.broodVariant > 0;
 
   return {
     followSpeed,
@@ -282,6 +346,7 @@ export function computeBroodStats(state: EvolutionState): ComputedBroodStats {
     lifeSec,
     maxBrood,
     eggHatchTime,
+    hasSpitters,
   };
 }
 
@@ -294,6 +359,12 @@ export function computeMatriarchStats(
   const maxHpBonus = state.bodyGrowth * 15;
   const slashDamageBonus = state.bodyGrowth * 6;
   const slashRangeBonus = state.bodyGrowth * 8 + Math.max(0, (appearance.bodyScale - 1) * 18);
+  const thermalRangeTotal = 235 + state.thermalOverdrive * 45;
+  const thermalConeMultiplier = 1 + state.thermalOverdrive * 0.25;
+  const puddleChance = state.thermalOverdrive * 0.35;
+  const leapUnlocked = state.glacierLeap > 0;
+  const leapStunSec = 1.2 + state.glacierLeap * 0.4;
+  const reflectRatio = state.spikedCarapace * 0.35;
 
   return {
     scaleMultiplier,
@@ -302,5 +373,11 @@ export function computeMatriarchStats(
     slashRangeBonus,
     slashRangeTotal: Math.round(SLASH_RANGE + slashRangeBonus),
     radiusMultiplier: 1 + state.bodyGrowth * 0.06,
+    thermalRangeTotal,
+    thermalConeMultiplier,
+    puddleChance,
+    leapUnlocked,
+    leapStunSec,
+    reflectRatio,
   };
 }

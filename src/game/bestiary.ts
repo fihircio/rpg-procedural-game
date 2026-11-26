@@ -65,6 +65,28 @@ export const BESTIARY_ENTRIES: BestiaryEntry[] = [
     tactics: 'When a crimson pulse ring forms around the cluster, strafe out of its firing lane or burst it down before the radial thorn volley fires.',
     accentColor: '#f43f5e',
   },
+  {
+    kind: 'hunter',
+    name: 'Expedition Tracker',
+    classification: 'Armed Recon Squad',
+    habitat: 'High Threat Sectors · Scent Trails',
+    threatTier: 'Severe',
+    lore: 'Armored expedition reconnaissance operatives dispatched once high alert or scorched trails are detected. They track prey using wide amber searchlights and fire long-range tranquilizer darts and capture nets.',
+    weakness: 'Vulnerable to Glacier Leap pounces and flanking brood swarms outside their searchlight cone.',
+    tactics: 'Do not linger inside the searchlight beam. Flank swiftly or leap over obstacles to crush their defensive line before nets are deployed.',
+    accentColor: '#38bdf8',
+  },
+  {
+    kind: 'boss',
+    name: 'Apex Dreadgorgon',
+    classification: 'Colossal Rival Apex',
+    habitat: 'Ancient Landmark Ruins · Glacial Basins',
+    threatTier: 'CATASTROPHIC',
+    lore: 'A prime titan of an ancient prehistoric strain. Protected by impenetrable basalt carapace plates, it commands seismic shockwave stomps and volatile bio-mortar shell bombardments.',
+    weakness: 'Dorsal heat vents melt under concentrated Thermal Breath. Defeating it yields an Apex Mutation Core (+75 Biomass).',
+    tactics: 'Evade its red mortar target rings and ground shockwave stamps. Pounce with Glacier Leap during recovery beats and summon your full brood clutch to draw fire.',
+    accentColor: '#ec4899',
+  },
 ];
 
 export function createInitialBestiaryProgress(): BestiaryMap {
@@ -73,6 +95,8 @@ export function createInitialBestiaryProgress(): BestiaryMap {
     brute: { discovered: false, kills: 0, firstSeenAt: null },
     spitter: { discovered: false, kills: 0, firstSeenAt: null },
     vine: { discovered: false, kills: 0, firstSeenAt: null },
+    hunter: { discovered: false, kills: 0, firstSeenAt: null },
+    boss: { discovered: false, kills: 0, firstSeenAt: null },
   };
 }
 

@@ -2,17 +2,51 @@ import type { EvolutionState } from './evolution';
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
-export type BiomeId = 'canopy' | 'fernglade' | 'ruins' | 'caldera';
+export type BiomeId = 'canopy' | 'fernglade' | 'ruins' | 'caldera' | 'glacier';
 
 export type WeatherKind = 'clear' | 'acid_rain' | 'dense_fog';
 
-export type PropKind = 'tree' | 'fern' | 'boulder' | 'crate' | 'barricade';
+export type PropKind =
+  | 'tree'
+  | 'fern'
+  | 'boulder'
+  | 'crate'
+  | 'barricade'
+  | 'outpost'
+  | 'altar'
+  | 'acid_pool'
+  | 'ice_patch';
 
-export type PickupKind = 'berry' | 'tuber' | 'fruit' | 'nutrient';
+export type PickupKind = 'berry' | 'tuber' | 'fruit' | 'nutrient' | 'apex_core';
 
-export type EnemyKind = 'stalker' | 'brute' | 'spitter' | 'vine';
+export type EnemyKind = 'stalker' | 'brute' | 'spitter' | 'vine' | 'hunter' | 'boss';
 
-export type EnemyAIState = 'patrol' | 'approach' | 'orbit' | 'kite' | 'windup' | 'lunge' | 'recover' | 'ko';
+export type EnemyAIState =
+  | 'patrol'
+  | 'approach'
+  | 'orbit'
+  | 'kite'
+  | 'windup'
+  | 'lunge'
+  | 'recover'
+  | 'ko'
+  | 'charge'
+  | 'barrage';
+
+export interface NestState {
+  x: number;
+  y: number;
+  active: boolean;
+  foodBank: number;
+  maxFood: number;
+  radius: number;
+}
+
+export interface BossEntityRef {
+  name: string;
+  hp: number;
+  maxHp: number;
+}
 
 export interface WorldProp {
   id: number;
@@ -74,6 +108,12 @@ export interface PlayerState {
   squashX: number;
   squashY: number;
   hurtShake: number;
+  isLeaping: boolean;
+  leapTimer: number;
+  leapCooldown: number;
+  inNest: boolean;
+  inAltar: boolean;
+  inAcid: boolean;
 }
 
 export interface BroodEgg {
@@ -84,6 +124,7 @@ export interface BroodEgg {
   age: number;
   hatchTime: number;
   pulsePhase: number;
+  variant?: 'skirmisher' | 'spitter';
 }
 
 export interface Hatchling {
@@ -102,6 +143,8 @@ export interface Hatchling {
   hitFlash: number;
   life: number;
   maxLife: number;
+  variant: 'skirmisher' | 'spitter';
+  spitCooldown: number;
 }
 
 export interface Enemy {
@@ -130,6 +173,8 @@ export interface Enemy {
   koDuration: number;
   telegraphX: number;
   telegraphY: number;
+  stunTimer: number;
+  spotlightAngle?: number;
 }
 
 export interface Projectile {
@@ -142,7 +187,7 @@ export interface Projectile {
   damage: number;
   life: number;
   maxLife: number;
-  kind: 'spore' | 'thorn';
+  kind: 'spore' | 'thorn' | 'dart' | 'net' | 'mortar' | 'hatchling_acid';
   fromEnemy: boolean;
 }
 
@@ -171,12 +216,15 @@ export interface FloatingText {
   active: boolean;
   x: number;
   y: number;
+  vx: number;
   vy: number;
   text: string;
   color: string;
   life: number;
   maxLife: number;
   scale: number;
+  icon?: string;
+  source?: 'claw' | 'thermal' | 'brood' | 'reflect' | 'pounce' | 'heal' | 'alert';
 }
 
 export interface Particle {
@@ -260,6 +308,11 @@ export interface HudSnapshot {
   slashReadyRatio: number;
   eggReady: boolean;
   eggCooldownRatio: number;
+  leapReady: boolean;
+  leapCooldownRatio: number;
+  alertLevel: number;
+  nest: NestState | null;
+  boss: BossEntityRef | null;
   starving: boolean;
   muted: boolean;
 }

@@ -58,8 +58,9 @@ export function getBiomeAt(worldX: number, worldY: number, seed: number): BiomeI
   const n = fbm2D(worldX * 0.00055, worldY * 0.00055, seed + 503, 3);
   const heat = fbm2D(worldX * 0.00045 + 17.3, worldY * 0.00045 - 8.1, seed + 911, 2);
 
-  if (dist > 1750 && heat > 0.57) return 'caldera';
-  if (dist > 1050 && n > 0.58) return 'ruins';
+  if ((worldY < -900 && heat < 0.48) || (dist > 1700 && heat < 0.42)) return 'glacier';
+  if (dist > 1650 && heat > 0.57) return 'caldera';
+  if (dist > 1050 && n > 0.56) return 'ruins';
   if (n < 0.44) return 'fernglade';
   return 'canopy';
 }
@@ -89,6 +90,7 @@ export function generateChunk(
     if (biome === 'fernglade') color = '#2b593c';
     else if (biome === 'ruins') color = '#2d3733';
     else if (biome === 'caldera') color = '#2c2524';
+    else if (biome === 'glacier') color = '#173642';
     patches.push({
       x: px,
       y: py,
@@ -125,7 +127,22 @@ export function generateChunk(
 
     const roll = rng();
     let kind: PropKind = 'fern';
-    if (roll < 0.34 && density > 0.36) {
+
+    if (biome === 'glacier') {
+      if (roll < 0.26) {
+        kind = 'ice_patch';
+      } else if (roll < 0.44) {
+        kind = 'outpost';
+      } else if (roll < 0.65) {
+        kind = 'boulder';
+      } else {
+        kind = 'crate';
+      }
+    } else if (biome === 'ruins' && roll < 0.12 && candidates === 24) {
+      kind = 'altar';
+    } else if (biome === 'caldera' && roll < 0.24) {
+      kind = 'acid_pool';
+    } else if (roll < 0.34 && density > 0.36) {
       kind = 'tree';
     } else if (roll < 0.48) {
       kind = 'boulder';
@@ -161,6 +178,27 @@ export function generateChunk(
       height = 26;
       hp = 52;
       destructible = true;
+    } else if (kind === 'outpost') {
+      radius = 32;
+      height = 36;
+      hp = 68;
+      destructible = true;
+      solid = true;
+    } else if (kind === 'altar') {
+      radius = 28;
+      height = 34;
+      solid = true;
+      destructible = false;
+    } else if (kind === 'ice_patch') {
+      radius = 36 + rng() * 18;
+      height = 4;
+      solid = false;
+      destructible = false;
+    } else if (kind === 'acid_pool') {
+      radius = 32 + rng() * 16;
+      height = 4;
+      solid = false;
+      destructible = false;
     } else {
       radius = 18 + rng() * 10;
       height = 16;
