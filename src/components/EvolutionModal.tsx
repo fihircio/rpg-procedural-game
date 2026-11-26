@@ -1,0 +1,473 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  APPEARANCE_PRESETS,
+  CharacterAppearance,
+  CharacterFeatures,
+  ClawStyle,
+  computeBroodStats,
+  computeMatriarchStats,
+  CrestStyle,
+  EVOLUTION_UPGRADES,
+  EvolutionState,
+  EvolutionUpgradeId,
+  getUpgradeCost,
+} from '../game/evolution';
+import { renderCharacterPreview } from '../game/renderer';
+
+export type EvolutionTab = 'upgrades' | 'editor';
+
+interface EvolutionModalProps {
+  evolution: EvolutionState;
+  biomass: number;
+  appearance: CharacterAppearance;
+  initialTab?: EvolutionTab;
+  inActiveRun: boolean;
+  onUpgrade: (id: EvolutionUpgradeId) => void;
+  onChangeAppearance: (next: CharacterAppearance) => void;
+  onResetAppearance: () => void;
+  onClose: () => void;
+}
+
+const CREST_OPTIONS: { id: CrestStyle; label: string }[] = [
+  { id: 'swept', label: 'Swept' },
+  { id: 'crown', label: 'Crown' },
+  { id: 'razor', label: 'Razor' },
+  { id: 'spire', label: 'Spires' },
+];
+
+const CLAW_OPTIONS: { id: ClawStyle; label: string }[] = [
+  { id: 'triple', label: 'Talons' },
+  { id: 'scythe', label: 'Scythes' },
+  { id: 'crusher', label: 'Crushers' },
+];
+
+const FEATURE_OPTIONS: { key: keyof CharacterFeatures; label: string }[] = [
+  { key: 'dorsalSpines', label: 'Dorsal Spines' },
+  { key: 'shoulderPlates', label: 'Shoulder Plates' },
+  { key: 'wingFins', label: 'Glider Wing Fins' },
+  { key: 'tailBarb', label: 'Tail Stinger Barb' },
+  { key: 'mandibles', label: 'Twin Mandibles' },
+];
+
+export const EvolutionModal: React.FC<EvolutionModalProps> = ({
+  evolution,
+  biomass,
+  appearance,
+  initialTab = 'upgrades',
+  inActiveRun,
+  onUpgrade,
+  onChangeAppearance,
+  onResetAppearance,
+  onClose,
+}) => {
+  const [tab, setTab] = useState<EvolutionTab>(initialTab);
+  const previewRef = useRef<HTMLCanvasElement | null>(null);
+
+  const broodStats = computeBroodStats(evolution);
+  const matStats = computeMatriarchStats(evolution, appearance);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    const canvas = previewRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let stopped = false;
+    let timerId: number | null = null;
+    const startMs = performance.now();
+
+    const drawFrame = () => {
+      if (stopped) return;
+      const elapsed = (performance.now() - startMs) / 1000;
+      renderCharacterPreview(ctx, canvas.width, canvas.height, elapsed, evolution, appearance);
+      timerId = window.setTimeout(drawFrame, 130);
+    };
+
+    drawFrame();
+    return () => {
+      stopped = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [evolution, appearance]);
+
+  const toggleFeature = (key: keyof CharacterFeatures) => {
+    onChangeAppearance({
+      ...appearance,
+      features: {
+        ...appearance.features,
+        [key]: !appearance.features[key],
+      },
+    });
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center p-4 md:p-8 bg-[#040a07]/80"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="evolution-heading"
+    >
+      <div className="w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-xl bg-[#0c1813] border border-[#86efac]/25 p-6 md:p-7 shadow-[0_24px_64px_rgba(0,0,0,0.75)]">
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#223e30]">
+          <div>
+            <h2
+              id="evolution-heading"
+              className="font-display text-2xl md:text-3xl font-extrabold text-[#f0fdf4] tracking-tight"
+            >
+              Evolution
+            </h2>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#8bb59b] font-mono-tabular mt-0.5">
+              <span className="text-[#a3e635] font-semibold" data-testid="evolution-biomass">
+                Biomass {biomass}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>Brood {broodStats.dps} DPS</span>
+              <span aria-hidden="true">·</span>
+              <span>Scale {matStats.scaleMultiplier.toFixed(2)}x</span>
+              <span aria-hidden="true">·</span>
+              <span>Press V or Esc to Close</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-[#09120e] border border-[#223e30]" role="tablist" aria-label="Evolution sections">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'upgrades'}
+                onClick={() => setTab('upgrades')}
+                className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  tab === 'upgrades'
+                    ? 'bg-[#163126] text-[#f0fdf4]'
+                    : 'text-[#8bb59b] hover:text-[#e2f5ea]'
+                }`}
+              >
+                Brood & Body
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'editor'}
+                onClick={() => setTab('editor')}
+                className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  tab === 'editor'
+                    ? 'bg-[#163126] text-[#f0fdf4]'
+                    : 'text-[#8bb59b] hover:text-[#e2f5ea]'
+                }`}
+              >
+                Character Editor
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onClose();
+              }}
+              className="px-4 py-2 rounded-lg bg-[#142920] hover:bg-[#1d3a2d] text-[#e2f5ea] border border-[#2d5742] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+
+        {/* 2-Column Body: Live Creature Preview (Left) + Upgrades or Character Editor (Right) */}
+        <div className="grid grid-cols-1 lg:grid-cols-[270px_1fr] gap-6 pt-5 items-start">
+          {/* Left Column: Live Creature Specimen Preview */}
+          <div className="rounded-lg bg-[#09140f] border border-[#223e30] p-4 flex flex-col gap-3">
+            <canvas
+              ref={previewRef}
+              width={236}
+              height={236}
+              className="w-full aspect-square rounded-md block"
+              aria-label="Live character and hatchling preview"
+            />
+            <div className="space-y-1.5 text-xs font-mono-tabular text-[#a6cab4] pt-1 border-t border-[#1e372b]">
+              <div className="flex justify-between">
+                <span className="text-[#7ca68e]">Brood Chase</span>
+                <span>{broodStats.chaseSpeed} px/s</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#7ca68e]">Brood Output</span>
+                <span>{broodStats.dps} DPS</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#7ca68e]">Max Swarm</span>
+                <span>{broodStats.maxBrood} Allies</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#7ca68e]">Claw Reach</span>
+                <span>{matStats.slashRangeTotal} px</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Column */}
+          {tab === 'upgrades' ? (
+            <div className="flex flex-col gap-4">
+              {!inActiveRun && (
+                <div className="rounded-lg bg-[#10221a] border border-[#2b4f3d] px-4 py-3 text-xs text-[#b5d6c2]">
+                  Start a hunt to forage berries, shatter crates, and defeat fauna for Biomass to evolve your brood and body.
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {EVOLUTION_UPGRADES.map((def) => {
+                  const level = evolution[def.id];
+                  const cost = getUpgradeCost(def.id, level);
+                  const isMaxed = cost === null;
+                  const affordable = inActiveRun && cost !== null && biomass >= cost;
+
+                  return (
+                    <div
+                      key={def.id}
+                      className="rounded-lg bg-[#0f1f18] border border-[#223e30] p-4 flex flex-col justify-between gap-3"
+                    >
+                      <div>
+                        <div className="flex items-baseline justify-between gap-2">
+                          <h3 className="font-display text-base font-bold text-[#f0fdf4]">
+                            {def.name}
+                          </h3>
+                          <span className="font-mono-tabular text-xs text-[#67e8f9] shrink-0">
+                            Tier {level}/{def.maxLevel}
+                          </span>
+                        </div>
+                        <div className="text-xs text-[#7ca68e] mt-0.5">
+                          {def.category} Evolution · {def.formatStat(level)}
+                        </div>
+                        <p className="text-xs text-[#b5d6c2] leading-relaxed mt-2">
+                          {def.description}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#1e372b]">
+                        <span className="font-mono-tabular text-xs text-[#a3e635]">
+                          {isMaxed ? 'Fully Evolved' : `Cost ${cost} Biomass`}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={!affordable || isMaxed}
+                          data-testid={`evolve-${def.id}`}
+                          onClick={() => onUpgrade(def.id)}
+                          className={`px-4 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                            isMaxed
+                              ? 'bg-[#142920] text-[#6d917c] cursor-default'
+                              : affordable
+                                ? 'bg-[#22d3ee] hover:bg-[#67e8f9] text-[#051519] cursor-pointer'
+                                : 'bg-[#13251d] text-[#628471] cursor-not-allowed'
+                          }`}
+                        >
+                          {isMaxed ? 'Maxed' : 'Evolve'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-5">
+              {/* Proportions Sliders */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="block rounded-lg bg-[#0f1f18] border border-[#223e30] p-3.5">
+                  <div className="flex items-center justify-between text-xs mb-2">
+                    <span className="font-semibold text-[#e2f5ea]">Body Scale</span>
+                    <span className="font-mono-tabular text-[#67e8f9]">
+                      {appearance.bodyScale.toFixed(2)}x
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.85}
+                    max={1.45}
+                    step={0.05}
+                    value={appearance.bodyScale}
+                    onChange={(e) =>
+                      onChangeAppearance({
+                        ...appearance,
+                        bodyScale: parseFloat(e.target.value),
+                      })
+                    }
+                    className="w-full accent-[#22d3ee] cursor-pointer"
+                  />
+                </label>
+
+                <label className="block rounded-lg bg-[#0f1f18] border border-[#223e30] p-3.5">
+                  <div className="flex items-center justify-between text-xs mb-2">
+                    <span className="font-semibold text-[#e2f5ea]">Tail Length</span>
+                    <span className="font-mono-tabular text-[#67e8f9]">
+                      {appearance.tailScale.toFixed(2)}x
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.8}
+                    max={1.5}
+                    step={0.05}
+                    value={appearance.tailScale}
+                    onChange={(e) =>
+                      onChangeAppearance({
+                        ...appearance,
+                        tailScale: parseFloat(e.target.value),
+                      })
+                    }
+                    className="w-full accent-[#22d3ee] cursor-pointer"
+                  />
+                </label>
+              </div>
+
+              {/* Crest & Claw Morphology */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <div className="text-xs font-semibold text-[#8bb59b] mb-2">Crest Style</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {CREST_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChangeAppearance({ ...appearance, crestStyle: opt.id })}
+                        className={`px-3 py-2 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                          appearance.crestStyle === opt.id
+                            ? 'bg-[#152e23] border-[#67e8f9]/65 text-[#f0fdf4]'
+                            : 'bg-[#0f1f18] border-[#203c2e] text-[#9ec2ad] hover:text-[#e2f5ea]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-xs font-semibold text-[#8bb59b] mb-2">Claw Morphology</div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {CLAW_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChangeAppearance({ ...appearance, clawStyle: opt.id })}
+                        className={`px-2.5 py-2 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                          appearance.clawStyle === opt.id
+                            ? 'bg-[#152e23] border-[#67e8f9]/65 text-[#f0fdf4]'
+                            : 'bg-[#0f1f18] border-[#203c2e] text-[#9ec2ad] hover:text-[#e2f5ea]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Expandable Anatomical Features */}
+              <div>
+                <div className="text-xs font-semibold text-[#8bb59b] mb-2">Anatomical Features</div>
+                <div className="flex flex-wrap gap-2">
+                  {FEATURE_OPTIONS.map((feat) => {
+                    const active = appearance.features[feat.key];
+                    return (
+                      <button
+                        key={feat.key}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => toggleFeature(feat.key)}
+                        className={`px-3.5 py-2 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'bg-[#152e23] border-[#a3e635]/65 text-[#f0fdf4]'
+                            : 'bg-[#0f1f18] border-[#203c2e] text-[#8bb59b] hover:text-[#e2f5ea]'
+                        }`}
+                      >
+                        {active ? `✓ ${feat.label}` : feat.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Pigment Presets & Color Pickers */}
+              <div className="flex flex-col gap-3 pt-2 border-t border-[#223e30]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#8bb59b]">Pigment Presets</span>
+                  <button
+                    type="button"
+                    onClick={onResetAppearance}
+                    className="text-xs font-semibold text-[#8bb59b] hover:text-[#f0fdf4] transition-colors cursor-pointer"
+                  >
+                    Reset Default
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {APPEARANCE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() =>
+                        onChangeAppearance({
+                          ...appearance,
+                          carapaceColor: preset.carapaceColor,
+                          accentColor: preset.accentColor,
+                          glowColor: preset.glowColor,
+                        })
+                      }
+                      className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-[#0f1f18] hover:bg-[#152e23] border border-[#223e30] text-xs text-[#d2e7da] cursor-pointer transition-colors whitespace-nowrap"
+                    >
+                      <span
+                        className="w-3 h-3 rounded-sm border border-black/40 shrink-0"
+                        style={{ backgroundColor: preset.accentColor }}
+                        aria-hidden="true"
+                      />
+                      {preset.name}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-3 gap-3 pt-1">
+                  <label className="flex items-center justify-between gap-2 rounded-md bg-[#0f1f18] border border-[#223e30] px-3 py-2 text-xs text-[#d2e7da] cursor-pointer">
+                    <span>Carapace</span>
+                    <input
+                      type="color"
+                      value={appearance.carapaceColor}
+                      onChange={(e) =>
+                        onChangeAppearance({ ...appearance, carapaceColor: e.target.value })
+                      }
+                      className="w-7 h-6 bg-transparent border-0 cursor-pointer"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 rounded-md bg-[#0f1f18] border border-[#223e30] px-3 py-2 text-xs text-[#d2e7da] cursor-pointer">
+                    <span>Crest</span>
+                    <input
+                      type="color"
+                      value={appearance.accentColor}
+                      onChange={(e) =>
+                        onChangeAppearance({ ...appearance, accentColor: e.target.value })
+                      }
+                      className="w-7 h-6 bg-transparent border-0 cursor-pointer"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 rounded-md bg-[#0f1f18] border border-[#223e30] px-3 py-2 text-xs text-[#d2e7da] cursor-pointer">
+                    <span>Eyes & Glow</span>
+                    <input
+                      type="color"
+                      value={appearance.glowColor}
+                      onChange={(e) =>
+                        onChangeAppearance({ ...appearance, glowColor: e.target.value })
+                      }
+                      className="w-7 h-6 bg-transparent border-0 cursor-pointer"
+                    />
+                  </label>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

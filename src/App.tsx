@@ -1,0 +1,308 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { BestiaryModal } from './components/BestiaryModal';
+import { EvolutionModal, EvolutionTab } from './components/EvolutionModal';
+import { GameHud } from './components/GameHud';
+import { StatusModal } from './components/StatusModal';
+import { TitleOverlay } from './components/TitleOverlay';
+import {
+  BESTIARY_ENTRIES,
+  BestiaryEntry,
+  BestiaryMap,
+  createInitialBestiaryProgress,
+} from './game/bestiary';
+import { GameEngine } from './game/engine';
+import {
+  CharacterAppearance,
+  createDefaultAppearance,
+  createInitialEvolutionState,
+  EvolutionState,
+  EvolutionUpgradeId,
+} from './game/evolution';
+import { GamePhase, HudSnapshot, RunSummary } from './game/types';
+
+const INITIAL_EVOLUTION = createInitialEvolutionState();
+
+const INITIAL_HUD: HudSnapshot = {
+  phase: 'title',
+  hp: 100,
+  maxHp: 100,
+  ghostHp: 100,
+  hunger: 100,
+  maxHunger: 100,
+  thermal: 100,
+  maxThermal: 100,
+  score: 0,
+  bestScore: 0,
+  day: 1,
+  biomeId: 'canopy',
+  biomeName: 'Emerald Canopy',
+  weatherKind: 'clear',
+  weatherLabel: 'Clear',
+  threatLevel: 1,
+  hatchlingCount: 0,
+  eggCount: 0,
+  maxBrood: 5,
+  biomass: 0,
+  evolution: INITIAL_EVOLUTION,
+  bestiaryCount: 0,
+  bestiaryTotal: BESTIARY_ENTRIES.length,
+  kills: 0,
+  elapsedSec: 0,
+  seed: 482917,
+  slashReadyRatio: 1,
+  eggReady: true,
+  eggCooldownRatio: 1,
+  starving: false,
+  muted: false,
+};
+
+export default function App() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const minimapRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<GameEngine | null>(null);
+  const unlockTimerRef = useRef<number | null>(null);
+
+  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [phase, setPhase] = useState<GamePhase>('title');
+  const [summary, setSummary] = useState<RunSummary | null>(null);
+  const [bestiary, setBestiary] = useState<BestiaryMap>(() => createInitialBestiaryProgress());
+  const [bestiaryOpen, setBestiaryOpen] = useState(false);
+  const [recentUnlock, setRecentUnlock] = useState<BestiaryEntry | null>(null);
+
+  const [evolution, setEvolution] = useState<EvolutionState>(INITIAL_EVOLUTION);
+  const [biomass, setBiomass] = useState(0);
+  const [appearance, setAppearance] = useState<CharacterAppearance>(() => createDefaultAppearance());
+  const [evolutionOpen, setEvolutionOpen] = useState(false);
+  const [evolutionTab, setEvolutionTab] = useState<EvolutionTab>('upgrades');
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const engine = new GameEngine(canvas, {
+      onHudUpdate: (snapshot) => {
+        setHud(snapshot);
+      },
+      onPhaseChange: (nextPhase, runSummary) => {
+        setPhase(nextPhase);
+        if (runSummary) {
+          setSummary(runSummary);
+        }
+      },
+      onBestiaryChange: (nextBestiary) => {
+        setBestiary(nextBestiary);
+      },
+      onBestiaryUnlock: (entry) => {
+        setRecentUnlock(entry);
+        if (unlockTimerRef.current !== null) {
+          window.clearTimeout(unlockTimerRef.current);
+        }
+        unlockTimerRef.current = window.setTimeout(() => {
+          setRecentUnlock(null);
+          unlockTimerRef.current = null;
+        }, 3600);
+      },
+      onEvolutionChange: (nextEvo, nextBiomass) => {
+        setEvolution(nextEvo);
+        setBiomass(nextBiomass);
+      },
+      onAppearanceChange: (nextApp) => {
+        setAppearance(nextApp);
+      },
+    });
+    engineRef.current = engine;
+
+    const params = new URLSearchParams(window.location.search);
+    const weatherParam = params.get('weather');
+    if (weatherParam === 'acid_rain' || weatherParam === 'dense_fog') {
+      engine.setForcedWeather(weatherParam);
+    }
+    if (params.get('autostart') === '1') {
+      engine.startNewGame(false);
+    }
+    const biomassParam = Number(params.get('biomass'));
+    if (Number.isFinite(biomassParam) && biomassParam > 0) {
+      engine.grantBiomass(biomassParam);
+    }
+
+    engine.startLoop();
+
+    return () => {
+      if (unlockTimerRef.current !== null) {
+        window.clearTimeout(unlockTimerRef.current);
+      }
+      engine.destroy();
+      engineRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (engineRef.current) {
+      engineRef.current.setMinimapCanvas(phase === 'playing' ? minimapRef.current : null);
+    }
+  }, [phase]);
+
+  useEffect(() => {
+    engineRef.current?.setModalFrozen(bestiaryOpen || evolutionOpen);
+  }, [bestiaryOpen, evolutionOpen]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'KeyB') {
+        e.preventDefault();
+        setEvolutionOpen(false);
+        setBestiaryOpen((prev) => !prev);
+      } else if (e.code === 'KeyV') {
+        e.preventDefault();
+        setBestiaryOpen(false);
+        setEvolutionTab((prevTab) => (phase === 'title' ? 'editor' : prevTab));
+        setEvolutionOpen((prev) => !prev);
+      } else if (e.code === 'Escape' && (bestiaryOpen || evolutionOpen)) {
+        e.preventDefault();
+        setBestiaryOpen(false);
+        setEvolutionOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [bestiaryOpen, evolutionOpen, phase]);
+
+  const handleStart = useCallback(() => {
+    setBestiaryOpen(false);
+    setEvolutionOpen(false);
+    engineRef.current?.startNewGame(false);
+  }, []);
+
+  const handleNewSeedTitle = useCallback(() => {
+    engineRef.current?.randomizeSeedOnTitle();
+  }, []);
+
+  const handleNewSeedAndStart = useCallback(() => {
+    setBestiaryOpen(false);
+    setEvolutionOpen(false);
+    engineRef.current?.startNewGame(true);
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    engineRef.current?.toggleMute();
+  }, []);
+
+  const handleTogglePause = useCallback(() => {
+    engineRef.current?.togglePause();
+  }, []);
+
+  const handleRestart = useCallback(() => {
+    setBestiaryOpen(false);
+    setEvolutionOpen(false);
+    engineRef.current?.startNewGame(false);
+  }, []);
+
+  const handleTitle = useCallback(() => {
+    setBestiaryOpen(false);
+    setEvolutionOpen(false);
+    engineRef.current?.returnToTitle();
+  }, []);
+
+  const handleOpenBestiary = useCallback(() => {
+    setEvolutionOpen(false);
+    setBestiaryOpen(true);
+  }, []);
+
+  const handleCloseBestiary = useCallback(() => {
+    setBestiaryOpen(false);
+  }, []);
+
+  const handleOpenEvolution = useCallback((tab: EvolutionTab = 'upgrades') => {
+    setBestiaryOpen(false);
+    setEvolutionTab(tab);
+    setEvolutionOpen(true);
+  }, []);
+
+  const handleCloseEvolution = useCallback(() => {
+    setEvolutionOpen(false);
+  }, []);
+
+  const handleUpgradeEvolution = useCallback((id: EvolutionUpgradeId) => {
+    engineRef.current?.purchaseEvolutionUpgrade(id);
+  }, []);
+
+  const handleChangeAppearance = useCallback((next: CharacterAppearance) => {
+    engineRef.current?.setAppearance(next);
+  }, []);
+
+  const handleResetAppearance = useCallback(() => {
+    engineRef.current?.resetAppearance();
+  }, []);
+
+  const anyModalOpen = bestiaryOpen || evolutionOpen;
+
+  return (
+    <main className="relative w-full h-full overflow-hidden bg-[#09120e]">
+      <canvas
+        ref={canvasRef}
+        data-testid="game-canvas"
+        className="block w-full h-full cursor-crosshair touch-none"
+      />
+
+      {phase === 'title' && !anyModalOpen && (
+        <TitleOverlay
+          seed={hud.seed}
+          bestScore={hud.bestScore}
+          onStart={handleStart}
+          onNewSeed={handleNewSeedTitle}
+          onOpenBestiary={handleOpenBestiary}
+          onOpenCharacter={() => handleOpenEvolution('editor')}
+        />
+      )}
+
+      {phase === 'playing' && (
+        <GameHud
+          hud={hud}
+          minimapRef={minimapRef}
+          recentUnlock={recentUnlock}
+          onToggleMute={handleToggleMute}
+          onTogglePause={handleTogglePause}
+          onRestart={handleRestart}
+          onOpenBestiary={handleOpenBestiary}
+          onOpenEvolution={() => handleOpenEvolution('upgrades')}
+        />
+      )}
+
+      {(phase === 'paused' || phase === 'gameover') && !anyModalOpen && (
+        <StatusModal
+          phase={phase}
+          seed={hud.seed}
+          summary={summary}
+          onResume={handleTogglePause}
+          onRestart={handleRestart}
+          onNewSeed={handleNewSeedAndStart}
+          onTitle={handleTitle}
+          onOpenBestiary={handleOpenBestiary}
+          onOpenEvolution={() => handleOpenEvolution('upgrades')}
+        />
+      )}
+
+      {bestiaryOpen && (
+        <BestiaryModal
+          bestiary={bestiary}
+          initialKind={recentUnlock?.kind}
+          onClose={handleCloseBestiary}
+        />
+      )}
+
+      {evolutionOpen && (
+        <EvolutionModal
+          evolution={evolution}
+          biomass={biomass}
+          appearance={appearance}
+          initialTab={evolutionTab}
+          inActiveRun={phase === 'playing' || phase === 'paused'}
+          onUpgrade={handleUpgradeEvolution}
+          onChangeAppearance={handleChangeAppearance}
+          onResetAppearance={handleResetAppearance}
+          onClose={handleCloseEvolution}
+        />
+      )}
+    </main>
+  );
+}

@@ -1,0 +1,326 @@
+import React, { useState } from 'react';
+import {
+  BESTIARY_ENTRIES,
+  BestiaryEntry,
+  BestiaryMap,
+  countDiscoveredFauna,
+} from '../game/bestiary';
+import { EnemyKind } from '../game/types';
+
+interface BestiaryModalProps {
+  bestiary: BestiaryMap;
+  initialKind?: EnemyKind;
+  onClose: () => void;
+}
+
+const FaunaPortrait: React.FC<{ kind: EnemyKind; discovered: boolean }> = ({
+  kind,
+  discovered,
+}) => {
+  const silhouetteFill = '#0f2019';
+  const outline = '#060d0a';
+
+  return (
+    <svg
+      viewBox="0 0 120 120"
+      className="w-24 h-24 shrink-0 rounded-lg bg-[#09140f] border border-[#244334]"
+      aria-hidden="true"
+    >
+      <circle cx="60" cy="60" r="44" fill="rgba(134, 239, 172, 0.05)" />
+      {kind === 'stalker' && (
+        <g transform="translate(60, 62) rotate(-18)">
+          <path
+            d="M-16 -4 L-44 4 L-16 4 Z"
+            fill={discovered ? '#b45309' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.5"
+          />
+          <ellipse
+            cx="0"
+            cy="0"
+            rx="22"
+            ry="13"
+            fill={discovered ? '#d97706' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.5"
+          />
+          <path
+            d="M12 -9 L30 0 L12 9 Z"
+            fill={discovered ? '#fef08a' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.5"
+          />
+          {discovered && (
+            <>
+              <circle cx="17" cy="-3.5" r="2.2" fill="#ef4444" />
+              <circle cx="17" cy="3.5" r="2.2" fill="#ef4444" />
+            </>
+          )}
+        </g>
+      )}
+
+      {kind === 'brute' && (
+        <g transform="translate(58, 60)">
+          <ellipse
+            cx="0"
+            cy="0"
+            rx="28"
+            ry="25"
+            fill={discovered ? '#475569' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.8"
+          />
+          <ellipse
+            cx="4"
+            cy="-21"
+            rx="12"
+            ry="8"
+            transform="rotate(16 4 -21)"
+            fill={discovered ? '#94a3b8' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.4"
+          />
+          <ellipse
+            cx="4"
+            cy="21"
+            rx="12"
+            ry="8"
+            transform="rotate(-16 4 21)"
+            fill={discovered ? '#94a3b8' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.4"
+          />
+          <rect
+            x="16"
+            y="8"
+            width="22"
+            height="12"
+            rx="2"
+            fill={discovered ? '#cbd5e1' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.4"
+          />
+          {discovered && <rect x="13" y="-9" width="6" height="18" fill="#ef4444" />}
+        </g>
+      )}
+
+      {kind === 'spitter' && (
+        <g transform="translate(58, 60)">
+          <ellipse
+            cx="-2"
+            cy="0"
+            rx="24"
+            ry="19"
+            fill={discovered ? '#6b21a8' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.6"
+          />
+          <circle
+            cx="-7"
+            cy="-9"
+            r="7.5"
+            fill={discovered ? '#a3e635' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.2"
+          />
+          <circle
+            cx="-7"
+            cy="9"
+            r="7.5"
+            fill={discovered ? '#a3e635' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.2"
+          />
+          <circle
+            cx="15"
+            cy="0"
+            r="6.5"
+            fill={discovered ? '#d9f99d' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.2"
+          />
+        </g>
+      )}
+
+      {kind === 'vine' && (
+        <g transform="translate(60, 60)">
+          <polygon
+            points="32,0 11,11 16,28 -4,14 -24,26 -14,2 -30,-12 -8,-14 0,-32 10,-12"
+            fill={discovered ? '#166534' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.6"
+          />
+          <circle
+            cx="0"
+            cy="0"
+            r="9"
+            fill={discovered ? '#f43f5e' : '#182f25'}
+            stroke={outline}
+            strokeWidth="2"
+          />
+        </g>
+      )}
+
+      {!discovered && (
+        <text
+          x="60"
+          y="67"
+          textAnchor="middle"
+          fill="#4b755c"
+          fontFamily="'JetBrains Mono', monospace"
+          fontWeight="700"
+          fontSize="24"
+        >
+          ?
+        </text>
+      )}
+    </svg>
+  );
+};
+
+export const BestiaryModal: React.FC<BestiaryModalProps> = ({
+  bestiary,
+  initialKind,
+  onClose,
+}) => {
+  const firstDiscovered = BESTIARY_ENTRIES.find((e) => bestiary[e.kind]?.discovered)?.kind;
+  const [selectedKind, setSelectedKind] = useState<EnemyKind>(
+    initialKind ?? firstDiscovered ?? 'stalker'
+  );
+
+  const selectedEntry: BestiaryEntry =
+    BESTIARY_ENTRIES.find((e) => e.kind === selectedKind) ?? BESTIARY_ENTRIES[0];
+  const selectedProg = bestiary[selectedEntry.kind];
+  const discoveredCount = countDiscoveredFauna(bestiary);
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center p-4 md:p-8 bg-[#040a07]/80"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="bestiary-heading"
+    >
+      <div className="w-full max-w-3xl rounded-xl bg-[#0c1813] border border-[#86efac]/25 p-6 md:p-7 shadow-[0_24px_64px_rgba(0,0,0,0.75)]">
+        {/* Header */}
+        <div className="flex items-center justify-between gap-4 pb-4 border-b border-[#223e30]">
+          <div>
+            <h2
+              id="bestiary-heading"
+              className="font-display text-2xl md:text-3xl font-extrabold text-[#f0fdf4] tracking-tight"
+            >
+              Jungle Bestiary
+            </h2>
+            <p className="text-xs text-[#8bb59b] font-mono-tabular mt-0.5">
+              {discoveredCount} / {BESTIARY_ENTRIES.length} Fauna Catalogued · Press B or Esc to Close
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onClose();
+            }}
+            className="px-4 py-2 rounded-lg bg-[#142920] hover:bg-[#1d3a2d] text-[#e2f5ea] border border-[#2d5742] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+          >
+            Close
+          </button>
+        </div>
+
+        {/* 2-Column Selector + Detail Panel */}
+        <div className="grid grid-cols-1 md:grid-cols-[240px_1fr] gap-5 pt-5">
+          {/* Left Fauna List */}
+          <div className="flex flex-col gap-2" role="tablist" aria-label="Jungle fauna entries">
+            {BESTIARY_ENTRIES.map((entry) => {
+              const prog = bestiary[entry.kind];
+              const isSelected = entry.kind === selectedEntry.kind;
+              return (
+                <button
+                  key={entry.kind}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => setSelectedKind(entry.kind)}
+                  className={`w-full text-left px-3.5 py-2.5 rounded-lg border transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#152e23] border-[#67e8f9]/60 text-[#f0fdf4]'
+                      : 'bg-[#0f1f18] hover:bg-[#13271e] border-[#203c2e] text-[#b5d6c2]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-sm truncate">
+                      {prog.discovered ? entry.name : 'Uncharted Fauna'}
+                    </span>
+                    <span className="font-mono-tabular text-[11px] text-[#7ca68e] shrink-0">
+                      {prog.discovered ? `${prog.kills} slain` : 'Locked'}
+                    </span>
+                  </div>
+                  <div className="text-xs text-[#7ca68e] mt-0.5 truncate">
+                    {prog.discovered ? entry.classification : 'Encounter in the wilds'}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Right Entry Detail */}
+          <div className="rounded-lg bg-[#0f1f18] border border-[#223e30] p-5 flex flex-col justify-between gap-4">
+            {selectedProg.discovered ? (
+              <>
+                <div className="flex items-start gap-4">
+                  <FaunaPortrait kind={selectedEntry.kind} discovered={true} />
+                  <div className="min-w-0">
+                    <h3 className="font-display text-xl font-bold text-[#f0fdf4]">
+                      {selectedEntry.name}
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#9ec2ad] mt-1">
+                      <span>{selectedEntry.classification}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>Threat: {selectedEntry.threatTier}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-tabular text-[#67e8f9]">
+                        {selectedProg.kills} Slain
+                      </span>
+                    </div>
+                    <div className="text-xs text-[#7ca68e] mt-1.5">
+                      Habitat: {selectedEntry.habitat}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-3.5 text-sm leading-relaxed">
+                  <div>
+                    <div className="text-xs font-semibold uppercase tracking-wider text-[#8bb59b] mb-1">
+                      Field Lore
+                    </div>
+                    <p className="text-[#d2e7da]">{selectedEntry.lore}</p>
+                  </div>
+
+                  <div className="rounded-lg bg-[#132920] border border-[#2a4f3d] p-3.5">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-[#bef264] mb-1">
+                      Tactical Weakness
+                    </div>
+                    <p className="text-[#eef5f0] font-medium mb-2">{selectedEntry.weakness}</p>
+                    <p className="text-xs text-[#a8cbb6]">{selectedEntry.tactics}</p>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="flex flex-col items-center justify-center text-center py-8 px-4 gap-4">
+                <FaunaPortrait kind={selectedEntry.kind} discovered={false} />
+                <div>
+                  <h3 className="font-display text-lg font-bold text-[#c6dfd0]">
+                    Uncharted Jungle Fauna
+                  </h3>
+                  <p className="text-sm text-[#82a891] max-w-sm mt-1">
+                    Explore further from the clearing and survive rising threat levels to encounter
+                    this species and record its weaknesses.
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

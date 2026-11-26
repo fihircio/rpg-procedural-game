@@ -1,0 +1,244 @@
+import { BiomeId, WeatherKind } from './types';
+
+export const CHUNK_SIZE = 720;
+export const SPAWN_SAFE_RADIUS = 240;
+export const MAX_BROOD_TOTAL = 5;
+export const EGG_HUNGER_COST = 22;
+export const EGG_HATCH_TIME = 3.2;
+export const SLASH_COOLDOWN = 0.34;
+export const SLASH_RANGE = 112;
+export const SLASH_ARC_RAD = Math.PI * 0.88; // ~158 deg sweep
+export const THERMAL_RANGE = 235;
+export const THERMAL_HALF_ANGLE = 0.42; // ~48 deg total cone
+export const MAX_CONCURRENT_ATTACKERS = 3;
+
+export function clamp(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
+export function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+export function normalizeAngle(a: number): number {
+  let r = a;
+  while (r > Math.PI) r -= Math.PI * 2;
+  while (r < -Math.PI) r += Math.PI * 2;
+  return r;
+}
+
+export function lerpAngle(a: number, b: number, t: number): number {
+  const diff = normalizeAngle(b - a);
+  return normalizeAngle(a + diff * t);
+}
+
+export function distSq(ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  return dx * dx + dy * dy;
+}
+
+export interface SurvivalStepInput {
+  hp: number;
+  maxHp: number;
+  hunger: number;
+  maxHunger: number;
+  thermal: number;
+  maxThermal: number;
+  isMoving: boolean;
+  isBreathing: boolean;
+  dt: number;
+}
+
+export interface SurvivalStepOutput {
+  hp: number;
+  hunger: number;
+  thermal: number;
+  starving: boolean;
+  isBreathing: boolean;
+}
+
+/**
+ * Pure survival resource step:
+ * - Hunger drains slowly at rest, faster when moving, fastest when using Thermal Breath.
+ * - Hitting 0 hunger drains HP steadily.
+ * - Thermal energy drains while breathing and regenerates when idle/not breathing.
+ */
+export function stepSurvivalResources(input: SurvivalStepInput): SurvivalStepOutput {
+  const { maxHp, maxHunger, maxThermal, isMoving, dt } = input;
+  let { hp, hunger, thermal, isBreathing } = input;
+
+  if (isBreathing && thermal <= 0.5) {
+    isBreathing = false;
+  }
+
+  let hungerDrain = 0.95; // passive metabolism per sec
+  if (isMoving) hungerDrain += 0.65;
+  if (isBreathing) hungerDrain += 2.2;
+
+  hunger = clamp(hunger - hungerDrain * dt, 0, maxHunger);
+
+  const starving = hunger <= 0.01;
+  if (starving) {
+    hp = clamp(hp - 4.2 * dt, 0, maxHp);
+  }
+
+  if (isBreathing) {
+    thermal = clamp(thermal - 28 * dt, 0, maxThermal);
+    if (thermal <= 0) {
+      isBreathing = false;
+    }
+  } else {
+    const regenRate = hunger > 15 ? 16 : 8;
+    thermal = clamp(thermal + regenRate * dt, 0, maxThermal);
+  }
+
+  return {
+    hp,
+    hunger,
+    thermal,
+    starving,
+    isBreathing,
+  };
+}
+
+/**
+ * Checks whether a target circle (tx, ty, targetRadius) falls inside an attacker's
+ * forward cone/arc defined by origin (ox, oy), facingAngle, maxRange, and halfAngle.
+ */
+export function isTargetInCone(
+  ox: number,
+  oy: number,
+  facingAngle: number,
+  maxRange: number,
+  halfAngle: number,
+  tx: number,
+  ty: number,
+  targetRadius = 0
+): boolean {
+  const dx = tx - ox;
+  const dy = ty - oy;
+  const d = Math.hypot(dx, dy);
+  if (d > maxRange + targetRadius) return false;
+  if (d <= targetRadius * 0.8 + 12) return true; // point-blank hit
+  const angleToTarget = Math.atan2(dy, dx);
+  const diff = Math.abs(normalizeAngle(angleToTarget - facingAngle));
+  // Expand tolerance slightly by angular subtense of target radius
+  const angularSlack = Math.asin(clamp(targetRadius / Math.max(d, 1), 0, 0.85));
+  return diff <= halfAngle + angularSlack;
+}
+
+export function calculateThreatLevel(elapsedSec: number, distanceFromSpawn: number, kills: number): number {
+  const timeFactor = elapsedSec / 38;
+  const distFactor = distanceFromSpawn / 1400;
+  const killFactor = kills * 0.14;
+  return Math.max(1, Math.floor(1 + timeFactor + distFactor + killFactor));
+}
+
+export function calculateDayNumber(elapsedSec: number): number {
+  return 1 + Math.floor(elapsedSec / 60);
+}
+
+export function getBiomeDisplayName(id: BiomeId): string {
+  switch (id) {
+    case 'canopy':
+      return 'Emerald Canopy';
+    case 'fernglade':
+      return 'Sunlit Fernglade';
+    case 'ruins':
+      return 'Overgrown Ruins';
+    case 'caldera':
+      return 'Thermal Caldera';
+  }
+}
+
+export function resolveCircleObstaclePush(
+  px: number,
+  py: number,
+  pRadius: number,
+  ox: number,
+  oy: number,
+  oRadius: number
+): { x: number; y: number; collided: boolean } {
+  const dx = px - ox;
+  const dy = py - oy;
+  const minDist = pRadius + oRadius;
+  const d2 = dx * dx + dy * dy;
+  if (d2 >= minDist * minDist) {
+    return { x: px, y: py, collided: false };
+  }
+  const d = Math.sqrt(d2);
+  if (d < 0.0001) {
+    return { x: ox + minDist, y: oy, collided: true };
+  }
+  const overlap = minDist - d;
+  return {
+    x: px + (dx / d) * overlap,
+    y: py + (dy / d) * overlap,
+    collided: true,
+  };
+}
+
+export function canLayBroodEgg(
+  hunger: number,
+  activeEggs: number,
+  activeHatchlings: number,
+  cooldown: number,
+  maxBrood = MAX_BROOD_TOTAL
+): boolean {
+  if (cooldown > 0) return false;
+  if (hunger < EGG_HUNGER_COST + 4) return false; // prevent accidental suicide on egg lay
+  if (activeEggs + activeHatchlings >= maxBrood) return false;
+  return true;
+}
+
+export function pickBiomeWeather(biome: BiomeId, roll: number): WeatherKind {
+  switch (biome) {
+    case 'caldera':
+      // Volcanic caldera strongly favors acid rain
+      return roll < 0.78 ? 'acid_rain' : 'dense_fog';
+    case 'ruins':
+      // Overgrown ruins leans toward acid rain
+      return roll < 0.62 ? 'acid_rain' : 'dense_fog';
+    case 'fernglade':
+      // Misty fernglade strongly favors dense fog
+      return roll < 0.72 ? 'dense_fog' : 'acid_rain';
+    case 'canopy':
+    default:
+      // Emerald canopy has balanced fog and occasional acid rain
+      return roll < 0.58 ? 'dense_fog' : 'acid_rain';
+  }
+}
+
+export interface WeatherModifiers {
+  moveSpeedMultiplier: number;
+  visibilityFogAlpha: number;
+  rainTintAlpha: number;
+  label: string;
+}
+
+export function getWeatherModifiers(weather: WeatherKind, intensity: number): WeatherModifiers {
+  const t = clamp(intensity, 0, 1);
+  if (weather === 'acid_rain') {
+    return {
+      moveSpeedMultiplier: 1 - 0.14 * t,
+      visibilityFogAlpha: 0.1 * t,
+      rainTintAlpha: 0.09 * t,
+      label: 'Acid Rain',
+    };
+  }
+  if (weather === 'dense_fog') {
+    return {
+      moveSpeedMultiplier: 1 - 0.06 * t,
+      visibilityFogAlpha: 0.62 * t,
+      rainTintAlpha: 0,
+      label: 'Dense Fog',
+    };
+  }
+  return {
+    moveSpeedMultiplier: 1,
+    visibilityFogAlpha: 0,
+    rainTintAlpha: 0,
+    label: 'Clear',
+  };
+}

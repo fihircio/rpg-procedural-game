@@ -1,0 +1,292 @@
+import { CHUNK_SIZE, SPAWN_SAFE_RADIUS } from './rules';
+import { BiomeId, GroundPatch, PickupItem, PickupKind, PropKind, WorldChunk, WorldProp } from './types';
+
+/**
+ * Deterministic 32-bit integer hash for coordinates + seed.
+ */
+export function hash2D(ix: number, iy: number, seed: number): number {
+  let h = (ix * 374761393 + iy * 668265263 + seed * 1442695041) | 0;
+  h = ((h ^ (h >>> 13)) * 1274126177) | 0;
+  h = h ^ (h >>> 16);
+  return (h >>> 0) / 4294967296;
+}
+
+export function createSeededRng(seed: number): () => number {
+  let s = seed | 0;
+  if (s === 0) s = 123456789;
+  return () => {
+    s ^= s << 13;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    return (s >>> 0) / 4294967296;
+  };
+}
+
+export function valueNoise2D(x: number, y: number, seed: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+
+  const a = hash2D(ix, iy, seed);
+  const b = hash2D(ix + 1, iy, seed);
+  const c = hash2D(ix, iy + 1, seed);
+  const d = hash2D(ix + 1, iy + 1, seed);
+
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+
+export function fbm2D(x: number, y: number, seed: number, octaves = 3): number {
+  let total = 0;
+  let amp = 0.5;
+  let freq = 1;
+  let norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    total += valueNoise2D(x * freq, y * freq, seed + i * 97) * amp;
+    norm += amp;
+    amp *= 0.5;
+    freq *= 2.02;
+  }
+  return total / norm;
+}
+
+export function getBiomeAt(worldX: number, worldY: number, seed: number): BiomeId {
+  const dist = Math.hypot(worldX, worldY);
+  if (dist < 620) return 'canopy';
+  const n = fbm2D(worldX * 0.00055, worldY * 0.00055, seed + 503, 3);
+  const heat = fbm2D(worldX * 0.00045 + 17.3, worldY * 0.00045 - 8.1, seed + 911, 2);
+
+  if (dist > 1750 && heat > 0.57) return 'caldera';
+  if (dist > 1050 && n > 0.58) return 'ruins';
+  if (n < 0.44) return 'fernglade';
+  return 'canopy';
+}
+
+export function generateChunk(
+  cx: number,
+  cy: number,
+  seed: number,
+  nextId: () => number
+): WorldChunk {
+  const chunkSeed = ((cx * 73856093) ^ (cy * 19349663) ^ (seed * 83492791)) | 0;
+  const rng = createSeededRng(chunkSeed);
+  const baseX = cx * CHUNK_SIZE;
+  const baseY = cy * CHUNK_SIZE;
+
+  const props: WorldProp[] = [];
+  const pickups: PickupItem[] = [];
+  const patches: GroundPatch[] = [];
+
+  // Decorative mossy/dirt floor patches
+  const patchCount = 7 + Math.floor(rng() * 5);
+  for (let i = 0; i < patchCount; i++) {
+    const px = baseX + rng() * CHUNK_SIZE;
+    const py = baseY + rng() * CHUNK_SIZE;
+    const biome = getBiomeAt(px, py, seed);
+    let color = '#214532';
+    if (biome === 'fernglade') color = '#2b593c';
+    else if (biome === 'ruins') color = '#2d3733';
+    else if (biome === 'caldera') color = '#2c2524';
+    patches.push({
+      x: px,
+      y: py,
+      rx: 55 + rng() * 90,
+      ry: 40 + rng() * 65,
+      rot: rng() * Math.PI,
+      color,
+      alpha: 0.32 + rng() * 0.22,
+    });
+  }
+
+  // Helper to check overlap against existing solid props & spawn clearing
+  const canPlace = (x: number, y: number, r: number, solid: boolean): boolean => {
+    if (solid && Math.hypot(x, y) < SPAWN_SAFE_RADIUS + r) {
+      return false;
+    }
+    for (let i = 0; i < props.length; i++) {
+      const p = props[i];
+      const minD = p.radius + r + (solid && p.solid ? 26 : 10);
+      if ((p.x - x) ** 2 + (p.y - y) ** 2 < minD * minD) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // Generate obstacle & flora props
+  const candidates = 24;
+  for (let i = 0; i < candidates; i++) {
+    const px = baseX + 44 + rng() * (CHUNK_SIZE - 88);
+    const py = baseY + 44 + rng() * (CHUNK_SIZE - 88);
+    const biome = getBiomeAt(px, py, seed);
+    const density = fbm2D(px * 0.0022, py * 0.0022, seed + 31, 2);
+
+    const roll = rng();
+    let kind: PropKind = 'fern';
+    if (roll < 0.34 && density > 0.36) {
+      kind = 'tree';
+    } else if (roll < 0.48) {
+      kind = 'boulder';
+    } else if (roll < 0.62) {
+      kind = rng() < 0.6 ? 'crate' : 'barricade';
+    } else {
+      kind = 'fern';
+    }
+
+    if (biome === 'caldera' && kind === 'tree' && rng() < 0.45) {
+      kind = 'boulder';
+    }
+
+    let radius = 22;
+    let height = 40;
+    let hp = 999;
+    let destructible = false;
+    let solid = true;
+
+    if (kind === 'tree') {
+      radius = 24 + rng() * 10;
+      height = 76 + rng() * 24;
+    } else if (kind === 'boulder') {
+      radius = 22 + rng() * 14;
+      height = 28 + rng() * 14;
+    } else if (kind === 'crate') {
+      radius = 20;
+      height = 24;
+      hp = 38;
+      destructible = true;
+    } else if (kind === 'barricade') {
+      radius = 24;
+      height = 26;
+      hp = 52;
+      destructible = true;
+    } else {
+      radius = 18 + rng() * 10;
+      height = 16;
+      solid = false;
+    }
+
+    if (!canPlace(px, py, radius, solid)) continue;
+
+    props.push({
+      id: nextId(),
+      kind,
+      x: px,
+      y: py,
+      radius,
+      height,
+      hp,
+      maxHp: hp,
+      destructible,
+      solid,
+      rotation: rng() * Math.PI * 2,
+      variant: Math.floor(rng() * 3),
+      hitFlash: 0,
+      swayPhase: rng() * Math.PI * 2,
+    });
+  }
+
+  // Scatter foraging items in clearings & near foliage
+  const forageCount = 5 + Math.floor(rng() * 4);
+  for (let i = 0; i < forageCount; i++) {
+    const fx = baseX + 40 + rng() * (CHUNK_SIZE - 80);
+    const fy = baseY + 40 + rng() * (CHUNK_SIZE - 80);
+    // Avoid spawning directly inside solid obstacles
+    let blocked = false;
+    for (let j = 0; j < props.length; j++) {
+      const p = props[j];
+      if (p.solid && (p.x - fx) ** 2 + (p.y - fy) ** 2 < (p.radius + 20) ** 2) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+
+    const r = rng();
+    let kind: PickupKind = 'berry';
+    let hungerRestore = 16;
+    let hpRestore = 6;
+    let scoreValue = 15;
+    if (r > 0.72) {
+      kind = 'fruit';
+      hungerRestore = 28;
+      hpRestore = 12;
+      scoreValue = 30;
+    } else if (r > 0.38) {
+      kind = 'tuber';
+      hungerRestore = 21;
+      hpRestore = 8;
+      scoreValue = 20;
+    }
+
+    pickups.push({
+      id: nextId(),
+      kind,
+      x: fx,
+      y: fy,
+      radius: 13,
+      hungerRestore,
+      hpRestore,
+      scoreValue,
+      bobPhase: rng() * Math.PI * 2,
+      ttl: -1,
+    });
+  }
+
+  // Guarantee at least 2 nearby forage items in the spawn chunk (0,0) outside safe circle edge
+  if (cx === 0 && cy === 0) {
+    pickups.push(
+      {
+        id: nextId(),
+        kind: 'berry',
+        x: 145,
+        y: -75,
+        radius: 13,
+        hungerRestore: 18,
+        hpRestore: 8,
+        scoreValue: 15,
+        bobPhase: 0.4,
+        ttl: -1,
+      },
+      {
+        id: nextId(),
+        kind: 'fruit',
+        x: -135,
+        y: 110,
+        radius: 13,
+        hungerRestore: 28,
+        hpRestore: 12,
+        scoreValue: 30,
+        bobPhase: 2.1,
+        ttl: -1,
+      }
+    );
+    // Place two destructible crates just outside spawn clearing for immediate testing & loot
+    props.push({
+      id: nextId(),
+      kind: 'crate',
+      x: 270,
+      y: 65,
+      radius: 20,
+      height: 24,
+      hp: 38,
+      maxHp: 38,
+      destructible: true,
+      solid: true,
+      rotation: 0.2,
+      variant: 0,
+      hitFlash: 0,
+      swayPhase: 0,
+    });
+  }
+
+  return {
+    key: `${cx},${cy}`,
+    cx,
+    cy,
+    props,
+    pickups,
+    patches,
+  };
+}

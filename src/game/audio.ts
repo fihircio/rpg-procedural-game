@@ -1,0 +1,899 @@
+import { BiomeId, GamePhase, WeatherKind } from './types';
+
+export interface AmbientMixProfile {
+  masterScale: number;
+  foliageGain: number;
+  foliageFreq: number;
+  windGain: number;
+  windFreq: number;
+  rumbleGain: number;
+  rumbleFreq: number;
+  rainGain: number;
+  fogGain: number;
+  gustRate: number;
+  howlRate: number;
+  chirpRate: number;
+  dripRate: number;
+  ventRate: number;
+}
+
+export interface AmbientStateInput {
+  biomeId: BiomeId;
+  weatherKind: WeatherKind;
+  weatherIntensity: number;
+  phase: GamePhase;
+  modalFrozen: boolean;
+}
+
+function clamp01(val: number): number {
+  return Math.max(0, Math.min(1, val));
+}
+
+export function getAmbientProfile(input: AmbientStateInput): AmbientMixProfile {
+  const wInt = input.weatherKind === 'clear' ? 0 : clamp01(input.weatherIntensity);
+  const rainAmt = input.weatherKind === 'acid_rain' ? wInt : 0;
+  const fogAmt = input.weatherKind === 'dense_fog' ? wInt : 0;
+
+  let masterScale = 1;
+  if (input.phase === 'gameover') {
+    masterScale = 0;
+  } else if (input.phase === 'paused' || input.modalFrozen) {
+    masterScale = 0.22;
+  } else if (input.phase === 'title') {
+    masterScale = 0.45;
+  }
+
+  let foliageGain = 0;
+  let foliageFreq = 1150;
+  let windGain = 0;
+  let windFreq = 420;
+  let rumbleGain = 0;
+  let rumbleFreq = 110;
+  let gustRate = 0;
+  let howlRate = 0;
+  let chirpRate = 0;
+  let dripRate = 0;
+  let ventRate = 0;
+
+  switch (input.biomeId) {
+    case 'canopy':
+      foliageGain = 0.16;
+      foliageFreq = 1280;
+      windGain = 0.08;
+      windFreq = 540;
+      rumbleGain = 0.03;
+      rumbleFreq = 95;
+      gustRate = 0.18;
+      howlRate = 0.045;
+      chirpRate = 0.22;
+      break;
+    case 'fernglade':
+      foliageGain = 0.21;
+      foliageFreq = 1480;
+      windGain = 0.06;
+      windFreq = 620;
+      rumbleGain = 0.025;
+      rumbleFreq = 105;
+      gustRate = 0.22;
+      howlRate = 0.075;
+      chirpRate = 0.34;
+      break;
+    case 'ruins':
+      foliageGain = 0.05;
+      foliageFreq = 920;
+      windGain = 0.19;
+      windFreq = 310;
+      rumbleGain = 0.09;
+      rumbleFreq = 85;
+      gustRate = 0.08;
+      howlRate = 0.11;
+      dripRate = 0.26;
+      break;
+    case 'caldera':
+      foliageGain = 0.02;
+      foliageFreq = 840;
+      windGain = 0.12;
+      windFreq = 260;
+      rumbleGain = 0.23;
+      rumbleFreq = 140;
+      gustRate = 0.05;
+      howlRate = 0.09;
+      ventRate = 0.28;
+      break;
+  }
+
+  // Weather modifiers shape both continuous loops and event cadence
+  if (rainAmt > 0) {
+    foliageGain *= 1 - rainAmt * 0.45;
+    foliageFreq = foliageFreq * (1 - rainAmt * 0.15) + 450 * rainAmt;
+    windGain += rainAmt * 0.06;
+    chirpRate *= 1 - rainAmt * 0.85;
+    gustRate += rainAmt * 0.1;
+  }
+
+  if (fogAmt > 0) {
+    foliageGain *= 1 - fogAmt * 0.5;
+    foliageFreq *= 1 - fogAmt * 0.32;
+    windGain += fogAmt * 0.09;
+    windFreq = windFreq * (1 - fogAmt * 0.28);
+    rumbleGain += fogAmt * 0.05;
+    howlRate += fogAmt * 0.09;
+    chirpRate *= 1 - fogAmt * 0.65;
+  }
+
+  return {
+    masterScale,
+    foliageGain,
+    foliageFreq,
+    windGain,
+    windFreq,
+    rumbleGain,
+    rumbleFreq,
+    rainGain: rainAmt * 0.22,
+    fogGain: fogAmt * 0.12,
+    gustRate,
+    howlRate,
+    chirpRate,
+    dripRate,
+    ventRate,
+  };
+}
+
+interface AmbientGraph {
+  busGain: GainNode;
+  foliageSrc: AudioBufferSourceNode;
+  foliageFilter: BiquadFilterNode;
+  foliageGain: GainNode;
+  windSrc: AudioBufferSourceNode;
+  windFilter: BiquadFilterNode;
+  windGain: GainNode;
+  rumbleSrc: AudioBufferSourceNode;
+  rumbleFilter: BiquadFilterNode;
+  rumbleGain: GainNode;
+  rainSrc: AudioBufferSourceNode;
+  rainFilter: BiquadFilterNode;
+  rainGain: GainNode;
+  fogOscA: OscillatorNode;
+  fogOscB: OscillatorNode;
+  fogFilter: BiquadFilterNode;
+  fogGain: GainNode;
+  lfoOsc: OscillatorNode;
+  lfoFoliageDepth: GainNode;
+  lfoWindDepth: GainNode;
+}
+
+export class SoundEngine {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  private loopNoiseBuffer: AudioBuffer | null = null;
+  private ambient: AmbientGraph | null = null;
+  private muted = false;
+  private lastBreathSoundAt = 0;
+
+  private gustTimer = 1.8;
+  private howlTimer = 4.5;
+  private chirpTimer = 2.4;
+  private dripTimer = 2.2;
+  private ventTimer = 2.0;
+  private rainSizzleTimer = 0.6;
+  private lastAmbientState: AmbientStateInput = {
+    biomeId: 'canopy',
+    weatherKind: 'clear',
+    weatherIntensity: 0,
+    phase: 'title',
+    modalFrozen: false,
+  };
+
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
+  public setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.42, this.ctx.currentTime, 0.03);
+    }
+  }
+
+  public toggleMute(): boolean {
+    this.setMuted(!this.muted);
+    return this.muted;
+  }
+
+  public unlock(): void {
+    if (typeof window === 'undefined') return;
+    const ua = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
+    if (ua && !ua.hasBeenActive) return;
+    if (!this.ctx) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      this.ctx = new AudioCtx();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.muted ? 0 : 0.42;
+      this.masterGain.connect(this.ctx.destination);
+      this.noiseBuffer = this.createNoiseBuffer(this.ctx, 1.5, false);
+      this.loopNoiseBuffer = this.createNoiseBuffer(this.ctx, 4.0, true);
+      this.initAmbientGraph();
+    }
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+  }
+
+  public dispose(): void {
+    if (this.ambient) {
+      const nodes: Array<{ stop: () => void }> = [
+        this.ambient.foliageSrc,
+        this.ambient.windSrc,
+        this.ambient.rumbleSrc,
+        this.ambient.rainSrc,
+        this.ambient.fogOscA,
+        this.ambient.fogOscB,
+        this.ambient.lfoOsc,
+      ];
+      for (const node of nodes) {
+        try {
+          node.stop();
+        } catch {
+          // ignore already stopped
+        }
+      }
+      this.ambient = null;
+    }
+    if (this.ctx) {
+      this.ctx.close().catch(() => {});
+      this.ctx = null;
+      this.masterGain = null;
+      this.noiseBuffer = null;
+      this.loopNoiseBuffer = null;
+    }
+  }
+
+  private createNoiseBuffer(ctx: AudioContext, seconds: number, seamlessPink: boolean): AudioBuffer {
+    const length = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+
+    if (!seamlessPink) {
+      for (let i = 0; i < length; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      return buffer;
+    }
+
+    // Generate mildly smoothed pink-leaning noise and crossfade edges for click-free looping
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + white * 0.029;
+      b1 = 0.985 * b1 + white * 0.032;
+      b2 = 0.95 * b2 + white * 0.048;
+      data[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.18) * 1.4));
+    }
+
+    const fadeSamples = Math.min(Math.floor(length * 0.08), Math.floor(ctx.sampleRate * 0.15));
+    for (let i = 0; i < fadeSamples; i++) {
+      const t = i / fadeSamples;
+      const head = data[i];
+      const tail = data[length - fadeSamples + i];
+      data[i] = tail * (1 - t) + head * t;
+    }
+
+    return buffer;
+  }
+
+  private initAmbientGraph(): void {
+    if (!this.ctx || !this.masterGain || !this.loopNoiseBuffer || this.ambient) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    const busGain = ctx.createGain();
+    busGain.gain.setValueAtTime(0, now);
+    busGain.connect(this.masterGain);
+
+    // 1. Foliage rustle loop
+    const foliageSrc = ctx.createBufferSource();
+    foliageSrc.buffer = this.loopNoiseBuffer;
+    foliageSrc.loop = true;
+    const foliageFilter = ctx.createBiquadFilter();
+    foliageFilter.type = 'bandpass';
+    foliageFilter.frequency.setValueAtTime(1250, now);
+    foliageFilter.Q.setValueAtTime(1.1, now);
+    const foliageGain = ctx.createGain();
+    foliageGain.gain.setValueAtTime(0, now);
+    foliageSrc.connect(foliageFilter);
+    foliageFilter.connect(foliageGain);
+    foliageGain.connect(busGain);
+
+    // 2. Wind / ruins air loop
+    const windSrc = ctx.createBufferSource();
+    windSrc.buffer = this.loopNoiseBuffer;
+    windSrc.loop = true;
+    windSrc.playbackRate.setValueAtTime(0.84, now);
+    const windFilter = ctx.createBiquadFilter();
+    windFilter.type = 'bandpass';
+    windFilter.frequency.setValueAtTime(420, now);
+    windFilter.Q.setValueAtTime(2.2, now);
+    const windGain = ctx.createGain();
+    windGain.gain.setValueAtTime(0, now);
+    windSrc.connect(windFilter);
+    windFilter.connect(windGain);
+    windGain.connect(busGain);
+
+    // 3. Geothermal / subterranean rumble loop
+    const rumbleSrc = ctx.createBufferSource();
+    rumbleSrc.buffer = this.loopNoiseBuffer;
+    rumbleSrc.loop = true;
+    rumbleSrc.playbackRate.setValueAtTime(0.62, now);
+    const rumbleFilter = ctx.createBiquadFilter();
+    rumbleFilter.type = 'lowpass';
+    rumbleFilter.frequency.setValueAtTime(110, now);
+    rumbleFilter.Q.setValueAtTime(0.9, now);
+    const rumbleGain = ctx.createGain();
+    rumbleGain.gain.setValueAtTime(0, now);
+    rumbleSrc.connect(rumbleFilter);
+    rumbleFilter.connect(rumbleGain);
+    rumbleGain.connect(busGain);
+
+    // 4. Acid rain caustic patter loop
+    const rainSrc = ctx.createBufferSource();
+    rainSrc.buffer = this.noiseBuffer ?? this.loopNoiseBuffer;
+    rainSrc.loop = true;
+    const rainFilter = ctx.createBiquadFilter();
+    rainFilter.type = 'bandpass';
+    rainFilter.frequency.setValueAtTime(2400, now);
+    rainFilter.Q.setValueAtTime(0.65, now);
+    const rainGain = ctx.createGain();
+    rainGain.gain.setValueAtTime(0, now);
+    rainSrc.connect(rainFilter);
+    rainFilter.connect(rainGain);
+    rainGain.connect(busGain);
+
+    // 5. Dense fog eerie drone
+    const fogOscA = ctx.createOscillator();
+    fogOscA.type = 'sine';
+    fogOscA.frequency.setValueAtTime(73.42, now); // D2
+    const fogOscB = ctx.createOscillator();
+    fogOscB.type = 'triangle';
+    fogOscB.frequency.setValueAtTime(110.2, now); // slightly detuned A2
+    const fogFilter = ctx.createBiquadFilter();
+    fogFilter.type = 'lowpass';
+    fogFilter.frequency.setValueAtTime(185, now);
+    const fogGain = ctx.createGain();
+    fogGain.gain.setValueAtTime(0, now);
+    fogOscA.connect(fogFilter);
+    fogOscB.connect(fogFilter);
+    fogFilter.connect(fogGain);
+    fogGain.connect(busGain);
+
+    // Organic LFO modulating foliage & wind filter cutoff
+    const lfoOsc = ctx.createOscillator();
+    lfoOsc.type = 'sine';
+    lfoOsc.frequency.setValueAtTime(0.16, now);
+    const lfoFoliageDepth = ctx.createGain();
+    lfoFoliageDepth.gain.setValueAtTime(240, now);
+    const lfoWindDepth = ctx.createGain();
+    lfoWindDepth.gain.setValueAtTime(85, now);
+    lfoOsc.connect(lfoFoliageDepth);
+    lfoOsc.connect(lfoWindDepth);
+    lfoFoliageDepth.connect(foliageFilter.frequency);
+    lfoWindDepth.connect(windFilter.frequency);
+
+    foliageSrc.start(now);
+    windSrc.start(now + 0.05);
+    rumbleSrc.start(now + 0.1);
+    rainSrc.start(now + 0.02);
+    fogOscA.start(now);
+    fogOscB.start(now);
+    lfoOsc.start(now);
+
+    this.ambient = {
+      busGain,
+      foliageSrc,
+      foliageFilter,
+      foliageGain,
+      windSrc,
+      windFilter,
+      windGain,
+      rumbleSrc,
+      rumbleFilter,
+      rumbleGain,
+      rainSrc,
+      rainFilter,
+      rainGain,
+      fogOscA,
+      fogOscB,
+      fogFilter,
+      fogGain,
+      lfoOsc,
+      lfoFoliageDepth,
+      lfoWindDepth,
+    };
+
+    this.applyAmbientMix(this.lastAmbientState);
+  }
+
+  public updateAmbient(dt: number, state: AmbientStateInput): void {
+    this.lastAmbientState = state;
+    if (!this.ctx || !this.ambient) return;
+
+    this.applyAmbientMix(state);
+
+    if (this.muted || state.phase !== 'playing' || state.modalFrozen || dt <= 0) {
+      return;
+    }
+
+    const profile = getAmbientProfile(state);
+
+    // Occasional canopy/leaf rustle gusts
+    if (profile.gustRate > 0) {
+      this.gustTimer -= dt * profile.gustRate;
+      if (this.gustTimer <= 0) {
+        this.gustTimer = 0.65 + Math.random() * 0.9;
+        this.playLeafGust(profile.foliageFreq);
+      }
+    }
+
+    // Distant predator howls / jungle calls
+    if (profile.howlRate > 0) {
+      this.howlTimer -= dt * profile.howlRate;
+      if (this.howlTimer <= 0) {
+        this.howlTimer = 0.75 + Math.random() * 0.95;
+        this.playDistantHowl(state.biomeId, state.weatherKind === 'dense_fog');
+      }
+    }
+
+    // Delicate canopy/fernglade insect chirps
+    if (profile.chirpRate > 0) {
+      this.chirpTimer -= dt * profile.chirpRate;
+      if (this.chirpTimer <= 0) {
+        this.chirpTimer = 0.6 + Math.random() * 0.85;
+        this.playCanopyChirp();
+      }
+    }
+
+    // Echoing ruin stone drips
+    if (profile.dripRate > 0) {
+      this.dripTimer -= dt * profile.dripRate;
+      if (this.dripTimer <= 0) {
+        this.dripTimer = 0.55 + Math.random() * 0.95;
+        this.playRuinsDrip();
+      }
+    }
+
+    // Caldera steam/acid vents
+    if (profile.ventRate > 0) {
+      this.ventTimer -= dt * profile.ventRate;
+      if (this.ventTimer <= 0) {
+        this.ventTimer = 0.6 + Math.random() * 0.9;
+        this.playThermalVent();
+      }
+    }
+
+    // Close acid-rain caustic droplets
+    if (profile.rainGain > 0.03) {
+      this.rainSizzleTimer -= dt * (0.8 + state.weatherIntensity * 1.4);
+      if (this.rainSizzleTimer <= 0) {
+        this.rainSizzleTimer = 0.28 + Math.random() * 0.45;
+        this.playAcidDrop();
+      }
+    }
+  }
+
+  private applyAmbientMix(state: AmbientStateInput): void {
+    if (!this.ctx || !this.ambient) return;
+    const now = this.ctx.currentTime;
+    const profile = getAmbientProfile(state);
+    const tc = 0.35;
+
+    this.ambient.busGain.gain.setTargetAtTime(profile.masterScale, now, 0.22);
+    this.ambient.foliageGain.gain.setTargetAtTime(profile.foliageGain, now, tc);
+    this.ambient.foliageFilter.frequency.setTargetAtTime(profile.foliageFreq, now, tc);
+    this.ambient.windGain.gain.setTargetAtTime(profile.windGain, now, tc);
+    this.ambient.windFilter.frequency.setTargetAtTime(profile.windFreq, now, tc);
+    this.ambient.rumbleGain.gain.setTargetAtTime(profile.rumbleGain, now, tc);
+    this.ambient.rumbleFilter.frequency.setTargetAtTime(profile.rumbleFreq, now, tc);
+    this.ambient.rainGain.gain.setTargetAtTime(profile.rainGain, now, tc);
+    this.ambient.fogGain.gain.setTargetAtTime(profile.fogGain, now, tc);
+  }
+
+  private playLeafGust(centerFreq: number): void {
+    if (!this.ctx || !this.ambient || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.9 + Math.random() * 0.7;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    const startF = this.pitchJitter(centerFreq * 0.75, 0.15);
+    filter.frequency.setValueAtTime(startF, now);
+    filter.frequency.exponentialRampToValueAtTime(startF * 1.65, now + dur * 0.42);
+    filter.frequency.exponentialRampToValueAtTime(startF * 0.8, now + dur);
+    filter.Q.value = 1.8;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.065 + Math.random() * 0.035, now + dur * 0.38);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ambient.busGain);
+    src.start(now);
+    src.stop(now + dur + 0.05);
+  }
+
+  private playDistantHowl(biomeId: BiomeId, muffled: boolean): void {
+    if (!this.ctx || !this.ambient || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dur = 1.5 + Math.random() * 0.9;
+    const basePitch =
+      biomeId === 'caldera'
+        ? this.pitchJitter(145, 0.12)
+        : biomeId === 'ruins'
+          ? this.pitchJitter(215, 0.12)
+          : this.pitchJitter(275, 0.14);
+
+    const oscA = this.ctx.createOscillator();
+    oscA.type = 'sine';
+    oscA.frequency.setValueAtTime(basePitch * 0.88, now);
+    oscA.frequency.exponentialRampToValueAtTime(basePitch * 1.24, now + dur * 0.35);
+    oscA.frequency.exponentialRampToValueAtTime(basePitch * 0.72, now + dur);
+
+    const oscB = this.ctx.createOscillator();
+    oscB.type = 'triangle';
+    oscB.frequency.setValueAtTime(basePitch * 0.885, now);
+    oscB.frequency.exponentialRampToValueAtTime(basePitch * 1.245, now + dur * 0.35);
+    oscB.frequency.exponentialRampToValueAtTime(basePitch * 0.725, now + dur);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(muffled ? basePitch * 1.35 : basePitch * 1.75, now);
+    filter.Q.value = muffled ? 2.4 : 3.2;
+
+    const gain = this.ctx.createGain();
+    const peak = muffled ? 0.065 : 0.085;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + dur * 0.28);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    oscA.connect(filter);
+    oscB.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ambient.busGain);
+    oscA.start(now);
+    oscB.start(now);
+    oscA.stop(now + dur + 0.05);
+    oscB.stop(now + dur + 0.05);
+  }
+
+  private playCanopyChirp(): void {
+    if (!this.ctx || !this.ambient || this.muted) return;
+    const now = this.ctx.currentTime;
+    const pulses = Math.random() < 0.5 ? 2 : 3;
+    const baseFreq = this.pitchJitter(2600, 0.22);
+
+    for (let i = 0; i < pulses; i++) {
+      const t = now + i * 0.065;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(baseFreq, t);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.18, t + 0.045);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.028, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+
+      osc.connect(gain);
+      gain.connect(this.ambient.busGain);
+      osc.start(t);
+      osc.stop(t + 0.06);
+    }
+  }
+
+  private playRuinsDrip(): void {
+    if (!this.ctx || !this.ambient || this.muted) return;
+    const now = this.ctx.currentTime;
+    const freq = this.pitchJitter(680, 0.28);
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.45, now + 0.06);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.055, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+
+    osc.connect(gain);
+    gain.connect(this.ambient.busGain);
+    osc.start(now);
+    osc.stop(now + 0.25);
+  }
+
+  private playThermalVent(): void {
+    if (!this.ctx || !this.ambient || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.55 + Math.random() * 0.4;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(this.pitchJitter(520, 0.2), now);
+    filter.frequency.exponentialRampToValueAtTime(1600, now + dur * 0.6);
+    filter.Q.value = 1.5;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.07, now + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ambient.busGain);
+    src.start(now);
+    src.stop(now + dur + 0.05);
+  }
+
+  private playAcidDrop(): void {
+    if (!this.ctx || !this.ambient || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(this.pitchJitter(3400, 0.18), now);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.055, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ambient.busGain);
+    src.start(now);
+    src.stop(now + 0.1);
+  }
+
+  private pitchJitter(base: number, pct = 0.08): number {
+    return base * (1 + (Math.random() * 2 - 1) * pct);
+  }
+
+  public playSlash(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Sharp whoosh noise
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(this.pitchJitter(1450), now);
+    filter.frequency.exponentialRampToValueAtTime(340, now + 0.14);
+    filter.Q.value = 1.6;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.45, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.17);
+
+    // Bite/claw snap transient
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(this.pitchJitter(240), now);
+    osc.frequency.exponentialRampToValueAtTime(75, now + 0.09);
+    const oGain = this.ctx.createGain();
+    oGain.gain.setValueAtTime(0.22, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    osc.connect(oGain);
+    oGain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  }
+
+  public playThermalPulse(timeSec: number): void {
+    if (timeSec - this.lastBreathSoundAt < 0.09) return;
+    this.lastBreathSoundAt = timeSec;
+    this.unlock();
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(this.pitchJitter(980, 0.12), now);
+    filter.frequency.exponentialRampToValueAtTime(380, now + 0.12);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.02, now);
+    gain.gain.linearRampToValueAtTime(0.26, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.14);
+  }
+
+  public playHit(heavy = false): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = heavy ? 'triangle' : 'square';
+    osc.frequency.setValueAtTime(this.pitchJitter(heavy ? 150 : 210), now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + (heavy ? 0.15 : 0.08));
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(heavy ? 0.36 : 0.2, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.16 : 0.09));
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  public playEat(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Two-note crisp crunch + warm chime
+    [320, 480].forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + idx * 0.045;
+      const osc = this.ctx.createOscillator();
+      osc.type = idx === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(this.pitchJitter(freq), t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.25, t + 0.08);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.2, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.1);
+    });
+  }
+
+  public playEggLay(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(360, now + 0.14);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.28, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  public playHatch(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const notes = [440, 587.3, 880];
+    notes.forEach((f, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + i * 0.055;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(this.pitchJitter(f, 0.03), t);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.2, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.19);
+    });
+  }
+
+  public playTelegraph(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(660, now + 0.18);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.21);
+  }
+
+  public playPlayerHurt(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(160, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 0.22);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.32, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.25);
+  }
+
+  public playSplinter(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(this.pitchJitter(820), now);
+    filter.Q.value = 1.2;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.32, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.16);
+  }
+
+  public playGameOver(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    [220, 174.6, 130.8].forEach((f, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + i * 0.14;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.85, t + 0.28);
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 600;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.24, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.32);
+    });
+  }
+}
