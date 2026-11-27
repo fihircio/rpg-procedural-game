@@ -1,4 +1,7 @@
-import { CHUNK_SIZE, SPAWN_SAFE_RADIUS } from './rules';
+import {
+  CHUNK_SIZE,
+  SPAWN_SAFE_RADIUS,
+} from './rules';
 import { BiomeId, GroundPatch, PickupItem, PickupKind, PropKind, WorldChunk, WorldProp } from './types';
 
 /**
@@ -109,7 +112,7 @@ export function generateChunk(
     }
     for (let i = 0; i < props.length; i++) {
       const p = props[i];
-      const minD = p.radius + r + (solid && p.solid ? 26 : 10);
+      const minD = p.radius + r + (solid && p.solid ? 24 : 10);
       if ((p.x - x) ** 2 + (p.y - y) ** 2 < minD * minD) {
         return false;
       }
@@ -118,7 +121,7 @@ export function generateChunk(
   };
 
   // Generate obstacle & flora props
-  const candidates = 24;
+  const candidates = 26;
   for (let i = 0; i < candidates; i++) {
     const px = baseX + 44 + rng() * (CHUNK_SIZE - 88);
     const py = baseY + 44 + rng() * (CHUNK_SIZE - 88);
@@ -138,15 +141,15 @@ export function generateChunk(
       } else {
         kind = 'crate';
       }
-    } else if (biome === 'ruins' && roll < 0.12 && candidates === 24) {
+    } else if (biome === 'ruins' && roll < 0.12) {
       kind = 'altar';
     } else if (biome === 'caldera' && roll < 0.24) {
       kind = 'acid_pool';
-    } else if (roll < 0.34 && density > 0.36) {
+    } else if (roll < 0.38 && density > 0.33) {
       kind = 'tree';
-    } else if (roll < 0.48) {
+    } else if (roll < 0.52) {
       kind = 'boulder';
-    } else if (roll < 0.62) {
+    } else if (roll < 0.65) {
       kind = rng() < 0.6 ? 'crate' : 'barricade';
     } else {
       kind = 'fern';
@@ -165,6 +168,9 @@ export function generateChunk(
     if (kind === 'tree') {
       radius = 24 + rng() * 10;
       height = 76 + rng() * 24;
+      hp = 65;
+      destructible = true;
+      solid = true;
     } else if (kind === 'boulder') {
       radius = 22 + rng() * 14;
       height = 28 + rng() * 14;
@@ -272,7 +278,7 @@ export function generateChunk(
     });
   }
 
-  // Guarantee at least 2 nearby forage items in the spawn chunk (0,0) outside safe circle edge
+  // Guarantee nearby forage items, a choppable grove, and rock outcrops in chunk (0,0) outside safe clearing
   if (cx === 0 && cy === 0) {
     pickups.push(
       {
@@ -300,23 +306,45 @@ export function generateChunk(
         ttl: -1,
       }
     );
-    // Place two destructible crates just outside spawn clearing for immediate testing & loot
-    props.push({
-      id: nextId(),
-      kind: 'crate',
-      x: 270,
-      y: 65,
-      radius: 20,
-      height: 24,
-      hp: 38,
-      maxHp: 38,
-      destructible: true,
-      solid: true,
-      rotation: 0.2,
-      variant: 0,
-      hitFlash: 0,
-      swayPhase: 0,
-    });
+
+    const curatedProps: Array<{
+      kind: PropKind;
+      x: number;
+      y: number;
+      radius: number;
+      height: number;
+      hp: number;
+      destructible: boolean;
+    }> = [
+      { kind: 'crate', x: 270, y: 65, radius: 20, height: 24, hp: 38, destructible: true },
+      // Small choppable tree grove northeast for stealth nest scouting & tree chopping
+      { kind: 'tree', x: 295, y: -210, radius: 26, height: 82, hp: 65, destructible: true },
+      { kind: 'tree', x: 405, y: -245, radius: 28, height: 86, hp: 65, destructible: true },
+      // Twin rock ridge boulders southeast for defense nest scouting
+      { kind: 'boulder', x: 285, y: 245, radius: 28, height: 34, hp: 999, destructible: false },
+      { kind: 'boulder', x: 375, y: 315, radius: 30, height: 36, hp: 999, destructible: false },
+    ];
+
+    for (const item of curatedProps) {
+      if (canPlace(item.x, item.y, item.radius, true)) {
+        props.push({
+          id: nextId(),
+          kind: item.kind,
+          x: item.x,
+          y: item.y,
+          radius: item.radius,
+          height: item.height,
+          hp: item.hp,
+          maxHp: item.hp,
+          destructible: item.destructible,
+          solid: true,
+          rotation: 0.4,
+          variant: 0,
+          hitFlash: 0,
+          swayPhase: 0.3,
+        });
+      }
+    }
   }
 
   return {

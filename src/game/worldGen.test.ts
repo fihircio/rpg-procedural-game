@@ -32,13 +32,27 @@ test('spawn chunk leaves safe open clearing around origin', () => {
   assert.ok(originChunk.pickups.length >= 2, 'spawn chunk provides nearby forage items');
 });
 
-test('getBiomeAt returns canopy near origin and transitions further out', () => {
+test('getBiomeAt returns canopy near origin and transitions further out including glacier', () => {
   assert.equal(getBiomeAt(0, 0, 999), 'canopy');
   const seen = new Set<string>();
-  for (let x = -3000; x <= 3000; x += 400) {
-    for (let y = -3000; y <= 3000; y += 400) {
+  for (let x = -4500; x <= 4500; x += 400) {
+    for (let y = -4500; y <= 4500; y += 400) {
       seen.add(getBiomeAt(x, y, 999));
     }
   }
-  assert.ok(seen.size >= 2, 'world spawns multiple biomes');
+  assert.ok(seen.size >= 4, 'world spawns multiple biomes');
+  assert.ok(seen.has('glacier'), 'world transitions into frozen glacier pockets');
+});
+
+test('procedural jungle trees spawn destructible with individual HP and solid trunks', () => {
+  let id = 1;
+  const chunk = generateChunk(1, 0, 482917, () => id++);
+  const trees = chunk.props.filter((p) => p.kind === 'tree');
+  assert.ok(trees.length > 0, 'chunk generates jungle trees');
+  for (const tree of trees) {
+    assert.equal(tree.destructible, true);
+    assert.equal(tree.solid, true);
+    assert.equal(tree.hp, 65);
+    assert.equal(tree.maxHp, 65);
+  }
 });

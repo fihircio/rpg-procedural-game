@@ -1002,4 +1002,50 @@ export class SoundEngine {
       osc.stop(now + 0.78);
     });
   }
+
+  public playRoar(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Deep guttural fundamental + growl overtone
+    [138, 96].forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = idx === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freq * 1.25, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.58, now + 0.52);
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(900, now);
+      filter.frequency.exponentialRampToValueAtTime(240, now + 0.52);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(idx === 0 ? 0.34 : 0.28, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.58);
+    });
+
+    // Breathy roar noise burst
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(620, now);
+    bp.Q.value = 1.4;
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.24, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+    src.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.46);
+  }
 }

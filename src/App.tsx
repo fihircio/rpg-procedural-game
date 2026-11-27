@@ -18,7 +18,8 @@ import {
   EvolutionState,
   EvolutionUpgradeId,
 } from './game/evolution';
-import { GamePhase, HudSnapshot, RunSummary } from './game/types';
+import { NEST_MAX_FOOD } from './game/rules';
+import { EvolvedForm, GamePhase, HudSnapshot, RunSummary } from './game/types';
 
 const INITIAL_EVOLUTION = createInitialEvolutionState();
 
@@ -40,10 +41,13 @@ const INITIAL_HUD: HudSnapshot = {
   weatherLabel: 'Clear',
   threatLevel: 1,
   hatchlingCount: 0,
+  droneCount: 0,
   eggCount: 0,
   maxBrood: 5,
   biomass: 0,
+  wood: 0,
   evolution: INITIAL_EVOLUTION,
+  evolvedForm: 'base',
   bestiaryCount: 0,
   bestiaryTotal: BESTIARY_ENTRIES.length,
   kills: 0,
@@ -51,7 +55,24 @@ const INITIAL_HUD: HudSnapshot = {
   seed: 482917,
   slashReadyRatio: 1,
   eggReady: true,
+  droneEggReady: true,
   eggCooldownRatio: 1,
+  leapReady: true,
+  leapCooldownRatio: 1,
+  roarReady: true,
+  roarCooldownRatio: 1,
+  alertLevel: 0,
+  inNest: false,
+  nestBuilt: false,
+  nestBuildMode: false,
+  nestSuitability: null,
+  nestReinforcement: 0,
+  inAltar: false,
+  inAcid: false,
+  larderFood: 0,
+  larderMaxFood: NEST_MAX_FOOD,
+  nest: null,
+  boss: null,
   starving: false,
   muted: false,
 };
@@ -148,7 +169,7 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'KeyB') {
+      if (e.code === 'KeyG') {
         e.preventDefault();
         setEvolutionOpen(false);
         setBestiaryOpen((prev) => !prev);
@@ -226,12 +247,40 @@ export default function App() {
     engineRef.current?.purchaseEvolutionUpgrade(id);
   }, []);
 
+  const handleSelectForm = useCallback((form: EvolvedForm) => {
+    engineRef.current?.setActiveEvolvedForm(form);
+  }, []);
+
   const handleChangeAppearance = useCallback((next: CharacterAppearance) => {
     engineRef.current?.setAppearance(next);
   }, []);
 
   const handleResetAppearance = useCallback(() => {
     engineRef.current?.resetAppearance();
+  }, []);
+
+  const handleLayDroneEgg = useCallback(() => {
+    engineRef.current?.layDroneEgg();
+  }, []);
+
+  const handleRoar = useCallback(() => {
+    engineRef.current?.triggerRoar();
+  }, []);
+
+  const handleLeap = useCallback(() => {
+    engineRef.current?.triggerLeap();
+  }, []);
+
+  const handleDepositLarder = useCallback(() => {
+    engineRef.current?.depositToLarder();
+  }, []);
+
+  const handleBuildNest = useCallback(() => {
+    engineRef.current?.toggleNestBuildMode();
+  }, []);
+
+  const handleReinforceNest = useCallback(() => {
+    engineRef.current?.reinforceNest();
   }, []);
 
   const anyModalOpen = bestiaryOpen || evolutionOpen;
@@ -265,6 +314,12 @@ export default function App() {
           onRestart={handleRestart}
           onOpenBestiary={handleOpenBestiary}
           onOpenEvolution={() => handleOpenEvolution('upgrades')}
+          onLayDroneEgg={handleLayDroneEgg}
+          onRoar={handleRoar}
+          onLeap={handleLeap}
+          onDepositLarder={handleDepositLarder}
+          onBuildNest={handleBuildNest}
+          onReinforceNest={handleReinforceNest}
         />
       )}
 
@@ -298,6 +353,7 @@ export default function App() {
           initialTab={evolutionTab}
           inActiveRun={phase === 'playing' || phase === 'paused'}
           onUpgrade={handleUpgradeEvolution}
+          onSelectForm={handleSelectForm}
           onChangeAppearance={handleChangeAppearance}
           onResetAppearance={handleResetAppearance}
           onClose={handleCloseEvolution}

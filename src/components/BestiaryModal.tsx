@@ -161,6 +161,70 @@ const FaunaPortrait: React.FC<{ kind: EnemyKind; discovered: boolean }> = ({
         </g>
       )}
 
+      {kind === 'hunter' && (
+        <g transform="translate(58, 60)">
+          {discovered && (
+            <polygon points="10,-4 48,-24 48,20 10,4" fill="rgba(253, 224, 71, 0.2)" />
+          )}
+          <rect
+            x="-18"
+            y="-18"
+            width="28"
+            height="36"
+            rx="8"
+            fill={discovered ? '#1e3a5f' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.6"
+          />
+          <circle
+            cx="4"
+            cy="0"
+            r="12"
+            fill={discovered ? '#334155' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.4"
+          />
+          <rect
+            x="10"
+            y="4"
+            width="24"
+            height="6"
+            rx="2"
+            fill={discovered ? '#94a3b8' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2"
+          />
+          {discovered && <rect x="11" y="-6" width="5" height="12" rx="1.5" fill="#38bdf8" />}
+        </g>
+      )}
+
+      {kind === 'boss' && (
+        <g transform="translate(60, 60)">
+          <path
+            d="M-34 -18 L-10 -8 L-12 -32 L6 -16 L24 -30 L18 -8 L36 0 L18 8 L24 30 L6 16 L-12 32 L-10 8 L-34 18 L-22 0 Z"
+            fill={discovered ? '#4c0519' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.8"
+          />
+          <ellipse
+            cx="0"
+            cy="0"
+            rx="22"
+            ry="18"
+            fill={discovered ? '#881337' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.4"
+          />
+          {discovered && (
+            <>
+              <circle cx="14" cy="-6" r="3" fill="#fde047" />
+              <circle cx="14" cy="6" r="3" fill="#fde047" />
+              <circle cx="-6" cy="0" r="5" fill="#fb7185" />
+            </>
+          )}
+        </g>
+      )}
+
       {!discovered && (
         <text
           x="60"

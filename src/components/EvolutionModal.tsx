@@ -10,9 +10,12 @@ import {
   EVOLUTION_UPGRADES,
   EvolutionState,
   EvolutionUpgradeId,
+  getEvolvedFormName,
   getUpgradeCost,
+  resolveEvolvedForm,
 } from '../game/evolution';
 import { renderCharacterPreview } from '../game/renderer';
+import { EvolvedForm } from '../game/types';
 
 export type EvolutionTab = 'upgrades' | 'editor';
 
@@ -23,6 +26,7 @@ interface EvolutionModalProps {
   initialTab?: EvolutionTab;
   inActiveRun: boolean;
   onUpgrade: (id: EvolutionUpgradeId) => void;
+  onSelectForm: (form: EvolvedForm) => void;
   onChangeAppearance: (next: CharacterAppearance) => void;
   onResetAppearance: () => void;
   onClose: () => void;
@@ -43,10 +47,23 @@ const CLAW_OPTIONS: { id: ClawStyle; label: string }[] = [
 
 const FEATURE_OPTIONS: { key: keyof CharacterFeatures; label: string }[] = [
   { key: 'dorsalSpines', label: 'Dorsal Spines' },
+  { key: 'thermalSac', label: 'Glowing Thermal Sac' },
+  { key: 'chitinPlates', label: 'Heavy Chitin Plates' },
+  { key: 'tailBarb', label: 'Bladed Tail' },
   { key: 'shoulderPlates', label: 'Shoulder Plates' },
   { key: 'wingFins', label: 'Glider Wing Fins' },
-  { key: 'tailBarb', label: 'Tail Stinger Barb' },
   { key: 'mandibles', label: 'Twin Mandibles' },
+];
+
+const APEX_FORM_OPTIONS: {
+  form: EvolvedForm;
+  label: string;
+  branchKey: 'thermalBranch' | 'mobilityBranch' | 'broodBranch';
+  accent: string;
+}[] = [
+  { form: 'pyre_maw', label: 'Pyre-Maw Ravager', branchKey: 'thermalBranch', accent: '#fb923c' },
+  { form: 'stalker_arachnid', label: 'Stalker-Arachnid', branchKey: 'mobilityBranch', accent: '#c084fc' },
+  { form: 'brood_matriarch', label: 'Brood Matriarch', branchKey: 'broodBranch', accent: '#a3e635' },
 ];
 
 export const EvolutionModal: React.FC<EvolutionModalProps> = ({
@@ -56,6 +73,7 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
   initialTab = 'upgrades',
   inActiveRun,
   onUpgrade,
+  onSelectForm,
   onChangeAppearance,
   onResetAppearance,
   onClose,
@@ -65,6 +83,14 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
 
   const broodStats = computeBroodStats(evolution);
   const matStats = computeMatriarchStats(evolution, appearance);
+  const activeForm = resolveEvolvedForm(evolution);
+  const hasAnyApex =
+    evolution.thermalBranch >= 3 ||
+    evolution.mobilityBranch >= 3 ||
+    evolution.broodBranch >= 3;
+
+  const branchUpgrades = EVOLUTION_UPGRADES.filter((u) => u.isBranchCore);
+  const mutationUpgrades = EVOLUTION_UPGRADES.filter((u) => !u.isBranchCore);
 
   useEffect(() => {
     setTab(initialTab);
@@ -119,16 +145,18 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
               id="evolution-heading"
               className="font-display text-2xl md:text-3xl font-extrabold text-[#f0fdf4] tracking-tight"
             >
-              Evolution
+              Evolution & Morphology
             </h2>
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#8bb59b] font-mono-tabular mt-0.5">
               <span className="text-[#a3e635] font-semibold" data-testid="evolution-biomass">
                 Biomass {biomass}
               </span>
               <span aria-hidden="true">·</span>
-              <span>Brood {broodStats.dps} DPS</span>
+              <span className="text-[#67e8f9]" data-testid="evolution-active-form">
+                {getEvolvedFormName(activeForm)}
+              </span>
               <span aria-hidden="true">·</span>
-              <span>Scale {matStats.scaleMultiplier.toFixed(2)}x</span>
+              <span>Drone {broodStats.droneDamage} Dmg</span>
               <span aria-hidden="true">·</span>
               <span>Press V or Esc to Close</span>
             </div>
@@ -147,7 +175,7 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                     : 'text-[#8bb59b] hover:text-[#e2f5ea]'
                 }`}
               >
-                Brood & Body
+                3-Branch Evolution
               </button>
               <button
                 type="button"
@@ -190,91 +218,260 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
             />
             <div className="space-y-1.5 text-xs font-mono-tabular text-[#a6cab4] pt-1 border-t border-[#1e372b]">
               <div className="flex justify-between">
-                <span className="text-[#7ca68e]">Brood Chase</span>
-                <span>{broodStats.chaseSpeed} px/s</span>
+                <span className="text-[#7ca68e]">Active Form</span>
+                <span className="text-[#f0fdf4]">{getEvolvedFormName(activeForm)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#7ca68e]">Brood Output</span>
-                <span>{broodStats.dps} DPS</span>
+                <span className="text-[#7ca68e]">Brood / Drone</span>
+                <span>{broodStats.dps} DPS / {broodStats.droneDamage} Dmg</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#7ca68e]">Max Swarm</span>
                 <span>{broodStats.maxBrood} Allies</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#7ca68e]">Claw Reach</span>
-                <span>{matStats.slashRangeTotal} px</span>
+                <span className="text-[#7ca68e]">Claw / Thermal</span>
+                <span>{matStats.slashRangeTotal} / {matStats.thermalRangeTotal} px</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#7ca68e]">Move Noise</span>
+                <span>{matStats.silentMovement ? 'Silent' : `${Math.round(matStats.noiseMultiplier * 100)}%`}</span>
               </div>
             </div>
           </div>
 
           {/* Right Column */}
           {tab === 'upgrades' ? (
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-5">
               {!inActiveRun && (
                 <div className="rounded-lg bg-[#10221a] border border-[#2b4f3d] px-4 py-3 text-xs text-[#b5d6c2]">
-                  Start a hunt to forage berries, shatter crates, and defeat fauna for Biomass to evolve your brood and body.
+                  Start a hunt to forage berries, shatter crates, and defeat fauna for Biomass to unlock Tier 3 Apex Evolutions.
                 </div>
               )}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {EVOLUTION_UPGRADES.map((def) => {
-                  const level = evolution[def.id];
-                  const cost = getUpgradeCost(def.id, level);
-                  const isMaxed = cost === null;
-                  const affordable = inActiveRun && cost !== null && biomass >= cost;
-
-                  return (
-                    <div
-                      key={def.id}
-                      className="rounded-lg bg-[#0f1f18] border border-[#223e30] p-4 flex flex-col justify-between gap-3"
-                    >
-                      <div>
-                        <div className="flex items-baseline justify-between gap-2">
-                          <h3 className="font-display text-base font-bold text-[#f0fdf4]">
-                            {def.name}
-                          </h3>
-                          <span className="font-mono-tabular text-xs text-[#67e8f9] shrink-0">
-                            Tier {level}/{def.maxLevel}
-                          </span>
-                        </div>
-                        <div className="text-xs text-[#7ca68e] mt-0.5">
-                          {def.category} Evolution · {def.formatStat(level)}
-                        </div>
-                        <p className="text-xs text-[#b5d6c2] leading-relaxed mt-2">
-                          {def.description}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#1e372b]">
-                        <span className="font-mono-tabular text-xs text-[#a3e635]">
-                          {isMaxed ? 'Fully Evolved' : `Cost ${cost} Biomass`}
-                        </span>
+              {/* Apex Form Selector (appears once any branch hits Tier 3) */}
+              {hasAnyApex && (
+                <div className="rounded-lg bg-[#10221a] border border-[#67e8f9]/35 p-3.5">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-[#67e8f9] mb-2">
+                    Unlocked Apex Forms
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {APEX_FORM_OPTIONS.map((opt) => {
+                      const unlocked = evolution[opt.branchKey] >= 3;
+                      const isActive = activeForm === opt.form;
+                      return (
                         <button
+                          key={opt.form}
                           type="button"
-                          disabled={!affordable || isMaxed}
-                          data-testid={`evolve-${def.id}`}
-                          onClick={() => onUpgrade(def.id)}
-                          className={`px-4 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-                            isMaxed
-                              ? 'bg-[#142920] text-[#6d917c] cursor-default'
-                              : affordable
-                                ? 'bg-[#22d3ee] hover:bg-[#67e8f9] text-[#051519] cursor-pointer'
-                                : 'bg-[#13251d] text-[#628471] cursor-not-allowed'
+                          disabled={!unlocked}
+                          data-testid={`select-form-${opt.form}`}
+                          onClick={() => onSelectForm(opt.form)}
+                          className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors whitespace-nowrap ${
+                            !unlocked
+                              ? 'bg-[#0b1712] border-[#1f362a] text-[#537462] cursor-not-allowed'
+                              : isActive
+                                ? 'bg-[#17362b] border-[#fde047] text-[#f0fdf4] cursor-pointer'
+                                : 'bg-[#0e2019] hover:bg-[#152e24] border-[#2d5742] text-[#d2e7da] cursor-pointer'
                           }`}
                         >
-                          {isMaxed ? 'Maxed' : 'Evolve'}
+                          {opt.label}
+                          {isActive ? ' (Active)' : !unlocked ? ' (Tier 3)' : ''}
                         </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* 3-Branch Core Lineages */}
+              <div>
+                <div className="text-xs font-semibold uppercase tracking-wider text-[#8bb59b] mb-2.5">
+                  3-Branch Apex Lineages
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {branchUpgrades.map((def) => {
+                    const level = evolution[def.id];
+                    const cost = getUpgradeCost(def.id, level);
+                    const isMaxed = cost === null;
+                    const affordable = inActiveRun && cost !== null && biomass >= cost;
+
+                    return (
+                      <div
+                        key={def.id}
+                        className="rounded-lg bg-[#10241c] border border-[#2d5742] p-3.5 flex flex-col justify-between gap-3"
+                      >
+                        <div>
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#67e8f9]">
+                            {def.category}
+                          </div>
+                          <h3 className="font-display text-sm font-bold text-[#f0fdf4] mt-0.5">
+                            {def.name}
+                          </h3>
+                          <div className="flex items-center gap-1.5 mt-2">
+                            {[1, 2, 3].map((pip) => (
+                              <span
+                                key={pip}
+                                className={`h-1.5 flex-1 rounded-sm ${
+                                  level >= pip ? 'bg-[#22d3ee]' : 'bg-[#1c382b]'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                          <div className="text-[11px] font-mono-tabular text-[#a3e635] mt-1.5">
+                            {def.formatStat(level)}
+                          </div>
+                          <p className="text-xs text-[#b5d6c2] leading-relaxed mt-1.5">
+                            {def.description}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#1e372b]">
+                          <span className="font-mono-tabular text-[11px] text-[#a3e635]">
+                            {isMaxed ? 'Apex Ready' : `${cost} Bio`}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={!affordable || isMaxed}
+                            data-testid={`evolve-${def.id}`}
+                            onClick={() => onUpgrade(def.id)}
+                            className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                              isMaxed
+                                ? 'bg-[#142920] text-[#6d917c] cursor-default'
+                                : affordable
+                                  ? 'bg-[#22d3ee] hover:bg-[#67e8f9] text-[#051519] cursor-pointer'
+                                  : 'bg-[#13251d] text-[#628471] cursor-not-allowed'
+                            }`}
+                          >
+                            {isMaxed ? 'Tier 3' : 'Evolve'}
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Tactical Sub-Mutations */}
+              <div>
+                <div className="text-xs font-semibold uppercase tracking-wider text-[#8bb59b] mb-2.5">
+                  Tactical Mutations
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {mutationUpgrades.map((def) => {
+                    const level = evolution[def.id];
+                    const cost = getUpgradeCost(def.id, level);
+                    const isMaxed = cost === null;
+                    const affordable = inActiveRun && cost !== null && biomass >= cost;
+
+                    return (
+                      <div
+                        key={def.id}
+                        className="rounded-lg bg-[#0f1f18] border border-[#223e30] p-4 flex flex-col justify-between gap-3"
+                      >
+                        <div>
+                          <div className="flex items-baseline justify-between gap-2">
+                            <h3 className="font-display text-base font-bold text-[#f0fdf4]">
+                              {def.name}
+                            </h3>
+                            <span className="font-mono-tabular text-xs text-[#67e8f9] shrink-0">
+                              Tier {level}/{def.maxLevel}
+                            </span>
+                          </div>
+                          <div className="text-xs text-[#7ca68e] mt-0.5">
+                            {def.category} · {def.formatStat(level)}
+                          </div>
+                          <p className="text-xs text-[#b5d6c2] leading-relaxed mt-2">
+                            {def.description}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#1e372b]">
+                          <span className="font-mono-tabular text-xs text-[#a3e635]">
+                            {isMaxed ? 'Fully Evolved' : `Cost ${cost} Biomass`}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={!affordable || isMaxed}
+                            data-testid={`evolve-${def.id}`}
+                            onClick={() => onUpgrade(def.id)}
+                            className={`px-4 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                              isMaxed
+                                ? 'bg-[#142920] text-[#6d917c] cursor-default'
+                                : affordable
+                                  ? 'bg-[#22d3ee] hover:bg-[#67e8f9] text-[#051519] cursor-pointer'
+                                  : 'bg-[#13251d] text-[#628471] cursor-not-allowed'
+                            }`}
+                          >
+                            {isMaxed ? 'Maxed' : 'Evolve'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           ) : (
             <div className="flex flex-col gap-5">
-              {/* Proportions Sliders */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {/* Torso & Abdomen Proportions Sliders */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <label className="block rounded-lg bg-[#0f1f18] border border-[#223e30] p-3.5">
+                  <div className="flex items-center justify-between text-xs mb-2">
+                    <span className="font-semibold text-[#e2f5ea]">Torso Length</span>
+                    <span className="font-mono-tabular text-[#67e8f9]" data-testid="editor-torso-value">
+                      {appearance.torsoLength.toFixed(2)}x
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    data-testid="editor-torso-slider"
+                    min={0.75}
+                    max={1.55}
+                    step={0.05}
+                    value={appearance.torsoLength}
+                    onChange={(e) =>
+                      onChangeAppearance({
+                        ...appearance,
+                        torsoLength: parseFloat(e.target.value),
+                      })
+                    }
+                    className="w-full accent-[#22d3ee] cursor-pointer"
+                  />
+                  <div className="flex justify-between text-[10px] text-[#7ca68e] mt-1">
+                    <span>Compact</span>
+                    <span>Multi-Segmented</span>
+                  </div>
+                </label>
+
+                <label className="block rounded-lg bg-[#0f1f18] border border-[#223e30] p-3.5">
+                  <div className="flex items-center justify-between text-xs mb-2">
+                    <span className="font-semibold text-[#e2f5ea]">Abdomen Posture / Angle</span>
+                    <span className="font-mono-tabular text-[#67e8f9]" data-testid="editor-posture-value">
+                      {appearance.abdomenPosture >= 0 ? '+' : ''}
+                      {appearance.abdomenPosture.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    data-testid="editor-posture-slider"
+                    min={-0.35}
+                    max={0.35}
+                    step={0.05}
+                    value={appearance.abdomenPosture}
+                    onChange={(e) =>
+                      onChangeAppearance({
+                        ...appearance,
+                        abdomenPosture: parseFloat(e.target.value),
+                      })
+                    }
+                    className="w-full accent-[#22d3ee] cursor-pointer"
+                  />
+                  <div className="flex justify-between text-[10px] text-[#7ca68e] mt-1">
+                    <span>Low Stealth Stance</span>
+                    <span>High Combat Stance</span>
+                  </div>
+                </label>
+
                 <label className="block rounded-lg bg-[#0f1f18] border border-[#223e30] p-3.5">
                   <div className="flex items-center justify-between text-xs mb-2">
                     <span className="font-semibold text-[#e2f5ea]">Body Scale</span>
@@ -365,9 +562,9 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                 </div>
               </div>
 
-              {/* Expandable Anatomical Features */}
+              {/* Abdomen & Torso Anatomical Features */}
               <div>
-                <div className="text-xs font-semibold text-[#8bb59b] mb-2">Anatomical Features</div>
+                <div className="text-xs font-semibold text-[#8bb59b] mb-2">Abdomen & Torso Features</div>
                 <div className="flex flex-wrap gap-2">
                   {FEATURE_OPTIONS.map((feat) => {
                     const active = appearance.features[feat.key];
@@ -375,6 +572,7 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                       <button
                         key={feat.key}
                         type="button"
+                        data-testid={`editor-feature-${feat.key}`}
                         aria-pressed={active}
                         onClick={() => toggleFeature(feat.key)}
                         className={`px-3.5 py-2 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${

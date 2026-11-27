@@ -142,13 +142,23 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
       <div className="relative z-10 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#9ec2ad] tracking-wide">
         <span>WASD / Arrows Move</span>
         <span className="text-[#4b755c]" aria-hidden="true">·</span>
-        <span>Left Click / Space Claw Slash</span>
+        <span>LMB / Space Claw Slash</span>
         <span className="text-[#4b755c]" aria-hidden="true">·</span>
-        <span>Right Click / Shift Thermal Breath</span>
+        <span>RMB / Shift Thermal</span>
         <span className="text-[#4b755c]" aria-hidden="true">·</span>
-        <span>E / F Lay Brood Egg</span>
+        <span>E Brood / F Drone Egg</span>
         <span className="text-[#4b755c]" aria-hidden="true">·</span>
-        <span>Esc Pause</span>
+        <span>R Roar</span>
+        <span className="text-[#4b755c]" aria-hidden="true">·</span>
+        <span>Q Leap</span>
+        <span className="text-[#4b755c]" aria-hidden="true">·</span>
+        <span>B Build Nest</span>
+        <span className="text-[#4b755c]" aria-hidden="true">·</span>
+        <span>H Reinforce</span>
+        <span className="text-[#4b755c]" aria-hidden="true">·</span>
+        <span>N Larder</span>
+        <span className="text-[#4b755c]" aria-hidden="true">·</span>
+        <span>G Bestiary</span>
       </div>
     </div>
   );

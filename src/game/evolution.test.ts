@@ -7,6 +7,7 @@ import {
   createInitialEvolutionState,
   getUpgradeCost,
   purchaseUpgrade,
+  resolveEvolvedForm,
   sanitizeAppearance,
 } from './evolution';
 
@@ -43,42 +44,88 @@ test('evolution upgrade purchases spend biomass, respect max caps, and reject in
 test('brood upgrades measurably increase speed, DPS, vitality, and swarm capacity', () => {
   const base = computeBroodStats(createInitialEvolutionState());
   const evolved = computeBroodStats({
+    ...createInitialEvolutionState(),
     broodSpeed: 3,
     broodDps: 4,
     broodCap: 2,
-    bodyGrowth: 0,
   });
 
   assert.ok(evolved.chaseSpeed > base.chaseSpeed);
   assert.ok(evolved.followSpeed > base.followSpeed);
   assert.ok(evolved.dps > base.dps * 2.5);
+  assert.ok(evolved.droneDamage > base.droneDamage);
   assert.ok(evolved.maxHp > base.maxHp);
   assert.equal(evolved.maxBrood, base.maxBrood + 2);
   assert.ok(evolved.eggHatchTime < base.eggHatchTime);
 });
 
-test('matriarch body growth and appearance customization expand scale, range, and sanitize bounds', () => {
+test('3-branch Tier 3 evolutions unlock distinct Apex forms and bonuses', () => {
+  let pyre = createInitialEvolutionState();
+  let bio = 500;
+  for (let i = 0; i < 3; i++) {
+    const r = purchaseUpgrade(pyre, bio, 'thermalBranch');
+    pyre = r.nextState;
+    bio = r.nextBiomass;
+  }
+  assert.equal(resolveEvolvedForm(pyre), 'pyre_maw');
+  const pyreStats = computeMatriarchStats(pyre, createDefaultAppearance());
+  assert.equal(pyreStats.instantWoodDestruction, true);
+  assert.ok(pyreStats.thermalRangeTotal > 300);
+
+  let stalker = createInitialEvolutionState();
+  bio = 500;
+  for (let i = 0; i < 3; i++) {
+    const r = purchaseUpgrade(stalker, bio, 'mobilityBranch');
+    stalker = r.nextState;
+    bio = r.nextBiomass;
+  }
+  assert.equal(resolveEvolvedForm(stalker), 'stalker_arachnid');
+  const stalkerStats = computeMatriarchStats(stalker, createDefaultAppearance());
+  assert.equal(stalkerStats.silentMovement, true);
+  assert.equal(stalkerStats.noiseMultiplier, 0);
+  assert.equal(stalkerStats.leapDamageMultiplier, 2.2);
+
+  let matriarch = createInitialEvolutionState();
+  bio = 500;
+  for (let i = 0; i < 3; i++) {
+    const r = purchaseUpgrade(matriarch, bio, 'broodBranch');
+    matriarch = r.nextState;
+    bio = r.nextBiomass;
+  }
+  assert.equal(resolveEvolvedForm(matriarch), 'brood_matriarch');
+  const broodStats = computeBroodStats(matriarch);
+  assert.equal(broodStats.doubleDroneEggs, true);
+  assert.ok(broodStats.droneDamage >= 40);
+});
+
+test('matriarch body growth and abdomen/torso appearance customization expand scale, range, and sanitize bounds', () => {
   const appearance = sanitizeAppearance({
     bodyScale: 2.5,
     tailScale: 0.2,
+    torsoLength: 2.4,
+    abdomenPosture: -0.9,
     crestStyle: 'crown',
     clawStyle: 'scythe',
     carapaceColor: '#362022',
     accentColor: 'invalid-color',
-    features: { wingFins: true, mandibles: true },
+    features: { wingFins: true, mandibles: true, chitinPlates: true, thermalSac: false },
   });
 
   assert.equal(appearance.bodyScale, 1.45);
   assert.equal(appearance.tailScale, 0.8);
+  assert.equal(appearance.torsoLength, 1.55);
+  assert.equal(appearance.abdomenPosture, -0.35);
   assert.equal(appearance.crestStyle, 'crown');
   assert.equal(appearance.clawStyle, 'scythe');
   assert.equal(appearance.carapaceColor, '#362022');
   assert.equal(appearance.accentColor, createDefaultAppearance().accentColor);
   assert.equal(appearance.features.wingFins, true);
   assert.equal(appearance.features.mandibles, true);
+  assert.equal(appearance.features.chitinPlates, true);
+  assert.equal(appearance.features.thermalSac, false);
 
   const stats = computeMatriarchStats(
-    { broodSpeed: 0, broodDps: 0, broodCap: 0, bodyGrowth: 3 },
+    { ...createInitialEvolutionState(), bodyGrowth: 3 },
     appearance
   );
   assert.ok(stats.scaleMultiplier > 1.4);

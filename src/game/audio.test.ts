@@ -31,6 +31,13 @@ test('biomes produce distinct dominant ambient beds in clear playing state', () 
     phase: 'playing',
     modalFrozen: false,
   });
+  const glacier = getAmbientProfile({
+    biomeId: 'glacier',
+    weatherKind: 'clear',
+    weatherIntensity: 0,
+    phase: 'playing',
+    modalFrozen: false,
+  });
 
   assert.equal(canopy.masterScale, 1);
   assert.ok(fernglade.foliageGain > ruins.foliageGain);
@@ -39,6 +46,7 @@ test('biomes produce distinct dominant ambient beds in clear playing state', () 
   assert.ok(ruins.dripRate > 0 && canopy.dripRate === 0);
   assert.ok(caldera.rumbleGain > canopy.rumbleGain);
   assert.ok(caldera.ventRate > 0 && ruins.ventRate === 0);
+  assert.ok(glacier.windGain > canopy.windGain);
   assert.equal(canopy.rainGain, 0);
   assert.equal(canopy.fogGain, 0);
 });

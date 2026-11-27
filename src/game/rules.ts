@@ -1,4 +1,4 @@
-import { BiomeId, WeatherKind } from './types';
+import { BiomeId, NestPreview, NestSuitability, WeatherKind, WorldProp } from './types';
 
 export const CHUNK_SIZE = 720;
 export const SPAWN_SAFE_RADIUS = 240;
@@ -11,6 +11,11 @@ export const SLASH_ARC_RAD = Math.PI * 0.88; // ~158 deg sweep
 export const THERMAL_RANGE = 235;
 export const THERMAL_HALF_ANGLE = 0.42; // ~48 deg total cone
 export const MAX_CONCURRENT_ATTACKERS = 3;
+
+export const ENEMY_LEASH_SECONDS = 3.0;
+export const NEST_BUILD_RADIUS = 148;
+export const NEST_BUILD_REACH = 210;
+export const NEST_REINFORCE_WOOD_COST = 3;
 
 export function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -144,8 +149,82 @@ export const LEAP_DURATION = 0.42;
 export const LEAP_DISTANCE = 230;
 export const LEAP_AOE_RADIUS = 135;
 export const LEAP_STUN_BASE = 1.2;
-export const NEST_RADIUS = 180;
+export const NEST_RADIUS = NEST_BUILD_RADIUS;
 export const NEST_MAX_FOOD = 200;
+export const DRONE_EGG_HUNGER_COST = 26;
+export const ROAR_COOLDOWN = 4.0;
+
+/**
+ * Evaluates terrain suitability for placing a player burrow nest at (wx, wy):
+ * - Near rocks/cliffs (>= 2 boulders/altars/ice ledges nearby) -> 'defense' (High Defense, unpathable to ground foes)
+ * - Inside dense trees (>= 2 living trees nearby) -> 'stealth' (High Stealth, hidden from passing patrols)
+ * - Open ground -> 'open' (Fast Hatching 2.5x, exposed to patrols)
+ */
+export function evaluateNestSite(
+  wx: number,
+  wy: number,
+  props: readonly WorldProp[],
+  active = true
+): NestPreview {
+  let blocked = false;
+  let nearbyRocks = 0;
+  let nearbyTrees = 0;
+
+  for (let i = 0; i < props.length; i++) {
+    const p = props[i];
+    const d = Math.hypot(p.x - wx, p.y - wy);
+    if (p.solid && !p.isStump && d < p.radius + 42) {
+      blocked = true;
+    }
+    if ((p.kind === 'boulder' || p.kind === 'altar' || p.kind === 'ice_patch') && d <= 220) {
+      nearbyRocks++;
+    } else if (p.kind === 'tree' && !p.isStump && p.solid && d <= 220) {
+      nearbyTrees++;
+    }
+  }
+
+  let suitability: NestSuitability = 'open';
+  let label = 'Open Ground · Fast Hatching';
+  let detail = '2.5x Egg Incubation · Exposed to Patrols';
+
+  if (nearbyRocks >= 2) {
+    suitability = 'defense';
+    label = 'Rocky Ridge · High Defense';
+    detail = 'Unpathable Ridge Wall Blocks Ground Foes · 1.8x Hatch';
+  } else if (nearbyTrees >= 2) {
+    suitability = 'stealth';
+    label = 'Dense Canopy · High Stealth';
+    detail = 'Hidden from Passing Patrols · 1.8x Hatch';
+  }
+
+  if (blocked) {
+    detail = 'Blocked by Obstacle — Move to Clear Spot';
+  }
+
+  return {
+    active,
+    x: wx,
+    y: wy,
+    radius: NEST_BUILD_RADIUS,
+    valid: !blocked,
+    suitability,
+    label,
+    detail,
+    nearbyRocks,
+    nearbyTrees,
+  };
+}
+
+export function getNestSuitabilityName(suitability: NestSuitability): string {
+  switch (suitability) {
+    case 'defense':
+      return 'High Defense';
+    case 'stealth':
+      return 'High Stealth';
+    case 'open':
+      return 'Fast Hatching';
+  }
+}
 
 export function getBiomeDisplayName(id: BiomeId): string {
   switch (id) {
@@ -194,10 +273,11 @@ export function canLayBroodEgg(
   activeEggs: number,
   activeHatchlings: number,
   cooldown: number,
-  maxBrood = MAX_BROOD_TOTAL
+  maxBrood = MAX_BROOD_TOTAL,
+  cost = EGG_HUNGER_COST
 ): boolean {
   if (cooldown > 0) return false;
-  if (hunger < EGG_HUNGER_COST + 4) return false; // prevent accidental suicide on egg lay
+  if (hunger < cost + 4) return false; // prevent accidental suicide on egg lay
   if (activeEggs + activeHatchlings >= maxBrood) return false;
   return true;
 }

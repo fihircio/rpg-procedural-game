@@ -8,8 +8,13 @@ import {
   resolveCircleObstaclePush,
   pickBiomeWeather,
   getWeatherModifiers,
+  getBiomeDisplayName,
+  DRONE_EGG_HUNGER_COST,
   EGG_HUNGER_COST,
+  ENEMY_LEASH_SECONDS,
+  evaluateNestSite,
 } from './rules';
+import { WorldProp } from './types';
 
 test('hunger drains faster while moving and breathing, and drains HP at zero hunger', () => {
   const resting = stepSurvivalResources({
@@ -59,11 +64,13 @@ test('isTargetInCone accurately detects hits inside arc and rejects targets behi
   assert.equal(isTargetInCone(0, 0, 0, 100, Math.PI / 3, 150, 0, 10), false);
 });
 
-test('brood egg rules enforce hunger cost, cooldown, and brood cap', () => {
+test('brood and drone egg rules enforce hunger cost, cooldown, and brood cap', () => {
   assert.equal(canLayBroodEgg(EGG_HUNGER_COST + 10, 0, 0, 0), true);
   assert.equal(canLayBroodEgg(10, 0, 0, 0), false);
   assert.equal(canLayBroodEgg(80, 2, 3, 0), false);
   assert.equal(canLayBroodEgg(80, 0, 0, 0.4), false);
+  assert.equal(canLayBroodEgg(EGG_HUNGER_COST + 4, 0, 0, 0, 5, DRONE_EGG_HUNGER_COST), false);
+  assert.equal(canLayBroodEgg(DRONE_EGG_HUNGER_COST + 4, 0, 0, 0, 5, DRONE_EGG_HUNGER_COST), true);
 });
 
 test('threat level scales with time, distance, and kills', () => {
@@ -79,9 +86,11 @@ test('circle obstacle push resolves overlap cleanly', () => {
   assert.ok(Math.abs(res.x - 30) < 0.001);
 });
 
-test('biome weather biases and modifiers behave as expected', () => {
+test('biome weather biases, display names, and modifiers behave as expected', () => {
+  assert.equal(getBiomeDisplayName('glacier'), 'Frozen Glacier');
   assert.equal(pickBiomeWeather('caldera', 0.5), 'acid_rain');
   assert.equal(pickBiomeWeather('fernglade', 0.5), 'dense_fog');
+  assert.equal(pickBiomeWeather('glacier', 0.5), 'dense_fog');
 
   const clearMods = getWeatherModifiers('clear', 1);
   assert.equal(clearMods.moveSpeedMultiplier, 1);
@@ -94,4 +103,57 @@ test('biome weather biases and modifiers behave as expected', () => {
   const fogMods = getWeatherModifiers('dense_fog', 1);
   assert.ok(fogMods.visibilityFogAlpha > 0.5);
   assert.ok(fogMods.moveSpeedMultiplier < 1);
+});
+
+function makeProp(id: number, kind: WorldProp['kind'], x: number, y: number, solid = true, isStump = false): WorldProp {
+  return {
+    id,
+    kind,
+    x,
+    y,
+    radius: 22,
+    height: 40,
+    hp: 65,
+    maxHp: 65,
+    destructible: kind === 'tree' && !isStump,
+    solid,
+    rotation: 0,
+    variant: 0,
+    hitFlash: 0,
+    swayPhase: 0,
+    isStump,
+  };
+}
+
+test('evaluateNestSite classifies rocky defense, dense-tree stealth, open ground, and blocked sites', () => {
+  assert.equal(ENEMY_LEASH_SECONDS, 3.0);
+
+  const openRes = evaluateNestSite(0, 0, []);
+  assert.equal(openRes.valid, true);
+  assert.equal(openRes.suitability, 'open');
+
+  const defenseRes = evaluateNestSite(0, 0, [
+    makeProp(1, 'boulder', 120, 0),
+    makeProp(2, 'boulder', -130, 40),
+  ]);
+  assert.equal(defenseRes.valid, true);
+  assert.equal(defenseRes.suitability, 'defense');
+
+  const stealthRes = evaluateNestSite(0, 0, [
+    makeProp(3, 'tree', 110, 60),
+    makeProp(4, 'tree', -120, -40),
+  ]);
+  assert.equal(stealthRes.valid, true);
+  assert.equal(stealthRes.suitability, 'stealth');
+
+  // Stumps no longer count as dense canopy stealth cover
+  const stumpRes = evaluateNestSite(0, 0, [
+    makeProp(5, 'tree', 110, 60, false, true),
+    makeProp(6, 'tree', -120, -40, false, true),
+  ]);
+  assert.equal(stumpRes.suitability, 'open');
+
+  // Overlapping a solid obstacle makes placement invalid
+  const blockedRes = evaluateNestSite(0, 0, [makeProp(7, 'boulder', 20, 0)]);
+  assert.equal(blockedRes.valid, false);
 });

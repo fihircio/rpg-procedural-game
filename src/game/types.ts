@@ -17,9 +17,11 @@ export type PropKind =
   | 'acid_pool'
   | 'ice_patch';
 
-export type PickupKind = 'berry' | 'tuber' | 'fruit' | 'nutrient' | 'apex_core';
+export type PickupKind = 'berry' | 'tuber' | 'fruit' | 'nutrient' | 'apex_core' | 'wood' | 'grub';
 
 export type EnemyKind = 'stalker' | 'brute' | 'spitter' | 'vine' | 'hunter' | 'boss';
+
+export type EnemyAggroState = 'idle' | 'patrol' | 'combat' | 'returning';
 
 export type EnemyAIState =
   | 'patrol'
@@ -33,13 +35,76 @@ export type EnemyAIState =
   | 'charge'
   | 'barrage';
 
+export type EvolvedForm = 'base' | 'pyre_maw' | 'stalker_arachnid' | 'brood_matriarch';
+
+export type NestSuitability = 'defense' | 'stealth' | 'open';
+
+export interface NestFeature {
+  x: number;
+  y: number;
+  radius: number;
+}
+
+export interface NestWall {
+  x: number;
+  y: number;
+  radius: number;
+  kind: 'rock' | 'wood';
+}
+
+export interface PlayerNest {
+  x: number;
+  y: number;
+  radius: number;
+  suitability: NestSuitability;
+  hatchMultiplier: number;
+  reinforcementLevel: number;
+  entranceAngle: number;
+  mound: NestFeature;
+  larder: NestFeature & { foodBank: number; maxFood: number };
+  vent: NestFeature;
+  walls: NestWall[];
+  canopyAlpha: number;
+  playerInside: boolean;
+  scentAlertOutside: number;
+}
+
+export interface NestPreview {
+  active: boolean;
+  x: number;
+  y: number;
+  radius: number;
+  valid: boolean;
+  suitability: NestSuitability;
+  label: string;
+  detail: string;
+  nearbyRocks: number;
+  nearbyTrees: number;
+}
+
+export interface AcousticRipple {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  loudness: number; // 0..100
+  life: number;
+  maxLife: number;
+  color: string;
+  isRoar?: boolean;
+  dirAngle?: number;
+}
+
 export interface NestState {
   x: number;
   y: number;
   active: boolean;
+  suitability: NestSuitability;
   foodBank: number;
   maxFood: number;
   radius: number;
+  reinforcementLevel: number;
 }
 
 export interface BossEntityRef {
@@ -63,6 +128,11 @@ export interface WorldProp {
   variant: number;
   hitFlash: number;
   swayPhase: number;
+  shakeTimer?: number;
+  burningTimer?: number;
+  burnTickTimer?: number;
+  isStump?: boolean;
+  charred?: boolean;
 }
 
 export interface PickupItem {
@@ -77,6 +147,7 @@ export interface PickupItem {
   bobPhase: number;
   ttl: number; // -1 for permanent world forage, >0 for dropped nutrients
   biomassValue?: number;
+  woodValue?: number;
 }
 
 export interface PlayerState {
@@ -105,6 +176,7 @@ export interface PlayerState {
   isBreathing: boolean;
   breathTickTimer: number;
   eggCooldown: number;
+  roarCooldown: number;
   squashX: number;
   squashY: number;
   hurtShake: number;
@@ -114,6 +186,7 @@ export interface PlayerState {
   inNest: boolean;
   inAltar: boolean;
   inAcid: boolean;
+  netSlowTimer: number;
 }
 
 export interface BroodEgg {
@@ -124,7 +197,7 @@ export interface BroodEgg {
   age: number;
   hatchTime: number;
   pulsePhase: number;
-  variant?: 'skirmisher' | 'spitter';
+  variant?: 'skirmisher' | 'spitter' | 'drone';
 }
 
 export interface Hatchling {
@@ -143,8 +216,13 @@ export interface Hatchling {
   hitFlash: number;
   life: number;
   maxLife: number;
-  variant: 'skirmisher' | 'spitter';
+  variant: 'skirmisher' | 'spitter' | 'drone';
   spitCooldown: number;
+  matured: boolean;
+  matureAge: number;
+  soundTargetX: number | null;
+  soundTargetY: number | null;
+  soundTargetTimer: number;
 }
 
 export interface Enemy {
@@ -161,6 +239,15 @@ export interface Enemy {
   armor: number; // 0..1 damage reduction, melted by thermal breath
   speed: number;
   damage: number;
+  aggroState: EnemyAggroState;
+  homeX: number;
+  homeY: number;
+  patrolTargetX: number;
+  patrolTargetY: number;
+  territoryRadius: number;
+  aggroSightRadius: number;
+  leashTimer: number;
+  disengageCooldown: number;
   aiState: EnemyAIState;
   stateTimer: number;
   orbitDir: number;
@@ -175,6 +262,7 @@ export interface Enemy {
   telegraphY: number;
   stunTimer: number;
   spotlightAngle?: number;
+  campTimer?: number;
 }
 
 export interface Projectile {
@@ -296,10 +384,13 @@ export interface HudSnapshot {
   weatherLabel: string;
   threatLevel: number;
   hatchlingCount: number;
+  droneCount: number;
   eggCount: number;
   maxBrood: number;
   biomass: number;
+  wood: number;
   evolution: EvolutionState;
+  evolvedForm: EvolvedForm;
   bestiaryCount: number;
   bestiaryTotal: number;
   kills: number;
@@ -307,10 +398,22 @@ export interface HudSnapshot {
   seed: number;
   slashReadyRatio: number;
   eggReady: boolean;
+  droneEggReady: boolean;
   eggCooldownRatio: number;
   leapReady: boolean;
   leapCooldownRatio: number;
+  roarReady: boolean;
+  roarCooldownRatio: number;
   alertLevel: number;
+  inNest: boolean;
+  nestBuilt: boolean;
+  nestBuildMode: boolean;
+  nestSuitability: NestSuitability | null;
+  nestReinforcement: number;
+  inAltar: boolean;
+  inAcid: boolean;
+  larderFood: number;
+  larderMaxFood: number;
   nest: NestState | null;
   boss: BossEntityRef | null;
   starving: boolean;
