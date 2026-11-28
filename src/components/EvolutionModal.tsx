@@ -190,7 +190,9 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.setSize(272, 272, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = 1.08;
+    renderer.shadowMap.enabled = !isSw;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
@@ -207,26 +209,53 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
       const room = new RoomEnvironment();
       envTex = pmrem.fromScene(room, 0.04).texture;
       scene.environment = envTex;
+      scene.environmentIntensity = 0.55;
       room.dispose();
       pmrem.dispose();
     } catch {
       // ignore if PMREM unavailable
     }
 
-    const hemi = new THREE.HemisphereLight('#a7f3d0', '#12241b', 0.95);
-    const dir = new THREE.DirectionalLight('#fff4d6', 1.75);
-    dir.position.set(3, 5, 4);
-    scene.add(hemi, dir);
+    const hemi = new THREE.HemisphereLight('#94d2bd', '#111d17', 0.72);
+    const keyLight = new THREE.DirectionalLight('#ffeed2', 2.0);
+    keyLight.position.set(3.2, 4.8, 3.8);
+    keyLight.castShadow = !isSw;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.bias = -0.0004;
+    keyLight.shadow.normalBias = 0.02;
+    keyLight.shadow.camera.near = 0.5;
+    keyLight.shadow.camera.far = 16;
+    const d = 2.8;
+    keyLight.shadow.camera.left = -d;
+    keyLight.shadow.camera.right = d;
+    keyLight.shadow.camera.top = d;
+    keyLight.shadow.camera.bottom = -d;
 
-    const pedestal = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.7, 1.88, 0.14, 28),
-      new THREE.MeshStandardMaterial({ color: '#13281f', roughness: 0.85 })
-    );
-    pedestal.position.y = -0.07;
-    scene.add(pedestal);
+    const rimLight = new THREE.DirectionalLight('#6ab8cf', 1.15);
+    rimLight.position.set(-3.4, 2.5, -3.2);
+
+    const fillLight = new THREE.DirectionalLight('#8da898', 0.55);
+    fillLight.position.set(1.2, -1.5, -2.5);
+
+    scene.add(hemi, keyLight, rimLight, fillLight);
 
     const textures = createSharedTextures(renderer.capabilities.getMaxAnisotropy());
     previewTexRef.current = textures;
+
+    const pedestal = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.7, 1.88, 0.14, 32),
+      new THREE.MeshStandardMaterial({
+        color: '#182420',
+        bumpMap: textures.rockBump,
+        bumpScale: 0.03,
+        roughnessMap: textures.rockRough,
+        roughness: 0.9,
+        metalness: 0.05,
+      })
+    );
+    pedestal.position.y = -0.07;
+    pedestal.receiveShadow = true;
+    scene.add(pedestal);
 
     const camera = new THREE.PerspectiveCamera(44, 1, 0.1, 45);
     const baseCam = new THREE.Vector3(3.35, 1.85, 3.35);
@@ -1389,9 +1418,26 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
               {/* 5. ELONGATED ABDOMEN (BROOD SAC & REAR SCALES) */}
               {showSection('abdomen') && (
                 <section className="rounded-lg bg-[#0f1f18] border border-[#223e30] p-4 space-y-3.5">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#67e8f9]">
-                    5. Elongated Abdomen (Brood Sac & Rear Scales)
-                  </h3>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#67e8f9]">
+                      5. Elongated Abdomen (Brood Sac & Rear Scales)
+                    </h3>
+                    <button
+                      type="button"
+                      data-testid="toggle-widen-abdomen"
+                      aria-pressed={appearance.abdomen.widenAbdomen}
+                      onClick={() =>
+                        updateAbdomen({ widenAbdomen: !appearance.abdomen.widenAbdomen })
+                      }
+                      className={`px-2.5 py-1 rounded text-xs font-semibold border transition-colors cursor-pointer ${
+                        appearance.abdomen.widenAbdomen
+                          ? 'bg-[#163428] border-[#a3e635]/70 text-[#f0fdf4]'
+                          : 'bg-[#0b1712] border-[#203c2e] text-[#8bb59b] hover:text-[#e2f5ea]'
+                      }`}
+                    >
+                      {appearance.abdomen.widenAbdomen ? '✓ Widen Abdomen' : 'Widen Abdomen'}
+                    </button>
+                  </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <label className="block">
@@ -1685,19 +1731,36 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                     <h3 className="text-xs font-bold uppercase tracking-wider text-[#67e8f9]">
                       6. Spiky Segmented Tail & Bone-Spike Mace
                     </h3>
-                    <button
-                      type="button"
-                      data-testid="toggle-tail-mace"
-                      aria-pressed={appearance.tail.maceEnabled}
-                      onClick={() => updateTail({ maceEnabled: !appearance.tail.maceEnabled })}
-                      className={`px-2.5 py-1 rounded text-xs font-semibold border transition-colors cursor-pointer ${
-                        appearance.tail.maceEnabled
-                          ? 'bg-[#163428] border-[#a3e635]/70 text-[#f0fdf4]'
-                          : 'bg-[#0b1712] border-[#203c2e] text-[#8bb59b]'
-                      }`}
-                    >
-                      {appearance.tail.maceEnabled ? '✓ Bone Mace Club' : 'Bone Mace Off'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="toggle-tail-mace"
+                        aria-pressed={appearance.tail.maceEnabled}
+                        onClick={() => updateTail({ maceEnabled: !appearance.tail.maceEnabled })}
+                        className={`px-2.5 py-1 rounded text-xs font-semibold border transition-colors cursor-pointer ${
+                          appearance.tail.maceEnabled
+                            ? 'bg-[#163428] border-[#a3e635]/70 text-[#f0fdf4]'
+                            : 'bg-[#0b1712] border-[#203c2e] text-[#8bb59b]'
+                        }`}
+                      >
+                        {appearance.tail.maceEnabled ? '✓ Bone Mace Club' : 'Bone Mace Off'}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="toggle-tail-knife"
+                        aria-pressed={appearance.tail.knifeEndEnabled}
+                        onClick={() =>
+                          updateTail({ knifeEndEnabled: !appearance.tail.knifeEndEnabled })
+                        }
+                        className={`px-2.5 py-1 rounded text-xs font-semibold border transition-colors cursor-pointer ${
+                          appearance.tail.knifeEndEnabled
+                            ? 'bg-[#163428] border-[#67e8f9]/80 text-[#f0fdf4]'
+                            : 'bg-[#0b1712] border-[#203c2e] text-[#8bb59b] hover:text-[#e2f5ea]'
+                        }`}
+                      >
+                        {appearance.tail.knifeEndEnabled ? '✓ Sharp Knife End' : 'Sharp Knife End'}
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

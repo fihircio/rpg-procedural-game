@@ -37,9 +37,15 @@ export interface SharedTextures {
   rockRough: THREE.CanvasTexture;
   chitin: THREE.CanvasTexture;
   chitinBump: THREE.CanvasTexture;
+  chitinNormal: THREE.CanvasTexture;
   chitinRough: THREE.CanvasTexture;
+  flesh: THREE.CanvasTexture;
   fleshBump: THREE.CanvasTexture;
+  fleshNormal: THREE.CanvasTexture;
   fleshRough: THREE.CanvasTexture;
+  bone: THREE.CanvasTexture;
+  boneNormal: THREE.CanvasTexture;
+  boneRough: THREE.CanvasTexture;
   foliage: THREE.CanvasTexture;
   foliageRough: THREE.CanvasTexture;
   padRidgedBump: THREE.CanvasTexture;
@@ -72,6 +78,135 @@ export function createSharedTextures(maxAnisotropy = 4): SharedTextures {
     t.anisotropy = aniso;
     if (repeat !== 1) t.repeat.set(repeat, repeat);
     return t;
+  };
+
+  // Deterministic pseudo-noise helpers for crisp organic 256x256 PBR heightfields
+  const hash2 = (x: number, y: number, seed: number) => {
+    const n = Math.sin(x * 127.1 + y * 311.7 + seed * 74.7) * 43758.5453123;
+    return n - Math.floor(n);
+  };
+  const vnoise = (x: number, y: number, period: number, seed: number) => {
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    const xf = x - xi;
+    const yf = y - yi;
+    const u = xf * xf * (3 - 2 * xf);
+    const v = yf * yf * (3 - 2 * yf);
+    const x0 = ((xi % period) + period) % period;
+    const x1 = (x0 + 1) % period;
+    const y0 = ((yi % period) + period) % period;
+    const y1 = (y0 + 1) % period;
+    const a = hash2(x0, y0, seed);
+    const b = hash2(x1, y0, seed);
+    const c = hash2(x0, y1, seed);
+    const d = hash2(x1, y1, seed);
+    return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+  };
+  const fbmTile = (u: number, v: number, baseFreq: number, octaves: number, seed: number) => {
+    let sum = 0;
+    let amp = 0.5;
+    let freq = baseFreq;
+    let norm = 0;
+    for (let o = 0; o < octaves; o++) {
+      sum += amp * vnoise(u * freq, v * freq, freq, seed + o * 17);
+      norm += amp;
+      amp *= 0.5;
+      freq *= 2;
+    }
+    return sum / norm;
+  };
+
+  const makeHeightPBR = (
+    size: number,
+    strength: number,
+    heightFn: (u: number, v: number) => number,
+    albedoFn: (h: number, u: number, v: number) => [number, number, number],
+    roughFn: (h: number, u: number, v: number) => number
+  ) => {
+    const heights = new Float32Array(size * size);
+    const albedoData = new Uint8ClampedArray(size * size * 4);
+    const roughData = new Uint8ClampedArray(size * size * 4);
+    const normData = new Uint8ClampedArray(size * size * 4);
+
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const h = Math.max(0, Math.min(1, heightFn(u, v)));
+        const idx = y * size + x;
+        heights[idx] = h;
+        const [ar, ag, ab] = albedoFn(h, u, v);
+        const p = idx * 4;
+        albedoData[p] = Math.max(0, Math.min(255, Math.round(ar)));
+        albedoData[p + 1] = Math.max(0, Math.min(255, Math.round(ag)));
+        albedoData[p + 2] = Math.max(0, Math.min(255, Math.round(ab)));
+        albedoData[p + 3] = 255;
+
+        const rv = Math.max(0, Math.min(255, Math.round(roughFn(h, u, v) * 255)));
+        roughData[p] = rv;
+        roughData[p + 1] = rv;
+        roughData[p + 2] = rv;
+        roughData[p + 3] = 255;
+      }
+    }
+
+    for (let y = 0; y < size; y++) {
+      const ym = (y - 1 + size) % size;
+      const yp = (y + 1) % size;
+      for (let x = 0; x < size; x++) {
+        const xm = (x - 1 + size) % size;
+        const xp = (x + 1) % size;
+        const dx = (heights[y * size + xp] - heights[y * size + xm]) * strength;
+        const dy = (heights[yp * size + x] - heights[ym * size + x]) * strength;
+        let nx = -dx;
+        let ny = -dy;
+        let nz = 1.0;
+        const inv = 1 / Math.hypot(nx, ny, nz);
+        nx *= inv;
+        ny *= inv;
+        nz *= inv;
+        const p = (y * size + x) * 4;
+        normData[p] = Math.round((nx * 0.5 + 0.5) * 255);
+        normData[p + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+        normData[p + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+        normData[p + 3] = 255;
+      }
+    }
+
+    const toCanvasTex = (data: Uint8ClampedArray, isColor: boolean) => {
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        const img = ctx.createImageData(size, size);
+        img.data.set(data);
+        ctx.putImageData(img, 0, 0);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.anisotropy = aniso;
+      return tex;
+    };
+
+    const bumpData = new Uint8ClampedArray(size * size * 4);
+    for (let i = 0; i < heights.length; i++) {
+      const b = Math.round(heights[i] * 255);
+      const p = i * 4;
+      bumpData[p] = b;
+      bumpData[p + 1] = b;
+      bumpData[p + 2] = b;
+      bumpData[p + 3] = 255;
+    }
+
+    return {
+      albedo: toCanvasTex(albedoData, true),
+      normal: toCanvasTex(normData, false),
+      rough: toCanvasTex(roughData, false),
+      bump: toCanvasTex(bumpData, false),
+    };
   };
 
   // Ridged Tree Bark (Albedo + Linear Bump + Linear Roughness)
@@ -113,7 +248,7 @@ export function createSharedTextures(maxAnisotropy = 4): SharedTextures {
     }
   }, false);
 
-  // Mossy Rock & Matte Spike Ridge Maps (Linear Bump + Roughness)
+  // Mossy Rock & Mineral Maps (Linear Bump + Roughness)
   const rockBump = makeTex((ctx, w, h) => {
     ctx.fillStyle = '#808080';
     ctx.fillRect(0, 0, w, h);
@@ -147,94 +282,77 @@ export function createSharedTextures(maxAnisotropy = 4): SharedTextures {
     }
   }, false);
 
-  // Glossy Wet Dark Chitin Plates (Albedo + Linear Bump + Linear Roughness)
-  const chitin = makeTex((ctx, w, h) => {
-    ctx.fillStyle = '#cfdce0';
-    ctx.fillRect(0, 0, w, h);
-    for (let y = 0; y < h; y += 16) {
-      for (let x = 0; x < w; x += 16) {
-        const ox = (y / 16) % 2 === 0 ? 0 : 8;
-        ctx.strokeStyle = 'rgba(8,14,18,0.28)';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.arc(x + ox, y, 7, 0, Math.PI * 2);
-        ctx.stroke();
-      }
+  // 1. Wet Dark Chitin Armor / Carapace PBR (Organic Ridges, Crevices & Pores, Roughness ~0.25-0.65)
+  const chitinPBR = makeHeightPBR(
+    256,
+    5.2,
+    (u, v) => {
+      const macro = fbmTile(u, v, 4, 4, 11);
+      const grain = fbmTile(u, v, 24, 3, 29);
+      // Organic overlapping armor striations + recessed seams
+      const seamWave = Math.abs(Math.sin((v * 5 + macro * 1.4) * Math.PI));
+      const plate = Math.pow(seamWave, 0.35);
+      const pores = grain < 0.33 ? -0.18 * (0.33 - grain) * 3 : 0;
+      const microRidge = Math.sin((u * 18 + macro * 3.5) * Math.PI * 2) * 0.04;
+      return 0.25 + plate * 0.56 + (macro - 0.5) * 0.22 + (grain - 0.5) * 0.14 + microRidge + pores;
+    },
+    (h, u, v) => {
+      const mottle = fbmTile(u, v, 6, 3, 43);
+      // Neutral-cool mottled slate/charcoal multiplier preserving custom carapaceColor tints
+      const luma = 138 + h * 92 + (mottle - 0.5) * 26;
+      return [luma * 0.94, luma * 0.98, luma * 1.03];
+    },
+    (h, u, v) => {
+      // Exposed damp chitin ridges ~0.26; dusty micro-pits and plate crevices ~0.62
+      const damp = fbmTile(u, v, 8, 2, 71);
+      return 0.64 - h * 0.36 + (damp - 0.5) * 0.08;
     }
-  }, true);
+  );
 
-  const chitinBump = makeTex((ctx, w, h) => {
-    ctx.fillStyle = '#8a8a8a';
-    ctx.fillRect(0, 0, w, h);
-    for (let y = 0; y < h; y += 16) {
-      for (let x = 0; x < w; x += 16) {
-        const ox = (y / 16) % 2 === 0 ? 0 : 8;
-        ctx.strokeStyle = 'rgba(42,42,42,0.55)';
-        ctx.lineWidth = 1.8;
-        ctx.beginPath();
-        ctx.arc(x + ox, y, 7, 0, Math.PI * 2);
-        ctx.stroke();
-      }
+  // 2. Organic Fleshy Membranes / Inner Maw / Ribcage (Fibrous Striations, Veins, Desaturated Crimson Tone)
+  const fleshPBR = makeHeightPBR(
+    256,
+    6.4,
+    (u, v) => {
+      const warp = fbmTile(u, v, 5, 3, 101);
+      const fiber = Math.sin((u * 14 + warp * 2.6) * Math.PI * 2) * 0.5 + 0.5;
+      const vein = Math.exp(-Math.pow((Math.sin((v * 4 + warp * 1.9) * Math.PI) - 0.15) * 5.2, 2));
+      const cell = fbmTile(u, v, 22, 3, 131);
+      return 0.28 + fiber * 0.34 + vein * 0.24 + (cell - 0.5) * 0.22;
+    },
+    (h, u, v) => {
+      const bruise = fbmTile(u, v, 6, 3, 157);
+      // Warm desaturated umber-crimson modulation (no neon red)
+      const base = 132 + h * 78 + (bruise - 0.5) * 28;
+      return [base * 1.08, base * 0.78, base * 0.8];
+    },
+    (h) => {
+      // Moist raised muscle fibers ~0.35, deeper tissue creases ~0.66
+      return 0.66 - h * 0.31;
     }
-    for (let y = 0; y < h; y += 24) {
-      ctx.fillStyle = 'rgba(210,210,210,0.25)';
-      ctx.fillRect(0, y, w, 3);
-    }
-  }, false);
+  );
 
-  const chitinRough = makeTex((ctx, w, h) => {
-    ctx.fillStyle = '#363636';
-    ctx.fillRect(0, 0, w, h);
-    for (let y = 0; y < h; y += 16) {
-      for (let x = 0; x < w; x += 16) {
-        const ox = (y / 16) % 2 === 0 ? 0 : 8;
-        ctx.strokeStyle = 'rgba(130,130,130,0.6)';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.arc(x + ox, y, 7, 0, Math.PI * 2);
-        ctx.stroke();
-      }
+  // 3. Natural Bone / Keratin Horn Spikes, Fins & Claws (Lengthwise Fluting & Weathered Ivory Grain)
+  const bonePBR = makeHeightPBR(
+    256,
+    4.6,
+    (u, v) => {
+      const flute = Math.sin((u * 16 + fbmTile(u, v, 4, 2, 211) * 1.4) * Math.PI * 2) * 0.5 + 0.5;
+      const ring = Math.sin((v * 9 + fbmTile(u, v, 6, 2, 223) * 0.7) * Math.PI * 2) * 0.5 + 0.5;
+      const grain = fbmTile(u, v, 20, 3, 241);
+      return 0.26 + flute * 0.34 + ring * 0.14 + (grain - 0.5) * 0.22;
+    },
+    (h, u, v) => {
+      const age = fbmTile(u, v, 5, 3, 263);
+      // Natural ivory/horn mineral shade (crevices darker umber, ridges warm pale bone)
+      const val = 148 + h * 86 + (age - 0.5) * 24;
+      return [val * 1.02, val * 0.98, val * 0.91];
+    },
+    (h) => {
+      // Smoother worn ridges ~0.48, matte weathered grooves ~0.82
+      return 0.82 - h * 0.34;
     }
-  }, false);
-
-  // Organic Fleshy Joint & Rib-Cage Membrane Maps (Linear Bump + Roughness)
-  const fleshBump = makeTex((ctx, w, h) => {
-    ctx.fillStyle = '#7e7e7e';
-    ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = 'rgba(195,195,195,0.42)';
-    ctx.lineWidth = 2.0;
-    for (let i = 0; i < 24; i++) {
-      const y = (i * 11) % h;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.bezierCurveTo(
-        w * 0.33,
-        y + (i % 2 === 0 ? 1 : -1) * 9,
-        w * 0.66,
-        y - (i % 2 === 0 ? 1 : -1) * 9,
-        w,
-        y
-      );
-      ctx.stroke();
-    }
-    for (let i = 0; i < 70; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(55,55,55,0.28)' : 'rgba(185,185,185,0.24)';
-      ctx.beginPath();
-      ctx.arc((i * 29) % w, (i * 43) % h, 2 + (i % 4), 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }, false);
-
-  const fleshRough = makeTex((ctx, w, h) => {
-    ctx.fillStyle = '#8e8e8e';
-    ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 40; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(65,65,65,0.4)' : 'rgba(155,155,155,0.35)';
-      ctx.beginPath();
-      ctx.arc((i * 37) % w, (i * 59) % h, 4 + (i % 6), 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }, false);
+  );
 
   // Foliage (Albedo + Linear Roughness)
   const foliage = makeTex((ctx, w, h) => {
@@ -320,11 +438,17 @@ export function createSharedTextures(maxAnisotropy = 4): SharedTextures {
     barkRough,
     rockBump,
     rockRough,
-    chitin,
-    chitinBump,
-    chitinRough,
-    fleshBump,
-    fleshRough,
+    chitin: chitinPBR.albedo,
+    chitinBump: chitinPBR.bump,
+    chitinNormal: chitinPBR.normal,
+    chitinRough: chitinPBR.rough,
+    flesh: fleshPBR.albedo,
+    fleshBump: fleshPBR.bump,
+    fleshNormal: fleshPBR.normal,
+    fleshRough: fleshPBR.rough,
+    bone: bonePBR.albedo,
+    boneNormal: bonePBR.normal,
+    boneRough: bonePBR.rough,
     foliage,
     foliageRough,
     padRidgedBump,
@@ -337,11 +461,17 @@ export function createSharedTextures(maxAnisotropy = 4): SharedTextures {
       barkRough.dispose();
       rockBump.dispose();
       rockRough.dispose();
-      chitin.dispose();
-      chitinBump.dispose();
-      chitinRough.dispose();
-      fleshBump.dispose();
-      fleshRough.dispose();
+      chitinPBR.albedo.dispose();
+      chitinPBR.bump.dispose();
+      chitinPBR.normal.dispose();
+      chitinPBR.rough.dispose();
+      fleshPBR.albedo.dispose();
+      fleshPBR.bump.dispose();
+      fleshPBR.normal.dispose();
+      fleshPBR.rough.dispose();
+      bonePBR.albedo.dispose();
+      bonePBR.normal.dispose();
+      bonePBR.rough.dispose();
       foliage.dispose();
       foliageRough.dispose();
       padRidgedBump.dispose();
@@ -365,6 +495,10 @@ export function disposeObject3D(obj: THREE.Object3D): void {
         materials.add(mesh.material);
       }
     }
+    const light = child as THREE.Light;
+    if (light.isLight && typeof light.dispose === 'function') {
+      light.dispose();
+    }
   });
   geometries.forEach((g) => g.dispose());
   materials.forEach((m) => m.dispose());
@@ -386,6 +520,8 @@ export interface XenogorgonAnimateOpts {
   headingAngle?: number;
   groundHeightAt?: (wxM: number, wzM: number) => number;
   eggLayProgress?: number;
+  broodGlowBoost?: number;
+  heatGlowFactor?: number;
   treadmillMode?: boolean;
   previewAnim?: PreviewAnimationMode;
   showRigGuides?: boolean;
@@ -456,6 +592,449 @@ const _rigWorldA = new THREE.Vector3();
 const _rigWorldB = new THREE.Vector3();
 const _rigInvRoot = new THREE.Matrix4();
 
+/** Populates vertex color attribute on any geometry so vertexColors: true never renders black. */
+function applyCavityAO(
+  geo: THREE.BufferGeometry,
+  shadeFn?: (x: number, y: number, z: number, nx: number, ny: number, nz: number) => number
+): THREE.BufferGeometry {
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const nx = norm ? norm.getX(i) : 0;
+    const ny = norm ? norm.getY(i) : 1;
+    const nz = norm ? norm.getZ(i) : 0;
+    const s = shadeFn ? Math.max(0.18, Math.min(1.0, shadeFn(x, y, z, nx, ny, nz))) : 1.0;
+    colors[i * 3] = s;
+    colors[i * 3 + 1] = s;
+    colors[i * 3 + 2] = s;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
+/**
+ * Builds a contoured organic body segment aligned along X (+X front, -X rear) with
+ * tapering, dorsal ridge cresting, segmental rib folds, and baked joint-crease AO.
+ */
+function createSculptedSegmentGeo(
+  rx: number,
+  ry: number,
+  rz: number,
+  uSegs = 16,
+  vSegs = 12,
+  opts: {
+    frontTaper?: number;
+    rearTaper?: number;
+    dorsalRidge?: number;
+    ventralPinch?: number;
+    ribFreq?: number;
+    ribDepth?: number;
+    phiStart?: number;
+    phiLength?: number;
+    thetaStart?: number;
+    thetaLength?: number;
+  } = {}
+): THREE.BufferGeometry {
+  const {
+    frontTaper = 0.82,
+    rearTaper = 0.78,
+    dorsalRidge = 0.12,
+    ventralPinch = 0.14,
+    ribFreq = 3,
+    ribDepth = 0.05,
+    phiStart = 0,
+    phiLength = Math.PI * 2,
+    thetaStart = 0,
+    thetaLength = Math.PI,
+  } = opts;
+
+  const geo = new THREE.SphereGeometry(1, uSegs, vSegs, phiStart, phiLength, thetaStart, thetaLength);
+  const pos = geo.attributes.position;
+  const count = pos.count;
+  const aoVals = new Float32Array(count);
+
+  for (let i = 0; i < count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+
+    const tX = Math.max(-1, Math.min(1, x)); // +1 front, -1 rear
+    const taper =
+      tX >= 0
+        ? 1 - (1 - frontTaper) * Math.pow(tX, 1.4)
+        : 1 - (1 - rearTaper) * Math.pow(-tX, 1.4);
+
+    // Sculpted rib corrugations & dorsal spine ridge
+    const rib = Math.sin(tX * Math.PI * ribFreq) * ribDepth * (1 - Math.abs(tX) * 0.45);
+    const dorsal = y > 0.25 ? Math.pow(y, 2.2) * dorsalRidge * (1 - Math.abs(z) * 0.75) : 0;
+    const ventral = y < -0.15 ? 1 - ventralPinch * (-y) : 1;
+
+    x *= rx;
+    y = (y * taper * (1 + rib) + dorsal) * ry;
+    z = z * taper * ventral * (1 + rib * 0.7) * rz;
+
+    pos.setXYZ(i, x, y, z);
+
+    // Darken joint ends & ventral crevices for grounded contact shading
+    const jointCrease = 1 - 0.46 * Math.pow(Math.abs(tX), 1.9);
+    const underShadow = y < 0 ? 1 - 0.34 * Math.min(1, -y / Math.max(0.05, ry)) : 1;
+    const ribCrease = 1 - Math.max(0, -rib) * 2.2;
+    aoVals[i] = Math.max(0.28, Math.min(1.0, jointCrease * underShadow * ribCrease));
+  }
+
+  geo.computeVertexNormals();
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    const c = aoVals[i];
+    colors[i * 3] = c;
+    colors[i * 3 + 1] = c;
+    colors[i * 3 + 2] = c;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
+/**
+ * Builds a tapered, slightly bowed anatomical limb bone along -Y (0 at proximal joint to -len at distal joint)
+ * with muscular upper-third swell, tendon taper, and darkened joint creases.
+ */
+function createTaperedLimbGeo(
+  len: number,
+  rProximal: number,
+  rDistal: number,
+  bowX = 0.04,
+  bowZ = 0.0,
+  segsLen = 10,
+  segsRad = 10
+): THREE.BufferGeometry {
+  const rings = segsLen + 1;
+  const cols = segsRad + 1;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+
+  for (let r = 0; r < rings; r++) {
+    const t = r / segsLen; // 0 = proximal, 1 = distal
+    const y = -t * len;
+    // Muscle belly swells around t=0.28 then tapers cleanly into distal tendon
+    const muscle = Math.sin(Math.pow(t, 0.72) * Math.PI) * 0.28;
+    const baseR = rProximal * (1 - t) + rDistal * t;
+    const rad = baseR * (0.86 + muscle);
+    const offX = Math.sin(t * Math.PI) * bowX * len;
+    const offZ = Math.sin(t * Math.PI) * bowZ * len;
+
+    // Crease AO at proximal and distal joints
+    const jointAO = 0.52 + 0.48 * Math.sin(t * Math.PI);
+
+    for (let c = 0; c < cols; c++) {
+      const a = (c / segsRad) * Math.PI * 2;
+      // Subtle oval cross section + dorsal tendon ridge
+      const ridge = 1 + 0.08 * Math.cos(a * 2);
+      const px = offX + Math.cos(a) * rad * ridge;
+      const pz = offZ + Math.sin(a) * rad * 0.9;
+      positions.push(px, y, pz);
+      uvs.push(c / segsRad, t);
+      const shade = jointAO * (0.88 + 0.12 * Math.sin(a));
+      colors.push(shade, shade, shade);
+    }
+  }
+
+  for (let r = 0; r < segsLen; r++) {
+    for (let c = 0; c < segsRad; c++) {
+      const i0 = r * cols + c;
+      const i1 = i0 + cols;
+      indices.push(i0, i1, i0 + 1);
+      indices.push(i0 + 1, i1, i1 + 1);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds a curved hooked horn/claw/fang extending along +Y and curving toward -X/+Z (curveAngle in radians),
+ * with sharp lateral bevels, dorsal keel, and keratin root-to-tip shading.
+ */
+function createCurvedClawGeo(
+  len: number,
+  rBase: number,
+  curveAngle = 0.65,
+  segsLen = 8,
+  segsRad = 6
+): THREE.BufferGeometry {
+  const rings = segsLen + 1;
+  const cols = segsRad + 1;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+
+  for (let r = 0; r < rings; r++) {
+    const t = r / segsLen;
+    const rad = Math.max(0.001, rBase * Math.pow(1 - t, 0.85));
+    const theta = t * curveAngle;
+    // Arc centerline in XY plane curving along -X as it rises in +Y
+    const cx = -Math.sin(theta * 0.65) * (t * len * 0.48);
+    const cy = Math.cos(theta * 0.35) * (t * len);
+    const rootAO = 0.5 + 0.48 * Math.pow(t, 0.65);
+
+    for (let c = 0; c < cols; c++) {
+      const a = (c / segsRad) * Math.PI * 2;
+      // Lateral blade compression for razor claw profile
+      const lx = Math.cos(a) * rad * 1.15;
+      const lz = Math.sin(a) * rad * 0.62;
+      const rx = cx + lx * Math.cos(theta) - 0;
+      const ry = cy - lx * Math.sin(theta);
+      positions.push(rx, ry, lz);
+      uvs.push(c / segsRad, t);
+      colors.push(rootAO, rootAO * 0.98, rootAO * 0.94);
+    }
+  }
+
+  for (let r = 0; r < segsLen; r++) {
+    for (let c = 0; c < segsRad; c++) {
+      const i0 = r * cols + c;
+      const i1 = i0 + cols;
+      indices.push(i0, i1, i0 + 1);
+      indices.push(i0 + 1, i1, i1 + 1);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Builds a curved overlapping carapace scale/plate pointing along -X with central dorsal keel and root AO. */
+function createCarapaceScaleGeo(len: number, width: number, thickness: number, arch = 0.08): THREE.BufferGeometry {
+  const geo = new THREE.BoxGeometry(len, thickness, width, 4, 1, 4);
+  const pos = geo.attributes.position;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const u = (x / len) + 0.5; // 0 = rear tip (-X), 1 = front root (+X)
+    const v = Math.abs(z) / (width * 0.5 + 1e-4); // 0 center, 1 edge
+    const taperW = 0.25 + 0.75 * Math.sin(Math.min(1, u * 0.85) * Math.PI * 0.5);
+    const keel = (1 - v) * thickness * 0.75;
+    const drop = Math.pow(1 - u, 1.4) * arch - v * v * arch * 0.6;
+    pos.setXYZ(i, x, y * (1 - v * 0.5) + (y > 0 ? keel : 0) + drop, z * taperW);
+
+    // Darken under-scale and root joint crease
+    const ao = (y < 0 ? 0.48 : 0.94) * (0.55 + 0.45 * (1 - u * 0.65));
+    colors[i * 3] = ao;
+    colors[i * 3 + 1] = ao;
+    colors[i * 3 + 2] = ao;
+  }
+  geo.computeVertexNormals();
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
+/** Builds a recessed socket collar so spikes, scales, and joints nest inside anatomical rims. */
+function createSocketCollarGeo(radius: number, height: number): THREE.BufferGeometry {
+  const pts = [
+    new THREE.Vector2(radius * 1.15, -height * 0.4),
+    new THREE.Vector2(radius * 1.28, 0),
+    new THREE.Vector2(radius * 0.92, height * 0.55),
+    new THREE.Vector2(radius * 0.55, height * 0.2),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 10);
+  return applyCavityAO(geo, (_x, y) => (y > height * 0.25 ? 0.45 : 0.78));
+}
+
+/**
+ * Builds a curved organic Demogorgon maw petal extending along +X from hinge at x=0,
+ * with curled tip, cupped concave cross-section, raised central spine, and darkened throat root.
+ */
+function createCurvedPetalGeo(len: number, width: number, thickness: number, curl = 0.11): THREE.BufferGeometry {
+  const segU = 8;
+  const segV = 6;
+  const cols = segV + 1;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+
+  for (let layer = 0; layer < 2; layer++) {
+    const signY = layer === 0 ? 1 : -1;
+    const baseIdx = (layer * (segU + 1)) * cols;
+    for (let uIdx = 0; uIdx <= segU; uIdx++) {
+      const u = uIdx / segU; // 0 = base hinge, 1 = tip
+      const x = u * len;
+      const w = width * Math.sin(Math.pow(u * 0.92 + 0.08, 0.75) * Math.PI * 0.85);
+      const liftY = Math.pow(u, 1.8) * curl;
+      const localThick = thickness * (1 - u * 0.72);
+      const rootAO = 0.44 + 0.56 * Math.pow(u, 0.7);
+
+      for (let vIdx = 0; vIdx <= segV; vIdx++) {
+        const v = (vIdx / segV) * 2 - 1; // -1..+1 across width
+        const z = v * w;
+        // Cupped inner face (-Y), ridged outer face (+Y)
+        const cup = (1 - v * v) * 0.032 * (1 - u * 0.3);
+        const ridge = layer === 0 ? (1 - Math.abs(v)) * localThick * 0.9 : 0;
+        const y = liftY + signY * (localThick * 0.5 * (1 - v * v * 0.55)) - cup + ridge;
+        positions.push(x, y, z);
+        uvs.push(u, v * 0.5 + 0.5);
+        const c = rootAO * (layer === 1 ? 0.78 : 0.96);
+        colors.push(c, c, c);
+      }
+    }
+
+    for (let uIdx = 0; uIdx < segU; uIdx++) {
+      for (let vIdx = 0; vIdx < segV; vIdx++) {
+        const i0 = baseIdx + uIdx * cols + vIdx;
+        const i1 = i0 + cols;
+        if (layer === 0) {
+          indices.push(i0, i0 + 1, i1);
+          indices.push(i0 + 1, i1 + 1, i1);
+        } else {
+          indices.push(i0, i1, i0 + 1);
+          indices.push(i0 + 1, i1, i1 + 1);
+        }
+      }
+    }
+  }
+
+  // Stitch outer/inner perimeter edges so petal is solid manifold
+  const backOffset = (segU + 1) * cols;
+  for (let uIdx = 0; uIdx < segU; uIdx++) {
+    for (const vEdge of [0, segV]) {
+      const t0 = uIdx * cols + vEdge;
+      const t1 = (uIdx + 1) * cols + vEdge;
+      const b0 = backOffset + t0;
+      const b1 = backOffset + t1;
+      if (vEdge === 0) {
+        indices.push(t0, b0, t1, t1, b0, b1);
+      } else {
+        indices.push(t0, t1, b0, t1, b1, b0);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Builds a recessed striated gullet cavity funnel opening toward +X inside the Demogorgon maw. */
+function createThroatCavityGeo(radius: number, depth: number): THREE.BufferGeometry {
+  const pts = [
+    new THREE.Vector2(0.015, -depth),
+    new THREE.Vector2(radius * 0.45, -depth * 0.72),
+    new THREE.Vector2(radius * 0.72, -depth * 0.34),
+    new THREE.Vector2(radius * 1.05, 0.01),
+    new THREE.Vector2(radius * 1.16, 0.03),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 18);
+  geo.rotateZ(-Math.PI * 0.5); // Mouth opens toward +X
+  const pos = geo.attributes.position;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const a = Math.atan2(z, y);
+    const fold = Math.sin(a * 6) * 0.014;
+    pos.setXYZ(i, x, y + Math.cos(a) * fold, z + Math.sin(a) * fold);
+    const depthFactor = Math.max(0, Math.min(1, (x + depth) / (depth + 0.04)));
+    const shade = 0.08 + 0.65 * Math.pow(depthFactor, 1.5);
+    colors[i * 3] = shade;
+    colors[i * 3 + 1] = shade;
+    colors[i * 3 + 2] = shade;
+  }
+  geo.computeVertexNormals();
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
+/**
+ * Builds a double-beveled, gently curved predator knife blade extending along -X from x=0 (hilt)
+ * to x=-len (razor point), with dorsal fuller/spine ridge and darkened hilt cavity AO.
+ */
+function createKnifeBladeGeo(len: number, width: number, thickness: number): THREE.BufferGeometry {
+  const segU = 10;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+
+  // 4-point diamond cross-section per U ring: dorsal spine (+Y), right bevel (+Z), ventral cutting edge (-Y), left bevel (-Z)
+  for (let i = 0; i <= segU; i++) {
+    const u = i / segU; // 0 = hilt, 1 = razor tip
+    const x = -u * len;
+    // Slight saber sweep upward toward tip, tapering to sharp point
+    const sweepY = Math.pow(u, 1.7) * width * 0.24;
+    const wProfile =
+      u < 0.22
+        ? 0.55 + (u / 0.22) * 0.45
+        : Math.max(0.012, Math.pow(1 - (u - 0.22) / 0.78, 0.78));
+    const halfH = width * 0.5 * wProfile;
+    const halfT = thickness * 0.5 * Math.max(0.04, 1 - u * 0.88);
+    const serration = u > 0.15 && u < 0.72 ? Math.sin(u * Math.PI * 10) * width * 0.035 : 0;
+
+    // AO: darkened socket at hilt, bright polished razor edges along blade
+    const hiltAO = 0.48 + 0.5 * Math.pow(u, 0.45);
+    const spineShade = hiltAO * 0.84;
+    const edgeShade = Math.min(1.0, hiltAO * 1.05);
+
+    const ringPts: Array<[number, number, number, number]> = [
+      [x, sweepY + halfH * 0.85, 0, spineShade], // 0: dorsal spine
+      [x, sweepY + halfH * 0.08, halfT, hiltAO], // 1: right ridge
+      [x, sweepY - halfH - serration, 0, edgeShade], // 2: sharpened ventral edge
+      [x, sweepY + halfH * 0.08, -halfT, hiltAO], // 3: left ridge
+    ];
+
+    for (let k = 0; k < 4; k++) {
+      const [px, py, pz, c] = ringPts[k];
+      positions.push(px, py, pz);
+      uvs.push(u, k / 4);
+      colors.push(c, c, c);
+    }
+  }
+
+  for (let i = 0; i < segU; i++) {
+    const b0 = i * 4;
+    const b1 = (i + 1) * 4;
+    for (let k = 0; k < 4; k++) {
+      const kn = (k + 1) % 4;
+      indices.push(b0 + k, b1 + k, b0 + kn);
+      indices.push(b0 + kn, b1 + k, b1 + kn);
+    }
+  }
+
+  // Cap hilt face
+  indices.push(0, 2, 1, 0, 3, 2);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function buildRaptorialForelimb(
   side: -1 | 1,
   armMat: THREE.Material,
@@ -466,70 +1045,117 @@ function buildRaptorialForelimb(
 ): RaptorialArmHandle {
   const shoulder = new THREE.Group();
 
-  const shoulderSocket = new THREE.Mesh(new THREE.SphereGeometry(0.11 * scale, 8, 6), fleshMat);
+  const shoulderSocket = new THREE.Mesh(
+    createSocketCollarGeo(0.095 * scale, 0.1 * scale),
+    fleshMat
+  );
+  shoulderSocket.rotation.z = -Math.PI * 0.35;
   shoulder.add(shoulderSocket);
 
-  // Humerus angled down/forward
-  const humerus = new THREE.Mesh(new THREE.CapsuleGeometry(0.095 * scale, 0.34 * scale, 4, 8), armMat);
-  humerus.rotation.z = Math.PI * 0.28;
-  humerus.position.set(0.16 * scale, -0.11 * scale, side * 0.04 * scale);
+  // Tapered muscular humerus angled down/forward
+  const humerus = new THREE.Mesh(
+    createTaperedLimbGeo(0.42 * scale, 0.1 * scale, 0.068 * scale, 0.06, side * 0.03),
+    armMat
+  );
+  humerus.rotation.z = Math.PI * 0.34;
   humerus.castShadow = true;
+  humerus.receiveShadow = true;
   shoulder.add(humerus);
 
   const elbow = new THREE.Group();
-  elbow.position.set(0.3 * scale, -0.2 * scale, side * 0.08 * scale);
+  elbow.position.set(0.32 * scale, -0.21 * scale, side * 0.07 * scale);
   shoulder.add(elbow);
 
-  const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.082 * scale, 8, 6), fleshMat);
+  const elbowJoint = new THREE.Mesh(
+    applyCavityAO(new THREE.DodecahedronGeometry(0.078 * scale, 1), (_x, y) => (y < 0 ? 0.56 : 0.92)),
+    fleshMat
+  );
+  elbowJoint.scale.set(1.15, 0.9, 0.85);
   elbow.add(elbowJoint);
 
-  // Raptorial armored forearm angled forward-upward like a mantis/raptor strike arm
-  const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.092 * scale, 0.38 * scale, 4, 8), armMat);
-  forearm.rotation.z = Math.PI * 0.56;
-  forearm.position.set(0.22 * scale, 0.05 * scale, 0);
+  // Condyle spur at elbow knuckle
+  const elbowSpur = new THREE.Mesh(createCurvedClawGeo(0.11 * scale, 0.024 * scale, 0.45), boneMat);
+  elbowSpur.rotation.z = 0.7;
+  elbowSpur.position.set(-0.02 * scale, 0.02 * scale, 0);
+  elbow.add(elbowSpur);
+
+  // Tapered raptorial armored forearm angled forward-upward like a mantis/raptor strike arm
+  const forearm = new THREE.Mesh(
+    createTaperedLimbGeo(0.46 * scale, 0.088 * scale, 0.056 * scale, 0.05, 0),
+    armMat
+  );
+  forearm.rotation.z = Math.PI * 0.6;
   forearm.castShadow = true;
+  forearm.receiveShadow = true;
   elbow.add(forearm);
 
-  // Serrated raptorial forearm spurs
+  // Serrated raptorial forearm bone spurs sitting in collars
   for (let i = 0; i < 3; i++) {
-    const spur = new THREE.Mesh(new THREE.ConeGeometry(0.022 * scale, 0.1 * scale, 4), boneMat);
-    spur.rotation.z = -Math.PI * 0.72;
-    spur.position.set((0.12 + i * 0.11) * scale, -0.04 * scale, 0);
+    const spur = new THREE.Mesh(createCurvedClawGeo(0.1 * scale, 0.02 * scale, 0.52), boneMat);
+    spur.rotation.z = -Math.PI * 0.78;
+    spur.position.set((0.12 + i * 0.11) * scale, -0.02 * scale, 0);
     elbow.add(spur);
   }
 
   const wrist = new THREE.Group();
-  wrist.position.set(0.44 * scale, 0.1 * scale, 0);
+  wrist.position.set(0.43 * scale, 0.11 * scale, 0);
   elbow.add(wrist);
 
-  const palm = new THREE.Mesh(new THREE.DodecahedronGeometry(0.105 * scale, 0), armMat);
-  palm.scale.set(1.25, 0.85, 0.9);
-  palm.position.set(0.08 * scale, 0, 0);
+  const palm = new THREE.Mesh(
+    createSculptedSegmentGeo(0.11 * scale, 0.068 * scale, 0.082 * scale, 10, 8, {
+      frontTaper: 0.72,
+      rearTaper: 0.8,
+    }),
+    armMat
+  );
+  palm.position.set(0.06 * scale, 0, 0);
   wrist.add(palm);
 
-  // 2-FINGER RAPTORIAL HOOKED CLAWS (signature 2-finger raptorial forelimb from model sheet)
+  // 2-FINGER RAPTORIAL HOOKED CLAWS (curved keratin talons + knuckle sockets)
   for (const fingerIdx of [-1, 1]) {
     const fingerRoot = new THREE.Group();
-    fingerRoot.position.set(0.14 * scale, 0, fingerIdx * 0.068 * scale);
+    fingerRoot.position.set(0.13 * scale, 0, fingerIdx * 0.064 * scale);
     fingerRoot.rotation.y = fingerIdx * 0.16;
     wrist.add(fingerRoot);
 
-    const phalanx = new THREE.Mesh(new THREE.CapsuleGeometry(0.032 * scale, 0.18 * scale, 4, 6), armMat);
+    const knuckle = new THREE.Mesh(
+      applyCavityAO(new THREE.DodecahedronGeometry(0.036 * scale, 1)),
+      fleshMat
+    );
+    fingerRoot.add(knuckle);
+
+    const phalanx = new THREE.Mesh(
+      createTaperedLimbGeo(0.2 * scale, 0.034 * scale, 0.024 * scale, 0.04, 0),
+      armMat
+    );
     phalanx.rotation.z = Math.PI * 0.44;
-    phalanx.position.set(0.09 * scale, -0.02 * scale, 0);
     fingerRoot.add(phalanx);
 
-    const hookedTalon = new THREE.Mesh(new THREE.ConeGeometry(0.036 * scale, 0.32 * scale, 5), clawMat);
-    hookedTalon.rotation.z = -Math.PI * 0.68;
-    hookedTalon.position.set(0.26 * scale, -0.11 * scale, 0);
+    const talonSocket = new THREE.Mesh(
+      createSocketCollarGeo(0.026 * scale, 0.04 * scale),
+      fleshMat
+    );
+    talonSocket.rotation.z = -Math.PI * 0.56;
+    talonSocket.position.set(0.19 * scale, -0.03 * scale, 0);
+    fingerRoot.add(talonSocket);
+
+    const hookedTalon = new THREE.Mesh(
+      createCurvedClawGeo(0.32 * scale, 0.034 * scale, 0.78),
+      clawMat
+    );
+    hookedTalon.rotation.z = -Math.PI * 0.44;
+    hookedTalon.position.set(0.19 * scale, -0.03 * scale, 0);
     hookedTalon.castShadow = true;
     fingerRoot.add(hookedTalon);
   }
 
-  // Inner opposable dewclaw spur
-  const thumbSpur = new THREE.Mesh(new THREE.ConeGeometry(0.024 * scale, 0.14 * scale, 4), boneMat);
-  thumbSpur.rotation.z = -Math.PI * 0.85;
-  thumbSpur.position.set(0.1 * scale, -0.07 * scale, -side * 0.06 * scale);
+  // Inner opposable curved dewclaw spur
+  const thumbSpur = new THREE.Mesh(
+    createCurvedClawGeo(0.14 * scale, 0.022 * scale, 0.65),
+    boneMat
+  );
+  thumbSpur.rotation.z = -Math.PI * 0.78;
+  thumbSpur.position.set(0.08 * scale, -0.05 * scale, -side * 0.055 * scale);
   wrist.add(thumbSpur);
 
   const tipNode = new THREE.Object3D();
@@ -547,54 +1173,74 @@ function buildLegacyClawAssembly(
   scale = 1
 ): RaptorialArmHandle {
   const shoulder = new THREE.Group();
-  const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.11 * scale, 0.36 * scale, 4, 8), armMat);
-  upper.rotation.z = Math.PI * 0.35;
-  upper.position.set(0.18 * scale, -0.08 * scale, 0);
+  const upper = new THREE.Mesh(
+    createTaperedLimbGeo(0.4 * scale, 0.105 * scale, 0.075 * scale, 0.05, 0),
+    armMat
+  );
+  upper.rotation.z = Math.PI * 0.36;
   upper.castShadow = true;
+  upper.receiveShadow = true;
   shoulder.add(upper);
 
   const elbow = new THREE.Group();
-  elbow.position.set(0.34 * scale, -0.1 * scale, 0);
+  elbow.position.set(0.33 * scale, -0.12 * scale, 0);
   shoulder.add(elbow);
 
-  const elbowTendon = new THREE.Mesh(new THREE.SphereGeometry(0.085 * scale, 8, 6), fleshMat);
+  const elbowTendon = new THREE.Mesh(
+    applyCavityAO(new THREE.DodecahedronGeometry(0.08 * scale, 1)),
+    fleshMat
+  );
   elbow.add(elbowTendon);
 
-  const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.095 * scale, 0.38 * scale, 4, 8), armMat);
-  forearm.rotation.z = Math.PI * 0.45;
-  forearm.position.set(0.16 * scale, 0, 0);
+  const forearm = new THREE.Mesh(
+    createTaperedLimbGeo(0.4 * scale, 0.092 * scale, 0.062 * scale, 0.04, 0),
+    armMat
+  );
+  forearm.rotation.z = Math.PI * 0.48;
   forearm.castShadow = true;
+  forearm.receiveShadow = true;
   elbow.add(forearm);
 
   const wrist = new THREE.Group();
-  wrist.position.set(0.38 * scale, 0, 0);
+  wrist.position.set(0.38 * scale, 0.02 * scale, 0);
   elbow.add(wrist);
 
   if (style === 'crusher') {
-    const gauntlet = new THREE.Mesh(new THREE.DodecahedronGeometry(0.17 * scale, 0), armMat);
-    gauntlet.scale.set(1.3, 0.9, 1.0);
+    const gauntlet = new THREE.Mesh(
+      createSculptedSegmentGeo(0.18 * scale, 0.12 * scale, 0.14 * scale, 10, 8),
+      armMat
+    );
     gauntlet.castShadow = true;
     wrist.add(gauntlet);
     for (let i = -1; i <= 1; i++) {
-      const talon = new THREE.Mesh(new THREE.ConeGeometry(0.042 * scale, 0.28 * scale, 5), clawMat);
-      talon.rotation.z = -Math.PI * 0.52;
-      talon.position.set(0.2 * scale, -0.01 * scale, i * 0.085 * scale);
+      const talon = new THREE.Mesh(
+        createCurvedClawGeo(0.28 * scale, 0.04 * scale, 0.55),
+        clawMat
+      );
+      talon.rotation.z = -Math.PI * 0.44;
+      talon.position.set(0.12 * scale, -0.01 * scale, i * 0.082 * scale);
       talon.castShadow = true;
       wrist.add(talon);
     }
   } else if (style === 'scythe') {
-    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.055 * scale, 0.56 * scale, 5), clawMat);
-    blade.scale.set(0.5, 1, 1.6);
-    blade.rotation.z = -Math.PI * 0.62;
-    blade.position.set(0.2 * scale, -0.06 * scale, 0);
+    const blade = new THREE.Mesh(
+      createCurvedClawGeo(0.54 * scale, 0.052 * scale, 0.82),
+      clawMat
+    );
+    blade.scale.set(0.8, 1, 1.35);
+    blade.rotation.z = -Math.PI * 0.46;
+    blade.position.set(0.05 * scale, 0, 0);
     blade.castShadow = true;
     wrist.add(blade);
   } else {
     for (let i = -1; i <= 1; i++) {
-      const talon = new THREE.Mesh(new THREE.ConeGeometry(0.032 * scale, 0.36 * scale, 5), clawMat);
-      talon.rotation.z = -Math.PI * 0.56;
+      const talon = new THREE.Mesh(
+        createCurvedClawGeo(0.34 * scale, 0.03 * scale, 0.68),
+        clawMat
+      );
+      talon.rotation.z = -Math.PI * 0.45;
       talon.rotation.y = i * 0.14;
-      talon.position.set(0.16 * scale, -0.01 * scale, i * 0.068 * scale);
+      talon.position.set(0.05 * scale, 0, i * 0.065 * scale);
       talon.castShadow = true;
       wrist.add(talon);
     }
@@ -608,10 +1254,8 @@ function buildLegacyClawAssembly(
 
 /**
  * Builds the composite 3D Xenogorgon / Glacial Matriarch model facing +X with bottom-center at y=0.
- * Implements full model-sheet anatomy: Demogorgon 5-petal Maw, Crest & Neck Fin Frills, Sensing Eyes,
- * Added Mid-Body + Short Arms, Rib-Cage Membrage, Curved Dorsal Spikes, Spider-Like Mid-Limbs,
- * Elongated Brood Sac + Egg Contents + Serrated Rear Scales, Spiky Segmented Tail + Bone Mace,
- * Raptorial 2-Finger Forelimbs, Digitigrade Hind Legs + Non-Slip Pad Grip, and blue IK Rig Guides.
+ * Uses sculpted organic geometry, overlapping plates, socketed spikes/claws, recessed multi-petal maw,
+ * procedural PBR textures (albedo, normal, roughness), and vertex cavity AO darkening.
  */
 export function buildXenogorgon3DMesh(
   appearance: CharacterAppearance,
@@ -631,125 +1275,166 @@ export function buildXenogorgon3DMesh(
   const tailCfg = appearance.tail;
   const limbCfg = appearance.limbs;
 
-  const carapaceHex = form === 'stalker_arachnid' ? '#171321' : appearance.carapaceColor;
-  const accentHex = form === 'pyre_maw' ? '#fb923c' : appearance.accentColor;
-  const glowHex = form === 'pyre_maw' ? '#fde047' : appearance.glowColor;
+  const baseCarapace = new THREE.Color(
+    form === 'stalker_arachnid' ? '#171321' : appearance.carapaceColor
+  ).lerp(new THREE.Color('#22282d'), 0.22);
+  const accentHex = form === 'pyre_maw' ? '#ea7c2a' : appearance.accentColor;
+  const glowHex = form === 'pyre_maw' ? '#f5b942' : appearance.glowColor;
 
-  // 1. Glossy wet dark chitin plates
-  const chitinMat = new THREE.MeshPhysicalMaterial({
-    color: carapaceHex,
+  // 1. Damp dark slate/charcoal chitin exoskeleton (MeshStandardMaterial + normalMap + roughnessMap ~0.25-0.65)
+  const chitinMat = new THREE.MeshStandardMaterial({
+    color: baseCarapace,
     map: textures?.chitin ?? null,
-    bumpMap: textures?.chitinBump ?? null,
-    bumpScale: 0.028,
+    normalMap: textures?.chitinNormal ?? null,
+    normalScale: new THREE.Vector2(1.15, 1.15),
     roughnessMap: textures?.chitinRough ?? null,
-    roughness: form === 'stalker_arachnid' ? 0.14 : 0.18,
-    metalness: 0.16,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.08,
+    roughness: form === 'stalker_arachnid' ? 0.92 : 1.0,
+    metalness: 0.08,
+    vertexColors: true,
   });
 
-  // 2. Matte ridged dorsal spikes, bone mace, claws, and teeth
-  const spikeColor = new THREE.Color(accentHex).lerp(new THREE.Color('#272220'), 0.2);
+  // 2. Natural horn/bone dorsal spikes, bone mace, claws, and teeth
+  const spikeColor = new THREE.Color(accentHex).lerp(new THREE.Color('#4a4035'), 0.48);
   const spikeMat = new THREE.MeshStandardMaterial({
     color: spikeColor,
-    bumpMap: textures?.rockBump ?? null,
-    bumpScale: 0.036,
-    roughnessMap: textures?.rockRough ?? null,
-    roughness: 0.84,
-    metalness: 0.06,
+    map: textures?.bone ?? null,
+    normalMap: textures?.boneNormal ?? null,
+    normalScale: new THREE.Vector2(1.1, 1.1),
+    roughnessMap: textures?.boneRough ?? null,
+    roughness: 1.0,
+    metalness: 0.04,
+    vertexColors: true,
   });
 
   const boneMat = new THREE.MeshStandardMaterial({
-    color: '#d8d2c5',
-    bumpMap: textures?.rockBump ?? null,
-    bumpScale: 0.03,
-    roughnessMap: textures?.rockRough ?? null,
-    roughness: 0.78,
-    metalness: 0.04,
+    color: '#c8beab',
+    map: textures?.bone ?? null,
+    normalMap: textures?.boneNormal ?? null,
+    normalScale: new THREE.Vector2(1.0, 1.0),
+    roughnessMap: textures?.boneRough ?? null,
+    roughness: 1.0,
+    metalness: 0.03,
+    vertexColors: true,
   });
 
-  // 3. Organic fleshy joint & rib-cage membrage materials
-  const fleshColor = new THREE.Color(carapaceHex).lerp(new THREE.Color('#5b2833'), 0.42);
+  // 3. Organic fibrous flesh, deep crimson inner maw, and ribcage membrane (avoiding neon red)
+  const fleshColor = baseCarapace.clone().lerp(new THREE.Color('#5c272f'), 0.56);
   const fleshMat = new THREE.MeshStandardMaterial({
     color: fleshColor,
-    bumpMap: textures?.fleshBump ?? null,
-    bumpScale: 0.04,
+    map: textures?.flesh ?? null,
+    normalMap: textures?.fleshNormal ?? null,
+    normalScale: new THREE.Vector2(1.25, 1.25),
     roughnessMap: textures?.fleshRough ?? null,
-    roughness: 0.54,
-    metalness: 0.03,
+    roughness: 1.0,
+    metalness: 0.02,
+    vertexColors: true,
   });
 
-  const ribMembraneMat = new THREE.MeshPhysicalMaterial({
-    color: torsoCfg.ribMembraneColor,
-    emissive: new THREE.Color(torsoCfg.ribMembraneColor).multiplyScalar(0.18),
-    bumpMap: textures?.fleshBump ?? null,
-    bumpScale: 0.045,
+  const ribMembraneColor = new THREE.Color(torsoCfg.ribMembraneColor).lerp(
+    new THREE.Color('#4d1c23'),
+    0.48
+  );
+  const ribMembraneMat = new THREE.MeshStandardMaterial({
+    color: ribMembraneColor,
+    map: textures?.flesh ?? null,
+    normalMap: textures?.fleshNormal ?? null,
+    normalScale: new THREE.Vector2(1.3, 1.3),
     roughnessMap: textures?.fleshRough ?? null,
-    roughness: 0.36,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.18,
+    roughness: 1.0,
+    metalness: 0.02,
+    vertexColors: true,
   });
 
-  const finMat = new THREE.MeshPhysicalMaterial({
-    color: faceCfg.finColor,
-    emissive: new THREE.Color(faceCfg.finColor).multiplyScalar(0.22),
-    bumpMap: textures?.fleshBump ?? null,
-    bumpScale: 0.025,
-    roughness: 0.32,
-    clearcoat: 0.6,
-    transparent: true,
-    opacity: 0.92,
+  const throatMat = new THREE.MeshStandardMaterial({
+    color: '#2b0f14',
+    map: textures?.flesh ?? null,
+    normalMap: textures?.fleshNormal ?? null,
+    normalScale: new THREE.Vector2(1.2, 1.2),
+    roughnessMap: textures?.fleshRough ?? null,
+    roughness: 1.0,
+    metalness: 0.01,
     side: THREE.DoubleSide,
+    vertexColors: true,
   });
 
-  const accentArmorMat = new THREE.MeshPhysicalMaterial({
-    color: accentHex,
-    bumpMap: textures?.chitinBump ?? null,
-    bumpScale: 0.024,
-    roughness: 0.24,
-    metalness: 0.28,
-    clearcoat: 0.72,
-    clearcoatRoughness: 0.12,
+  const finColor = new THREE.Color(faceCfg.finColor).lerp(new THREE.Color('#1f2a30'), 0.34);
+  const finMat = new THREE.MeshStandardMaterial({
+    color: finColor,
+    map: textures?.flesh ?? null,
+    normalMap: textures?.fleshNormal ?? null,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: textures?.fleshRough ?? null,
+    roughness: 1.0,
+    metalness: 0.04,
+    transparent: true,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
+    vertexColors: true,
+  });
+
+  const accentArmorMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(accentHex).lerp(new THREE.Color('#273035'), 0.32),
+    map: textures?.chitin ?? null,
+    normalMap: textures?.chitinNormal ?? null,
+    normalScale: new THREE.Vector2(1.05, 1.05),
+    roughnessMap: textures?.chitinRough ?? null,
+    roughness: 1.0,
+    metalness: 0.1,
+    vertexColors: true,
   });
 
   const glowMat = new THREE.MeshStandardMaterial({
     color: glowHex,
     emissive: glowHex,
-    emissiveIntensity: 1.55,
-    roughness: 0.18,
-    metalness: 0.08,
+    emissiveIntensity: 1.15,
+    roughness: 0.38,
+    metalness: 0.05,
   });
 
   const pupilMat = new THREE.MeshStandardMaterial({
     color: faceCfg.pupilColor,
     emissive: faceCfg.pupilColor,
-    emissiveIntensity: 1.75,
-    roughness: 0.12,
+    emissiveIntensity: 1.25,
+    roughness: 0.25,
   });
 
-  const sacMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(abdCfg.eggColor).lerp(new THREE.Color(carapaceHex), 0.45),
-    emissive: form === 'pyre_maw' ? '#f97316' : abdCfg.eggColor,
-    emissiveIntensity: abdCfg.broodContents === 'empty' ? 0.18 : 0.55,
-    bumpMap: textures?.fleshBump ?? null,
-    bumpScale: 0.032,
-    roughness: 0.22,
-    clearcoat: 0.85,
+  const sacBaseEmissive =
+    form === 'pyre_maw'
+      ? new THREE.Color('#9a3412')
+      : new THREE.Color(abdCfg.eggColor).lerp(new THREE.Color(glowHex), 0.35).multiplyScalar(0.52);
+  const sacHotEmissive =
+    form === 'pyre_maw'
+      ? new THREE.Color('#fb923c')
+      : new THREE.Color(abdCfg.eggColor).lerp(new THREE.Color(glowHex), 0.45);
+  const sacWarmTint = new THREE.Color('#fb923c');
+  const sacBaseOpacity = abdCfg.broodContents === 'empty' ? 0.94 : 0.72;
+
+  const sacMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(abdCfg.eggColor).lerp(new THREE.Color('#472028'), 0.58),
+    emissive: sacBaseEmissive.clone(),
+    emissiveIntensity: abdCfg.broodContents === 'empty' ? 0.1 : 0.22,
+    map: textures?.flesh ?? null,
+    normalMap: textures?.fleshNormal ?? null,
+    normalScale: new THREE.Vector2(1.1, 1.1),
+    roughnessMap: textures?.fleshRough ?? null,
+    roughness: 1.0,
+    metalness: 0.02,
     transparent: true,
-    opacity: abdCfg.broodContents === 'empty' ? 0.92 : 0.58,
+    opacity: sacBaseOpacity,
+    vertexColors: true,
   });
 
-  const eggMat = new THREE.MeshPhysicalMaterial({
-    color: abdCfg.eggColor,
+  const eggMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(abdCfg.eggColor).lerp(new THREE.Color('#344248'), 0.22),
     emissive: abdCfg.eggColor,
-    emissiveIntensity: abdCfg.broodContents === 'hatching' ? 1.15 : 0.65,
-    bumpMap: abdCfg.eggTexture === 'veined' ? (textures?.fleshBump ?? null) : null,
-    bumpScale: 0.035,
-    roughness: abdCfg.eggTexture === 'crystalline' ? 0.1 : abdCfg.eggTexture === 'smooth' ? 0.14 : 0.28,
-    metalness: abdCfg.eggTexture === 'crystalline' ? 0.25 : 0.04,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
+    emissiveIntensity: abdCfg.broodContents === 'hatching' ? 0.85 : 0.36,
+    map: abdCfg.eggTexture === 'veined' ? (textures?.flesh ?? null) : null,
+    normalMap: abdCfg.eggTexture === 'veined' ? (textures?.fleshNormal ?? null) : null,
+    roughnessMap: abdCfg.eggTexture === 'veined' ? (textures?.fleshRough ?? null) : null,
+    roughness: abdCfg.eggTexture === 'crystalline' ? 0.22 : abdCfg.eggTexture === 'smooth' ? 0.28 : 0.95,
+    metalness: abdCfg.eggTexture === 'crystalline' ? 0.18 : 0.03,
     flatShading: abdCfg.eggTexture === 'crystalline',
+    vertexColors: true,
   });
 
   const padBump =
@@ -761,8 +1446,8 @@ export function buildXenogorgon3DMesh(
   const padMat = new THREE.MeshStandardMaterial({
     color: limbCfg.nonSlipPadTexture === 'suction' ? '#2c3d42' : '#25292b',
     bumpMap: padBump ?? null,
-    bumpScale: 0.04,
-    roughness: 0.92,
+    bumpScale: 0.042,
+    roughness: 0.9,
     metalness: 0.02,
   });
 
@@ -783,6 +1468,7 @@ export function buildXenogorgon3DMesh(
   const segCount = torsoLen > 1.3 || abdLen > 1.45 ? 4 : 3;
   const totalSpan = 1.15 * torsoLen + (abdLen - 1.0) * 0.65;
   const stepSpan = totalSpan / Math.max(1, segCount - 1);
+  const abdWideMult = abdCfg.widenAbdomen ? 1.46 : 1.0;
   const abdomenBulk = (form === 'brood_matriarch' ? 1.24 : 1.0) * abdCfg.broodSacScale;
 
   const spinePivots: THREE.Group[] = [];
@@ -805,57 +1491,79 @@ export function buildXenogorgon3DMesh(
 
     const sx = (0.34 - t * 0.03) * (0.95 + torsoLen * 0.2);
     const sy = (0.28 - t * 0.015) * (i === segCount - 1 ? abdomenBulk : 1.0);
-    const sz = (0.32 - t * 0.02) * (i === segCount - 1 ? abdomenBulk : 1.0);
+    const sz = (0.32 - t * 0.02) * (i === segCount - 1 ? abdomenBulk * abdWideMult : 1.0);
 
     // Inner organic membrane / Rib-Cage Membrage on thorax segments
     const useRibMembrane = i < segCount - 1 && torsoCfg.ribMembraneVisible;
     const membrane = new THREE.Mesh(
-      new THREE.SphereGeometry(0.95, 14, 10),
+      createSculptedSegmentGeo(sx * 1.02, sy * 0.88, sz * 0.96, 16, 12, {
+        frontTaper: 0.86,
+        rearTaper: 0.82,
+        dorsalRidge: 0.04,
+        ventralPinch: 0.16,
+        ribFreq: useRibMembrane ? 5 : 3,
+        ribDepth: useRibMembrane ? 0.075 : 0.04,
+      }),
       useRibMembrane ? ribMembraneMat : fleshMat
     );
-    membrane.scale.set(sx * 1.02, sy * 0.88, sz * 0.96);
     membrane.position.set(0, -sy * 0.12, 0);
     membrane.castShadow = true;
+    membrane.receiveShadow = true;
     pivot.add(membrane);
     abdomenMembranes.push(membrane);
     if (useRibMembrane) ribMembraneMeshes.push(membrane);
 
-    // Glossy dorsal chitin carapace shell (split slightly at ribcage so exposed red membrane shows cleanly!)
+    // Sculpted dorsal chitin carapace shell (split slightly at ribcage so exposed fleshy membrane shows cleanly)
     const carapace = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 14, 10, 0, Math.PI * 2, 0, useRibMembrane ? Math.PI * 0.48 : Math.PI * 0.64),
+      createSculptedSegmentGeo(sx, sy, sz, 16, 12, {
+        frontTaper: 0.84,
+        rearTaper: 0.8,
+        dorsalRidge: 0.16,
+        ventralPinch: 0.08,
+        ribFreq: 3,
+        ribDepth: 0.045,
+        thetaLength: useRibMembrane ? Math.PI * 0.5 : Math.PI * 0.65,
+      }),
       chitinMat
     );
-    carapace.scale.set(sx, sy, sz);
     carapace.position.set(0, 0.04, 0);
     carapace.castShadow = true;
+    carapace.receiveShadow = true;
     pivot.add(carapace);
 
-    // Sculpted ribcage arches wrapping the exposed red fleshy rib membrane
+    // Sculpted ribcage arches wrapping the exposed fleshy rib membrane
     if (i < segCount - 1) {
       for (const ribSide of [-1, 1]) {
-        const rib = new THREE.Mesh(
-          new THREE.TorusGeometry(sz * 0.88, 0.034, 6, 12, Math.PI * 0.82),
-          boneMat
+        const ribGeo = applyCavityAO(
+          new THREE.TorusGeometry(sz * 0.88, 0.032, 7, 14, Math.PI * 0.82),
+          (_x, y) => 0.58 + 0.42 * Math.max(0, y / Math.max(0.05, sz))
         );
+        const rib = new THREE.Mesh(ribGeo, boneMat);
         rib.rotation.y = Math.PI * 0.5;
         rib.rotation.x = ribSide * 0.36 + Math.PI * 0.1;
         rib.position.set(0.05, -0.02, ribSide * 0.02);
+        rib.castShadow = true;
+        rib.receiveShadow = true;
         pivot.add(rib);
         ribMeshes.push(rib);
       }
     }
 
-    // Chitin ridge plates
+    // Overlapping arched chitin ridge plates
     if (appearance.features.chitinPlates || form === 'brood_matriarch') {
-      const plate = new THREE.Mesh(new THREE.BoxGeometry(sx * 1.15, 0.075, sz * 1.45), accentArmorMat);
-      plate.position.set(0, sy * 0.84, 0);
-      plate.rotation.z = -0.12;
+      const plate = new THREE.Mesh(
+        createCarapaceScaleGeo(sx * 1.24, sz * 1.48, 0.075, 0.085),
+        accentArmorMat
+      );
+      plate.position.set(-0.02, sy * 0.84, 0);
+      plate.rotation.z = -0.14;
       plate.castShadow = true;
+      plate.receiveShadow = true;
       pivot.add(plate);
     }
   }
 
-  // Procedural Dorsal & Bilateral Left/Right Flank Spikes along torso & extended abdomen
+  // Procedural Dorsal & Bilateral Left/Right Socketed Spikes along torso & extended abdomen
   if (appearance.features.dorsalSpines || form === 'brood_matriarch') {
     const count = torsoCfg.dorsalSpikeDensity;
     for (let sIdx = 0; sIdx < count; sIdx++) {
@@ -869,32 +1577,42 @@ export function buildXenogorgon3DMesh(
         (1 - frac * 0.25);
 
       const spikeRoot = new THREE.Group();
-      spikeRoot.position.set(localOffset, 0.27, 0);
-      spikeRoot.rotation.z = torsoCfg.dorsalSpikeCurve * 0.85;
+      spikeRoot.position.set(localOffset, 0.26, 0);
+      spikeRoot.rotation.z = torsoCfg.dorsalSpikeCurve * 0.45;
       host.add(spikeRoot);
 
-      const baseCone = new THREE.Mesh(new THREE.ConeGeometry(0.05, spineH * 0.62, 5), spikeMat);
-      baseCone.position.y = spineH * 0.3;
-      baseCone.castShadow = true;
-      spikeRoot.add(baseCone);
+      const socket = new THREE.Mesh(createSocketCollarGeo(0.058, 0.05), chitinMat);
+      socket.castShadow = true;
+      spikeRoot.add(socket);
 
-      const tipCone = new THREE.Mesh(new THREE.ConeGeometry(0.028, spineH * 0.52, 5), spikeMat);
-      tipCone.position.set(-torsoCfg.dorsalSpikeCurve * spineH * 0.18, spineH * 0.72, 0);
-      tipCone.rotation.z = torsoCfg.dorsalSpikeCurve * 0.7;
-      spikeRoot.add(tipCone);
+      const curvedSpine = new THREE.Mesh(
+        createCurvedClawGeo(spineH, 0.05, 0.45 + torsoCfg.dorsalSpikeCurve * 0.65, 8, 6),
+        spikeMat
+      );
+      curvedSpine.castShadow = true;
+      curvedSpine.receiveShadow = true;
+      spikeRoot.add(curvedSpine);
 
-      // Bilateral Left (-Z) and Right (+Z) lateral flank spikes hugging the torso & abdomen
-      const flankSegZ = (0.32 - frac * 0.02) * (segIdx === spinePivots.length - 1 ? abdomenBulk : 1.0);
+      // Bilateral Left (-Z) and Right (+Z) socketed lateral flank spikes
+      const flankSegZ =
+        (0.32 - frac * 0.02) *
+        (segIdx === spinePivots.length - 1 ? abdomenBulk * abdWideMult : 1.0);
       for (const side of [-1, 1] as const) {
+        const flankRoot = new THREE.Group();
+        flankRoot.position.set(localOffset, 0.1, side * flankSegZ * 0.76);
+        flankRoot.rotation.x = side * 0.78;
+        flankRoot.rotation.z = 0.28 + torsoCfg.dorsalSpikeCurve * 0.35;
+        host.add(flankRoot);
+
+        const fSocket = new THREE.Mesh(createSocketCollarGeo(0.032, 0.03), chitinMat);
+        flankRoot.add(fSocket);
+
         const flankSpike = new THREE.Mesh(
-          new THREE.ConeGeometry(0.026, spineH * 0.56, 4),
+          createCurvedClawGeo(spineH * 0.58, 0.027, 0.42, 6, 5),
           spikeMat
         );
-        flankSpike.rotation.x = side * 0.78;
-        flankSpike.rotation.z = 0.38 + torsoCfg.dorsalSpikeCurve * 0.45;
-        flankSpike.position.set(localOffset, 0.1, side * flankSegZ * 0.76);
         flankSpike.castShadow = true;
-        host.add(flankSpike);
+        flankRoot.add(flankSpike);
       }
     }
   }
@@ -904,7 +1622,7 @@ export function buildXenogorgon3DMesh(
   // =========================================================================
   // 2. ELONGATED ABDOMEN (BROOD SAC) + LEFT/RIGHT LOBES, EGGS & FLANK SCALES
   // =========================================================================
-  const sacWidth = abdCfg.broodSacWidth;
+  const sacWidth = abdCfg.broodSacWidth * abdWideMult;
   const sacDepth = abdCfg.broodSacDepth;
   const sacSym = abdCfg.broodSacSymmetry;
   const sacProx = abdCfg.broodSacProximity;
@@ -918,21 +1636,47 @@ export function buildXenogorgon3DMesh(
   rearAbdomenPivot.add(broodSacGroup);
 
   const sacMult = abdCfg.broodContents === 'empty' ? 0.68 : abdCfg.broodContents === 'hatching' ? 1.16 : 1.0;
-  const broodSacMesh = new THREE.Mesh(new THREE.SphereGeometry(0.32 * abdomenBulk, 16, 12), sacMat);
-  broodSacMesh.scale.set(1.58 * abdLen, 0.76 * sacMult * sacDepth, 0.88 * sacMult * sacWidth);
+  const broodSacMesh = new THREE.Mesh(
+    createSculptedSegmentGeo(
+      0.32 * abdomenBulk * 1.58 * abdLen,
+      0.32 * abdomenBulk * 0.76 * sacMult * sacDepth,
+      0.32 * abdomenBulk * 0.88 * sacMult * sacWidth,
+      18,
+      12,
+      { frontTaper: 0.88, rearTaper: 0.72, dorsalRidge: 0.03, ventralPinch: 0.1, ribFreq: 4, ribDepth: 0.04 }
+    ),
+    sacMat
+  );
   broodSacMesh.position.set(-0.1 * abdLen, -0.04 * sacDepth, 0);
   broodSacMesh.castShadow = true;
+  broodSacMesh.receiveShadow = true;
   broodSacGroup.add(broodSacMesh);
   abdomenMembranes.push(broodSacMesh);
+
+  // Faint bioluminescent PointLight nested inside the brood sac
+  const sacLightBaseColor = new THREE.Color(abdCfg.eggColor).lerp(new THREE.Color(glowHex), 0.5);
+  const sacLight = new THREE.PointLight(
+    sacLightBaseColor.clone(),
+    abdCfg.broodContents === 'empty' ? 0.1 : 0.24,
+    2.4 * scale,
+    2.0
+  );
+  sacLight.position.set(-0.12 * abdLen, -0.14 * sacDepth, 0);
+  broodSacGroup.add(sacLight);
 
   // Bilateral Left (-Z) and Right (+Z) Brood Sac Lobes scaled simultaneously by width/depth and balanced by symmetry
   for (const side of [-1, 1] as const) {
     const sideBias = side < 0 ? 1 - sacSym * 0.65 : 1 + sacSym * 0.65;
-    const lobe = new THREE.Mesh(new THREE.SphereGeometry(0.22 * abdomenBulk, 14, 10), sacMat);
-    lobe.scale.set(
-      1.36 * abdLen * (0.92 + 0.08 * sideBias),
-      0.7 * sacMult * sacDepth * sideBias,
-      0.76 * sacMult * sacWidth * sideBias
+    const lobe = new THREE.Mesh(
+      createSculptedSegmentGeo(
+        0.22 * abdomenBulk * 1.36 * abdLen * (0.92 + 0.08 * sideBias),
+        0.22 * abdomenBulk * 0.7 * sacMult * sacDepth * sideBias,
+        0.22 * abdomenBulk * 0.76 * sacMult * sacWidth * sideBias,
+        14,
+        10,
+        { frontTaper: 0.85, rearTaper: 0.74, dorsalRidge: 0.02, ribFreq: 3, ribDepth: 0.035 }
+      ),
+      sacMat
     );
     lobe.position.set(
       -0.09 * abdLen,
@@ -940,47 +1684,68 @@ export function buildXenogorgon3DMesh(
       side * 0.15 * abdomenBulk * sacWidth
     );
     lobe.castShadow = true;
+    lobe.receiveShadow = true;
     broodSacGroup.add(lobe);
     abdomenMembranes.push(lobe);
   }
 
   // Dorsal armored carapace hood tapering smoothly across the extended abdomen
   const abdCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.31 * abdomenBulk, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.48),
+    createSculptedSegmentGeo(
+      0.31 * abdomenBulk * 1.52 * abdLen,
+      0.31 * abdomenBulk * 0.68,
+      0.31 * abdomenBulk * 0.86 * (0.7 + 0.3 * sacWidth),
+      16,
+      10,
+      {
+        frontTaper: 0.86,
+        rearTaper: 0.68,
+        dorsalRidge: 0.18,
+        ribFreq: 4,
+        ribDepth: 0.05,
+        thetaLength: Math.PI * 0.5,
+      }
+    ),
     chitinMat
   );
-  abdCap.scale.set(1.52 * abdLen, 0.68, 0.86 * (0.7 + 0.3 * sacWidth));
   abdCap.position.set(-0.08 * abdLen, 0.08, 0);
   abdCap.castShadow = true;
+  abdCap.receiveShadow = true;
   broodSacGroup.add(abdCap);
 
-  // Bilateral Left (-Z) and Right (+Z) lateral scale-spines placed snugly along the extended abdomen
+  // Bilateral Left (-Z) and Right (+Z) overlapping lateral scale plates along the extended abdomen
   for (let af = 0; af < 4; af++) {
     const ax = (0.14 - af * 0.17) * abdLen;
     const radScale = 1 - af * 0.15;
     for (const side of [-1, 1] as const) {
       const latScale = new THREE.Mesh(
-        new THREE.ConeGeometry(0.052 * radScale, 0.2 * abdCfg.rearScaleLength, 4),
+        createCarapaceScaleGeo(0.22 * abdCfg.rearScaleLength, 0.095 * radScale, 0.034, 0.042),
         accentArmorMat
       );
-      latScale.scale.set(1.0, 1.0, 0.34);
-      latScale.rotation.z = Math.PI * 0.44;
       latScale.rotation.x = side * 0.82;
+      latScale.rotation.y = side * -0.4;
+      latScale.rotation.z = 0.22;
       latScale.position.set(
         ax,
         0.04,
         side * 0.21 * abdomenBulk * radScale * (0.65 + 0.35 * sacWidth)
       );
+      latScale.castShadow = true;
+      latScale.receiveShadow = true;
       broodSacGroup.add(latScale);
     }
   }
 
   const broodEggMeshes: THREE.Mesh[] = [];
   if (abdCfg.broodContents !== 'empty') {
-    const eggGeo =
+    const baseEggGeo =
       abdCfg.eggTexture === 'crystalline'
         ? new THREE.OctahedronGeometry(0.082 * abdomenBulk, 0)
         : new THREE.SphereGeometry(0.08 * abdomenBulk, 10, 8);
+    const eggGeo = applyCavityAO(
+      baseEggGeo,
+      (_x, y) => 0.7 + 0.3 * Math.max(-0.5, y / Math.max(0.03, 0.08 * abdomenBulk))
+    );
     // Symmetric Left (-Z), Center, and Right (+Z) eggs scaling simultaneously with sac width, depth, and symmetry
     const eggOffsets: Array<[number, number, number]> = [
       [0.12 * abdLen, -0.05 * sacDepth, -0.145 * abdomenBulk * sacWidth],
@@ -998,6 +1763,7 @@ export function buildXenogorgon3DMesh(
       const sideBias = ez < 0 ? 1 - sacSym * 0.45 : ez > 0 ? 1 + sacSym * 0.45 : 1;
       egg.scale.set(1.25 * sideBias, 0.9 * sideBias, 0.9 * sideBias);
       egg.position.set(ex, ey, ez);
+      egg.castShadow = true;
       broodSacGroup.add(egg);
       broodEggMeshes.push(egg);
     }
@@ -1010,26 +1776,30 @@ export function buildXenogorgon3DMesh(
   const scalePlateCount = 6;
   for (let rs = 0; rs < scalePlateCount; rs++) {
     const a = ((rs / (scalePlateCount - 1)) - 0.5) * Math.PI * 1.12;
-    const len = 0.24 * abdCfg.rearScaleLength;
-    const scalePlate = new THREE.Mesh(new THREE.ConeGeometry(0.082, len, 4), accentArmorMat);
-    scalePlate.scale.set(1.0, 1.0, 0.32);
-    scalePlate.rotation.z = Math.PI * 0.42;
+    const len = 0.26 * abdCfg.rearScaleLength;
+    const scalePlate = new THREE.Mesh(
+      createCarapaceScaleGeo(len, 0.13, 0.038, 0.05),
+      accentArmorMat
+    );
+    scalePlate.rotation.z = 0.24;
     scalePlate.rotation.x = a;
-    scalePlate.position.set(-0.06, Math.cos(a) * 0.12, Math.sin(a) * 0.19 * abdomenBulk);
+    scalePlate.position.set(-0.08, Math.cos(a) * 0.12, Math.sin(a) * 0.19 * abdomenBulk * abdWideMult);
+    scalePlate.castShadow = true;
+    scalePlate.receiveShadow = true;
     rearScalesGroup.add(scalePlate);
 
     if (abdCfg.rearScaleSerration > 0.15) {
       const toothCount = abdCfg.rearScaleSerration > 0.6 ? 2 : 1;
       for (let st = 0; st < toothCount; st++) {
         const barb = new THREE.Mesh(
-          new THREE.ConeGeometry(0.022, 0.09 * abdCfg.rearScaleSerration, 4),
+          createCurvedClawGeo(0.095 * abdCfg.rearScaleSerration, 0.022, 0.45, 5, 4),
           boneMat
         );
         barb.rotation.z = Math.PI * 0.35;
         barb.position.set(
           -0.06 - st * 0.07,
           Math.cos(a) * 0.17,
-          Math.sin(a) * 0.21 * abdomenBulk
+          Math.sin(a) * 0.21 * abdomenBulk * abdWideMult
         );
         rearScalesGroup.add(barb);
       }
@@ -1043,7 +1813,10 @@ export function buildXenogorgon3DMesh(
   rearAbdomenPivot.add(eggSocket);
 
   const ovipositorRim = new THREE.Mesh(
-    new THREE.TorusGeometry(0.11 * abdomenBulk, 0.035, 8, 14),
+    applyCavityAO(
+      new THREE.TorusGeometry(0.11 * abdomenBulk, 0.035, 8, 14),
+      (_x, y) => 0.52 + 0.45 * Math.max(0, 1 - Math.abs(y) * 3)
+    ),
     fleshMat
   );
   ovipositorRim.rotation.x = Math.PI * 0.36;
@@ -1067,22 +1840,32 @@ export function buildXenogorgon3DMesh(
   if (appearance.features.wingFins) {
     const thoraxPivot = spinePivots[0];
     for (const side of [-1, 1]) {
-      const fin = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.85, 4), accentArmorMat);
-      fin.scale.set(1.4, 1, 0.16);
-      fin.rotation.x = side * 0.95;
-      fin.rotation.z = 0.65;
-      fin.position.set(-0.22, 0.18, side * 0.42);
+      const fin = new THREE.Mesh(
+        createCarapaceScaleGeo(0.88, 0.32, 0.05, 0.09),
+        accentArmorMat
+      );
+      fin.rotation.x = side * 0.85;
+      fin.rotation.y = side * -0.45;
+      fin.rotation.z = 0.25;
+      fin.position.set(-0.24, 0.18, side * 0.4);
+      fin.castShadow = true;
       thoraxPivot.add(fin);
     }
   }
 
-  // Shoulder Pauldrons
+  // Sculpted Shoulder Pauldrons
   if (appearance.features.shoulderPlates || form === 'brood_matriarch') {
     const thoraxPivot = spinePivots[0];
     for (const side of [-1, 1]) {
-      const pauldron = new THREE.Mesh(new THREE.DodecahedronGeometry(0.19, 0), accentArmorMat);
+      const pauldronGeo = applyCavityAO(
+        new THREE.DodecahedronGeometry(0.19, 1),
+        (_x, y) => 0.58 + 0.42 * Math.max(0, y / 0.19)
+      );
+      const pauldron = new THREE.Mesh(pauldronGeo, accentArmorMat);
       pauldron.scale.set(1.2, 0.72, 1.0);
       pauldron.position.set(0.08, 0.16, side * 0.34);
+      pauldron.castShadow = true;
+      pauldron.receiveShadow = true;
       thoraxPivot.add(pauldron);
     }
   }
@@ -1098,22 +1881,42 @@ export function buildXenogorgon3DMesh(
   const shortArmPairs: Array<{ shoulder: THREE.Group; forearm: THREE.Group; side: -1 | 1 }> = [];
 
   if (midCfg.enabled) {
-    const midShell = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), chitinMat);
-    midShell.scale.set(1.18 * midCfg.segmentLength, 0.86, 0.96);
+    const midShell = new THREE.Mesh(
+      createSculptedSegmentGeo(0.24 * 1.18 * midCfg.segmentLength, 0.24 * 0.86, 0.24 * 0.96, 14, 10, {
+        frontTaper: 0.84,
+        rearTaper: 0.84,
+        dorsalRidge: 0.14,
+        ribFreq: 2,
+        ribDepth: 0.04,
+      }),
+      chitinMat
+    );
     midShell.position.set(midLen * 0.42, 0.02, 0);
     midShell.castShadow = true;
+    midShell.receiveShadow = true;
     midBodyPivot.add(midShell);
 
-    const midFlesh = new THREE.Mesh(new THREE.SphereGeometry(0.21, 10, 8), fleshMat);
-    midFlesh.scale.set(1.1 * midCfg.segmentLength, 0.74, 0.88);
+    const midFlesh = new THREE.Mesh(
+      createSculptedSegmentGeo(0.21 * 1.1 * midCfg.segmentLength, 0.21 * 0.74, 0.21 * 0.88, 12, 8, {
+        frontTaper: 0.86,
+        rearTaper: 0.86,
+        dorsalRidge: 0.03,
+        ribFreq: 3,
+        ribDepth: 0.04,
+      }),
+      fleshMat
+    );
     midFlesh.position.set(midLen * 0.42, -0.05, 0);
+    midFlesh.castShadow = true;
     midBodyPivot.add(midFlesh);
 
     const midPlate = new THREE.Mesh(
-      new THREE.BoxGeometry(0.24 * midCfg.segmentLength, 0.06, 0.34),
+      createCarapaceScaleGeo(0.26 * midCfg.segmentLength, 0.35, 0.058, 0.06),
       accentArmorMat
     );
-    midPlate.position.set(midLen * 0.42, 0.21, 0);
+    midPlate.position.set(midLen * 0.42, 0.2, 0);
+    midPlate.castShadow = true;
+    midPlate.receiveShadow = true;
     midBodyPivot.add(midPlate);
 
     // Independent "Short Arms" attached to Added Mid-Body segment
@@ -1123,36 +1926,64 @@ export function buildXenogorgon3DMesh(
         sArm.position.set(midLen * 0.48, -0.09, side * 0.22);
         midBodyPivot.add(sArm);
 
+        const sSocket = new THREE.Mesh(createSocketCollarGeo(0.045, 0.04), fleshMat);
+        sSocket.rotation.x = side * Math.PI * 0.4;
+        sArm.add(sSocket);
+
         const upperLen = 0.2 * midCfg.shortArmLength;
-        const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, upperLen, 4, 6), chitinMat);
-        upper.rotation.z = Math.PI * 0.3;
-        upper.position.set(upperLen * 0.38, -upperLen * 0.45, side * 0.03);
+        const upper = new THREE.Mesh(
+          createTaperedLimbGeo(upperLen, 0.04, 0.028, 0.04, side * 0.03, 7, 7),
+          chitinMat
+        );
+        upper.rotation.z = Math.PI * 0.23;
+        upper.rotation.x = -side * 0.14;
+        upper.castShadow = true;
         sArm.add(upper);
 
         const forearm = new THREE.Group();
-        forearm.position.set(upperLen * 0.72, -upperLen * 0.85, side * 0.05);
+        forearm.position.set(upperLen * 0.66, -upperLen * 0.75, side * 0.06);
         sArm.add(forearm);
 
+        const elbowBall = new THREE.Mesh(
+          applyCavityAO(new THREE.SphereGeometry(0.032, 7, 6), (_x, y) => 0.6 + 0.4 * Math.max(0, y / 0.032)),
+          fleshMat
+        );
+        forearm.add(elbowBall);
+
         const lowerLen = 0.18 * midCfg.shortArmLength;
-        const lower = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, lowerLen, 4, 6), fleshMat);
-        lower.rotation.z = Math.PI * 0.45;
-        lower.position.set(lowerLen * 0.45, -0.02, 0);
+        const lower = new THREE.Mesh(
+          createTaperedLimbGeo(lowerLen, 0.032, 0.022, 0.03, 0, 7, 7),
+          fleshMat
+        );
+        lower.rotation.z = Math.PI * 0.44;
+        lower.castShadow = true;
         forearm.add(lower);
 
         const hand = new THREE.Mesh(
-          new THREE.DodecahedronGeometry(0.048 * midCfg.shortArmHandScale, 0),
+          applyCavityAO(
+            new THREE.DodecahedronGeometry(0.044 * midCfg.shortArmHandScale, 0),
+            (_x, y) => 0.62 + 0.38 * Math.max(0, y / 0.045)
+          ),
           chitinMat
         );
-        hand.position.set(lowerLen * 0.9, -0.02, 0);
+        hand.position.set(lowerLen * 0.96, -lowerLen * 0.18, 0);
         forearm.add(hand);
 
-        const clawLen = 0.13 * midCfg.shortArmHandScale * midCfg.shortArmClawSharpness;
+        const clawLen = 0.135 * midCfg.shortArmHandScale * midCfg.shortArmClawSharpness;
         const clawRad = Math.max(0.008, 0.018 / Math.sqrt(midCfg.shortArmClawSharpness));
         for (const f of [-1, 1]) {
-          const tinyClaw = new THREE.Mesh(new THREE.ConeGeometry(clawRad, clawLen, 4), boneMat);
-          tinyClaw.rotation.z = -Math.PI * 0.58;
-          tinyClaw.rotation.y = f * 0.2;
-          tinyClaw.position.set(lowerLen * 0.9 + clawLen * 0.45, -0.03, f * 0.025 * midCfg.shortArmHandScale);
+          const tinyClaw = new THREE.Mesh(
+            createCurvedClawGeo(clawLen, clawRad, 0.62, 6, 5),
+            boneMat
+          );
+          tinyClaw.rotation.z = -Math.PI * 0.6;
+          tinyClaw.rotation.y = f * 0.22;
+          tinyClaw.position.set(
+            lowerLen * 0.96,
+            -lowerLen * 0.18,
+            f * 0.024 * midCfg.shortArmHandScale
+          );
+          tinyClaw.castShadow = true;
           forearm.add(tinyClaw);
         }
 
@@ -1168,21 +1999,45 @@ export function buildXenogorgon3DMesh(
   neckPivot.position.set(midCfg.enabled ? midLen * 0.85 : 0.12, 0.07, 0);
   midBodyPivot.add(neckPivot);
 
-  const neckFlesh = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.34, 10), fleshMat);
-  neckFlesh.rotation.z = Math.PI * 0.46;
-  neckFlesh.position.set(0.13, 0, 0);
+  const neckFlesh = new THREE.Mesh(
+    createSculptedSegmentGeo(0.22, 0.145, 0.155, 14, 10, {
+      frontTaper: 0.78,
+      rearTaper: 0.95,
+      dorsalRidge: 0.06,
+      ventralPinch: 0.12,
+      ribFreq: 4,
+      ribDepth: 0.04,
+    }),
+    fleshMat
+  );
+  neckFlesh.position.set(0.14, 0, 0);
+  neckFlesh.castShadow = true;
+  neckFlesh.receiveShadow = true;
   neckPivot.add(neckFlesh);
 
-  // Segmented chitin neck plates under the fin (matching Extended Neck in model sheet)
+  // Overlapping segmented chitin neck armor rings under the fin
   for (let nr = 0; nr < 3; nr++) {
     const neckRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.145 - nr * 0.012, 0.026, 6, 12, Math.PI * 1.25),
+      applyCavityAO(
+        new THREE.TorusGeometry(0.145 - nr * 0.012, 0.025, 6, 12, Math.PI * 1.25),
+        (_x, y) => 0.56 + 0.44 * Math.max(0, y / 0.14)
+      ),
       chitinMat
     );
     neckRing.rotation.y = Math.PI * 0.5;
     neckRing.rotation.x = -Math.PI * 0.12;
     neckRing.position.set(0.05 + nr * 0.085, 0.01, 0);
+    neckRing.castShadow = true;
     neckPivot.add(neckRing);
+
+    const neckPlate = new THREE.Mesh(
+      createCarapaceScaleGeo(0.11, 0.24 - nr * 0.02, 0.032, 0.05),
+      accentArmorMat
+    );
+    neckPlate.position.set(0.06 + nr * 0.085, 0.12 - nr * 0.01, 0);
+    neckPlate.rotation.z = -0.18;
+    neckPlate.castShadow = true;
+    neckPivot.add(neckPlate);
   }
 
   // Neck Fin Frills (color, scale, and deployment angle morphs)
@@ -1193,17 +2048,23 @@ export function buildXenogorgon3DMesh(
     neckPivot.add(finPivot);
 
     const fScale = faceCfg.finScale;
-    const finMesh = new THREE.Mesh(new THREE.ConeGeometry(0.24 * fScale, 0.52 * fScale, 5), finMat);
-    finMesh.scale.set(0.12, 1.0, 1.35);
-    finMesh.rotation.z = Math.PI * 0.36;
+    const finMesh = new THREE.Mesh(
+      createCarapaceScaleGeo(0.52 * fScale, 0.24 * fScale, 0.024, 0.075),
+      finMat
+    );
+    finMesh.rotation.z = Math.PI * 0.34;
+    finMesh.rotation.y = side * -0.42;
     finMesh.position.set(-0.08, 0.16 * fScale, side * 0.16 * fScale);
     finPivot.add(finMesh);
 
-    // Fin support cartilage rays
+    // Fin curved cartilage support rays
     for (let r = -1; r <= 1; r++) {
-      const ray = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.014, 0.44 * fScale, 4), spikeMat);
+      const ray = new THREE.Mesh(
+        createCurvedClawGeo(0.46 * fScale, 0.014, 0.36, 6, 4),
+        spikeMat
+      );
       ray.rotation.z = Math.PI * 0.36 + r * 0.18;
-      ray.position.set(-0.06 - r * 0.03, 0.14 * fScale, side * 0.15 * fScale);
+      ray.position.set(-0.04 - r * 0.02, 0.02, side * 0.05 * fScale);
       finPivot.add(ray);
     }
 
@@ -1215,19 +2076,34 @@ export function buildXenogorgon3DMesh(
   headGroup.position.set(0.26, 0.05, 0);
   neckPivot.add(headGroup);
 
-  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), chitinMat);
-  cranium.scale.set(1.22, 0.88, 1.02);
+  const cranium = new THREE.Mesh(
+    createSculptedSegmentGeo(0.29, 0.21, 0.24, 16, 12, {
+      frontTaper: 0.82,
+      rearTaper: 0.88,
+      dorsalRidge: 0.14,
+      ventralPinch: 0.12,
+      ribFreq: 2,
+      ribDepth: 0.03,
+    }),
+    chitinMat
+  );
   cranium.castShadow = true;
+  cranium.receiveShadow = true;
   headGroup.add(cranium);
 
-  // DEMOGORGON-TYPE 5-PETAL RADIALLY SYMMETRICAL MAW
+  // DEMOGORGON-TYPE 5-PETAL RADIALLY SYMMETRICAL MAW + RECESSED GULLET CAVITY
   const mawGroup = new THREE.Group();
   mawGroup.position.set(0.22, -0.02, 0);
   headGroup.add(mawGroup);
 
-  // Inner thermal throat core
-  const mawCore = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), glowMat);
-  mawCore.position.set(0.04, 0, 0);
+  const throatCavity = new THREE.Mesh(createThroatCavityGeo(0.155, 0.26), throatMat);
+  throatCavity.position.set(0.03, 0, 0);
+  throatCavity.receiveShadow = true;
+  mawGroup.add(throatCavity);
+
+  // Deep recessed bioluminescent throat core
+  const mawCore = new THREE.Mesh(new THREE.SphereGeometry(0.078, 10, 8), glowMat);
+  mawCore.position.set(-0.045, 0, 0);
   mawGroup.add(mawCore);
 
   // Keep a compatible jawGroup ref for callers
@@ -1247,27 +2123,34 @@ export function buildXenogorgon3DMesh(
     petalRing.add(petalHinge);
     mawPetalPivots.push(petalHinge);
 
-    // Outer armored chitin petal
-    const outerPetal = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 5), chitinMat);
-    outerPetal.scale.set(1.1, 1.0, 0.42);
-    outerPetal.rotation.z = -Math.PI * 0.5;
-    outerPetal.position.set(0.16, 0.015, 0);
+    // Sculpted outer armored chitin petal
+    const outerPetal = new THREE.Mesh(
+      createCurvedPetalGeo(0.35, 0.105, 0.036, 0.11),
+      chitinMat
+    );
+    outerPetal.position.set(0, 0.012, 0);
     outerPetal.castShadow = true;
+    outerPetal.receiveShadow = true;
     petalHinge.add(outerPetal);
 
-    // Inner red fleshy petal lining
-    const innerPetal = new THREE.Mesh(new THREE.ConeGeometry(0.088, 0.3, 5), ribMembraneMat);
-    innerPetal.scale.set(1.0, 1.0, 0.25);
-    innerPetal.rotation.z = -Math.PI * 0.5;
-    innerPetal.position.set(0.15, -0.012, 0);
+    // Sculpted inner red fleshy petal lining
+    const innerPetal = new THREE.Mesh(
+      createCurvedPetalGeo(0.31, 0.082, 0.02, 0.095),
+      ribMembraneMat
+    );
+    innerPetal.position.set(0.01, -0.012, 0);
+    innerPetal.receiveShadow = true;
     petalHinge.add(innerPetal);
 
-    // Paired rows of sharp inward-curving bone teeth on each petal
+    // Paired rows of curved inward-hooking bone teeth on each petal
     for (let t = 0; t < 3; t++) {
       for (const side of [-1, 1]) {
-        const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.068, 4), boneMat);
-        tooth.rotation.z = Math.PI * 0.82;
-        tooth.position.set(0.09 + t * 0.075, -0.035, side * (0.042 - t * 0.008));
+        const tooth = new THREE.Mesh(
+          createCurvedClawGeo(0.072, 0.014, 0.55, 5, 4),
+          boneMat
+        );
+        tooth.rotation.z = Math.PI * 0.84;
+        tooth.position.set(0.08 + t * 0.078, -0.02, side * (0.044 - t * 0.008));
         petalHinge.add(tooth);
       }
     }
@@ -1278,7 +2161,10 @@ export function buildXenogorgon3DMesh(
   const eDepthOffset = (0.5 - faceCfg.eyeDepth) * 0.08; // deeper = tucked inward along Z & X
   for (const side of [-1, 1]) {
     const socket = new THREE.Mesh(
-      new THREE.TorusGeometry(0.058 * eSize, 0.02, 6, 12),
+      applyCavityAO(
+        new THREE.TorusGeometry(0.058 * eSize, 0.02, 6, 12),
+        (_x, y) => 0.45 + 0.5 * Math.max(0, 1 - Math.abs(y) * 4)
+      ),
       chitinMat
     );
     socket.rotation.y = side * Math.PI * 0.38;
@@ -1286,7 +2172,10 @@ export function buildXenogorgon3DMesh(
     headGroup.add(socket);
 
     const sclera = new THREE.Mesh(
-      new THREE.SphereGeometry(0.046 * eSize, 10, 8),
+      applyCavityAO(
+        new THREE.SphereGeometry(0.046 * eSize, 10, 8),
+        (_x, y) => 0.55 + 0.45 * Math.max(0, y / Math.max(0.02, 0.046 * eSize))
+      ),
       chitinMat
     );
     sclera.position.set(0.15 + eDepthOffset * 0.5, 0.09, side * (0.16 + eDepthOffset));
@@ -1300,29 +2189,45 @@ export function buildXenogorgon3DMesh(
     headGroup.add(pupil);
   }
 
-  // Optional Mandibles
+  // Optional Curved Mandibles
   if (appearance.features.mandibles) {
     for (const side of [-1, 1]) {
-      const mand = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.24, 5), spikeMat);
+      const mSocket = new THREE.Mesh(createSocketCollarGeo(0.04, 0.036), chitinMat);
+      mSocket.position.set(0.2, -0.075, side * 0.16);
+      mSocket.rotation.z = -Math.PI * 0.48;
+      headGroup.add(mSocket);
+
+      const mand = new THREE.Mesh(
+        createCurvedClawGeo(0.24, 0.034, 0.58, 6, 5),
+        spikeMat
+      );
       mand.rotation.z = -Math.PI * 0.48;
-      mand.rotation.y = side * -0.28;
-      mand.position.set(0.3, -0.08, side * 0.16);
+      mand.rotation.x = side * 0.32;
+      mand.rotation.y = side * -0.25;
+      mand.position.set(0.21, -0.075, side * 0.16);
+      mand.castShadow = true;
       headGroup.add(mand);
     }
   }
 
-  // Crest Spines (individual scale & feathering)
+  // Socketed Curved Crest Spines (individual scale & feathering)
   const crestSpread = (form === 'pyre_maw' ? 1.35 : 1.0) * (1 + faceCfg.crestFeathering * 0.55);
   const cScale = faceCfg.crestScale;
   if (appearance.crestStyle === 'crown') {
     for (let i = -2; i <= 2; i++) {
+      const hornSocket = new THREE.Mesh(createSocketCollarGeo(0.05 * cScale, 0.04 * cScale), chitinMat);
+      hornSocket.position.set(-0.08, 0.16, i * 0.095 * crestSpread);
+      hornSocket.rotation.z = 0.5;
+      headGroup.add(hornSocket);
+
       const horn = new THREE.Mesh(
-        new THREE.ConeGeometry(0.048 * cScale, (0.42 - Math.abs(i) * 0.05) * cScale, 5),
+        createCurvedClawGeo((0.42 - Math.abs(i) * 0.05) * cScale, 0.048 * cScale, 0.52, 7, 5),
         spikeMat
       );
-      horn.rotation.z = 0.65 + faceCfg.crestFeathering * 0.22;
+      horn.rotation.z = 0.55 + faceCfg.crestFeathering * 0.2;
       horn.rotation.y = i * 0.24 * crestSpread;
-      horn.position.set(-0.08, 0.22, i * 0.1 * crestSpread);
+      horn.position.set(-0.08, 0.16, i * 0.095 * crestSpread);
+      horn.castShadow = true;
       headGroup.add(horn);
     }
   } else if (appearance.crestStyle === 'razor') {
@@ -1330,23 +2235,30 @@ export function buildXenogorgon3DMesh(
     for (let b = 0; b < bladeCount; b++) {
       const off = b === 0 ? 0 : b === 1 ? -1 : 1;
       const bladeCrest = new THREE.Mesh(
-        new THREE.BoxGeometry(0.62 * cScale, 0.32 * cScale, 0.05),
+        createCarapaceScaleGeo(0.62 * cScale, 0.055, 0.28 * cScale, 0.035),
         spikeMat
       );
       bladeCrest.rotation.z = 0.28 + Math.abs(off) * 0.15;
       bladeCrest.rotation.y = off * faceCfg.crestFeathering * 0.35;
       bladeCrest.position.set(-0.06, 0.22, off * 0.09);
+      bladeCrest.castShadow = true;
       headGroup.add(bladeCrest);
     }
   } else if (appearance.crestStyle === 'spire') {
     for (const side of [-1, 0, 1]) {
+      const sSocket = new THREE.Mesh(createSocketCollarGeo(0.048 * cScale, 0.04 * cScale), chitinMat);
+      sSocket.position.set(-0.06, 0.17, side * 0.12 * crestSpread);
+      sSocket.rotation.z = 0.42;
+      headGroup.add(sSocket);
+
       const spire = new THREE.Mesh(
-        new THREE.ConeGeometry(0.046 * cScale, (side === 0 ? 0.55 : 0.4) * cScale, 5),
+        createCurvedClawGeo((side === 0 ? 0.55 : 0.4) * cScale, 0.046 * cScale, 0.4, 7, 5),
         spikeMat
       );
-      spire.rotation.z = 0.45 + faceCfg.crestFeathering * 0.18;
+      spire.rotation.z = 0.42 + faceCfg.crestFeathering * 0.18;
       spire.rotation.x = side * faceCfg.crestFeathering * 0.32;
-      spire.position.set(-0.05, 0.26, side * 0.12 * crestSpread);
+      spire.position.set(-0.06, 0.17, side * 0.12 * crestSpread);
+      spire.castShadow = true;
       headGroup.add(spire);
     }
   } else {
@@ -1354,13 +2266,19 @@ export function buildXenogorgon3DMesh(
     const spineCount = 5;
     for (let i = 0; i < spineCount; i++) {
       const t = (i / (spineCount - 1)) - 0.5;
+      const cSocket = new THREE.Mesh(createSocketCollarGeo(0.044 * cScale, 0.036 * cScale), chitinMat);
+      cSocket.position.set(-0.1, 0.14, t * 0.2 * crestSpread);
+      cSocket.rotation.z = Math.PI * 0.28;
+      headGroup.add(cSocket);
+
       const spine = new THREE.Mesh(
-        new THREE.ConeGeometry(0.044 * cScale, (0.52 - Math.abs(t) * 0.16) * cScale, 5),
+        createCurvedClawGeo((0.52 - Math.abs(t) * 0.16) * cScale, 0.044 * cScale, 0.52, 7, 5),
         accentArmorMat
       );
-      spine.rotation.z = Math.PI * 0.32 + Math.abs(t) * faceCfg.crestFeathering * 0.38;
+      spine.rotation.z = Math.PI * 0.3 + Math.abs(t) * faceCfg.crestFeathering * 0.34;
       spine.rotation.y = t * (0.55 + faceCfg.crestFeathering * 0.65);
-      spine.position.set(-0.14, 0.18, t * 0.22 * crestSpread);
+      spine.position.set(-0.1, 0.14, t * 0.2 * crestSpread);
+      spine.castShadow = true;
       headGroup.add(spine);
     }
   }
@@ -1395,24 +2313,43 @@ export function buildXenogorgon3DMesh(
 
     const rad = Math.max(0.026, (0.105 - frac * 0.068) * (1 - tailCfg.dramaticExtension * 0.15));
     const tSeg = new THREE.Mesh(
-      new THREE.CapsuleGeometry(rad, segLen, 4, 8),
+      createSculptedSegmentGeo(segLen * 0.56, rad, rad * 0.94, 12, 8, {
+        frontTaper: 0.9,
+        rearTaper: 0.76,
+        dorsalRidge: 0.12,
+        ribFreq: 2,
+        ribDepth: 0.035,
+      }),
       i % 2 === 0 ? chitinMat : fleshMat
     );
-    tSeg.rotation.z = Math.PI * 0.48;
     tSeg.position.set(-segLen * 0.48, 0.01, 0);
     tSeg.castShadow = true;
+    tSeg.receiveShadow = true;
     pivot.add(tSeg);
 
-    // Spiky tail dorsal & lateral barbs
+    // Overlapping dorsal armor cuff on each tail joint
+    const tScale = new THREE.Mesh(
+      createCarapaceScaleGeo(segLen * 0.62, rad * 1.55, rad * 0.45, 0.028),
+      accentArmorMat
+    );
+    tScale.position.set(-segLen * 0.46, rad * 0.78, 0);
+    tScale.castShadow = true;
+    pivot.add(tScale);
+
+    // Spiky tail dorsal curved barbs
     if (appearance.features.dorsalSpines || i % 2 === 0) {
-      const ridge = new THREE.Mesh(new THREE.ConeGeometry(0.028, (0.16 - frac * 0.08), 4), spikeMat);
+      const ridge = new THREE.Mesh(
+        createCurvedClawGeo(0.16 - frac * 0.08, 0.026, 0.5, 5, 4),
+        spikeMat
+      );
       ridge.rotation.z = 0.45;
-      ridge.position.set(-segLen * 0.48, rad + 0.055, 0);
+      ridge.position.set(-segLen * 0.46, rad * 0.75, 0);
+      ridge.castShadow = true;
       pivot.add(ridge);
     }
   }
 
-  // Terminal Bone Mace-like Spiky Weapon (Club-Tail) or Tail Barb
+  // Terminal Bone Mace-like Spiky Weapon (Club-Tail), Sharp Knife End, or Tail Barb
   const tipPivot = tailPivots[tailPivots.length - 1];
   const maceGroup = new THREE.Group();
   maceGroup.position.set(-segLen * 0.98, 0.02, 0);
@@ -1420,17 +2357,30 @@ export function buildXenogorgon3DMesh(
 
   if (tailCfg.maceEnabled) {
     const mSize = tailCfg.maceSize;
-    const maceHead = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16 * mSize, 1), boneMat);
+    const maceHead = new THREE.Mesh(
+      applyCavityAO(
+        new THREE.DodecahedronGeometry(0.16 * mSize, 1),
+        (_x, y) => 0.68 + 0.32 * Math.max(-0.5, y / (0.16 * mSize))
+      ),
+      boneMat
+    );
     maceHead.scale.set(1.35, 0.92, 0.95);
     maceHead.castShadow = true;
+    maceHead.receiveShadow = true;
     maceGroup.add(maceHead);
 
-    const maceCollar = new THREE.Mesh(new THREE.TorusGeometry(0.11 * mSize, 0.032 * mSize, 6, 12), chitinMat);
+    const maceCollar = new THREE.Mesh(
+      applyCavityAO(
+        new THREE.TorusGeometry(0.11 * mSize, 0.032 * mSize, 6, 12),
+        (_x, y) => 0.55 + 0.45 * Math.max(0, y / (0.11 * mSize))
+      ),
+      chitinMat
+    );
     maceCollar.rotation.y = Math.PI * 0.5;
     maceCollar.position.set(0.12 * mSize, 0, 0);
     maceGroup.add(maceCollar);
 
-    // Radiating spikes on Bone Mace
+    // Radiating curved bone spikes on Bone Mace
     const spikeTotal = tailCfg.maceSpikeCount;
     for (let ms = 0; ms < spikeTotal; ms++) {
       const phi = Math.acos(1 - (2 * (ms + 0.5)) / spikeTotal);
@@ -1440,15 +2390,46 @@ export function buildXenogorgon3DMesh(
       const nz = Math.sin(phi) * Math.sin(theta);
 
       const mSpike = new THREE.Mesh(
-        new THREE.ConeGeometry(0.032 * mSize, 0.19 * mSize, 4),
+        createCurvedClawGeo(0.2 * mSize, 0.032 * mSize, 0.34, 5, 4),
         ms % 3 === 0 ? spikeMat : boneMat
       );
-      mSpike.position.set(nx * 0.16 * mSize, ny * 0.13 * mSize, nz * 0.13 * mSize);
+      mSpike.position.set(nx * 0.145 * mSize, ny * 0.12 * mSize, nz * 0.12 * mSize);
       mSpike.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(nx, ny, nz).normalize());
+      mSpike.castShadow = true;
       maceGroup.add(mSpike);
     }
-  } else if (appearance.features.tailBarb) {
-    const barb = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.34, 5), glowMat);
+  }
+
+  if (tailCfg.knifeEndEnabled) {
+    const knifeGroup = new THREE.Group();
+    knifeGroup.position.set(tailCfg.maceEnabled ? -0.17 * tailCfg.maceSize : 0.04, 0, 0);
+    maceGroup.add(knifeGroup);
+
+    const hiltCollar = new THREE.Mesh(createSocketCollarGeo(0.062, 0.058), chitinMat);
+    hiltCollar.rotation.z = Math.PI * 0.5;
+    knifeGroup.add(hiltCollar);
+
+    const bladeScale = tailCfg.maceEnabled ? 0.92 : 1.08;
+    const knifeBlade = new THREE.Mesh(
+      createKnifeBladeGeo(0.46 * bladeScale, 0.145 * bladeScale, 0.042),
+      boneMat
+    );
+    knifeBlade.castShadow = true;
+    knifeBlade.receiveShadow = true;
+    knifeGroup.add(knifeBlade);
+
+    const spineEdge = new THREE.Mesh(
+      createCarapaceScaleGeo(0.24 * bladeScale, 0.052, 0.026, 0.022),
+      accentArmorMat
+    );
+    spineEdge.position.set(-0.08 * bladeScale, 0.045 * bladeScale, 0);
+    spineEdge.castShadow = true;
+    knifeGroup.add(spineEdge);
+  } else if (!tailCfg.maceEnabled && appearance.features.tailBarb) {
+    const barb = new THREE.Mesh(
+      createCurvedClawGeo(0.34, 0.072, 0.38, 7, 5),
+      glowMat
+    );
     barb.rotation.z = Math.PI * 0.54;
     maceGroup.add(barb);
   }
@@ -1489,30 +2470,44 @@ export function buildXenogorgon3DMesh(
       coxaPivot.rotation.y = baseYaw;
       abdomenGroup.add(coxaPivot);
 
-      const jointA = new THREE.Mesh(new THREE.SphereGeometry(0.036, 6, 5), fleshMat);
+      const coxaSocket = new THREE.Mesh(createSocketCollarGeo(0.042, 0.035), chitinMat);
+      coxaSocket.rotation.x = side * Math.PI * 0.5;
+      coxaPivot.add(coxaSocket);
+
+      const jointA = new THREE.Mesh(
+        applyCavityAO(new THREE.SphereGeometry(0.036, 8, 6), (_x, y) => 0.62 + 0.38 * Math.max(0, y / 0.036)),
+        fleshMat
+      );
       coxaPivot.add(jointA);
 
       const femurPivot = new THREE.Group();
       coxaPivot.add(femurPivot);
 
       const sFemurLen = 0.44 * spLen;
-      const sFemur = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, sFemurLen, 4, 6), chitinMat);
-      sFemur.rotation.x = side * Math.PI * 0.5;
-      sFemur.position.set(0, 0, side * sFemurLen * 0.5);
+      const sFemur = new THREE.Mesh(
+        createTaperedLimbGeo(sFemurLen, 0.028, 0.02, 0.04, 0, 8, 6),
+        chitinMat
+      );
+      sFemur.rotation.x = -side * Math.PI * 0.5; // -Y extends out to +side * Z
       sFemur.castShadow = true;
+      sFemur.receiveShadow = true;
       femurPivot.add(sFemur);
 
       const tibiaPivot = new THREE.Group();
       tibiaPivot.position.set(0, 0, side * sFemurLen);
       femurPivot.add(tibiaPivot);
 
-      const kneeBall = new THREE.Mesh(new THREE.SphereGeometry(0.028, 6, 5), fleshMat);
+      const kneeBall = new THREE.Mesh(
+        applyCavityAO(new THREE.SphereGeometry(0.028, 8, 6), (_x, y) => 0.6 + 0.4 * Math.max(0, y / 0.028)),
+        fleshMat
+      );
       tibiaPivot.add(kneeBall);
 
       const sTibiaLen = 0.62 * spLen;
-      const sTibia = new THREE.Mesh(new THREE.ConeGeometry(0.022, sTibiaLen, 5), spikeMat);
-      sTibia.rotation.z = Math.PI;
-      sTibia.position.set(0, -sTibiaLen * 0.5, 0);
+      const sTibia = new THREE.Mesh(
+        createTaperedLimbGeo(sTibiaLen, 0.024, 0.005, 0.05, 0, 8, 6),
+        spikeMat
+      );
       sTibia.castShadow = true;
       tibiaPivot.add(sTibia);
 
@@ -1545,7 +2540,7 @@ export function buildXenogorgon3DMesh(
   const isDigitigrade = limbCfg.hindLegType === 'digitigrade';
   const femurLen = isDigitigrade ? 0.48 : 0.46;
   const tibiaLen = isDigitigrade ? 0.62 : 0.58;
-  const hipBaseZ = 0.21 * Math.max(1.0, abdomenBulk * 0.86);
+  const hipBaseZ = 0.21 * Math.max(1.0, abdomenBulk * 0.86) * (abdCfg.widenAbdomen ? 1.18 : 1.0);
 
   legXs.forEach((lx, idx) => {
     const buildLeg = (side: -1 | 1): { hip: THREE.Group; ik: LegIKJoint } => {
@@ -1554,20 +2549,33 @@ export function buildXenogorgon3DMesh(
       const hipZ = side * hipBaseZ;
       hip.position.set(lx, hipY, hipZ);
 
-      const hipSocket = new THREE.Mesh(new THREE.SphereGeometry(0.088, 8, 6), fleshMat);
+      const hipCollar = new THREE.Mesh(createSocketCollarGeo(0.095, 0.08), chitinMat);
+      hipCollar.rotation.x = side * Math.PI * 0.45;
+      hip.add(hipCollar);
+
+      const hipSocket = new THREE.Mesh(
+        applyCavityAO(new THREE.SphereGeometry(0.088, 8, 6), (_x, y) => 0.58 + 0.42 * Math.max(0, y / 0.088)),
+        fleshMat
+      );
       hip.add(hipSocket);
 
-      // Muscular thigh/femur
-      const femur = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, femurLen, 4, 6), chitinMat);
-      femur.position.set(0, -femurLen * 0.5, 0);
+      // Muscular tapered thigh/femur
+      const femur = new THREE.Mesh(
+        createTaperedLimbGeo(femurLen, 0.086, 0.056, 0.06, 0, 10, 8),
+        chitinMat
+      );
       femur.castShadow = true;
+      femur.receiveShadow = true;
       hip.add(femur);
 
       const kneePivot = new THREE.Group();
       kneePivot.position.set(0, -femurLen, 0);
       hip.add(kneePivot);
 
-      const kneeJoint = new THREE.Mesh(new THREE.SphereGeometry(0.064, 7, 6), fleshMat);
+      const kneeJoint = new THREE.Mesh(
+        applyCavityAO(new THREE.SphereGeometry(0.064, 8, 6), (_x, y) => 0.6 + 0.4 * Math.max(0, y / 0.064)),
+        fleshMat
+      );
       kneePivot.add(kneeJoint);
 
       let hockPivot: THREE.Group | undefined;
@@ -1576,33 +2584,46 @@ export function buildXenogorgon3DMesh(
         // Upper crus angled backward to hock, then elongated metatarsal forward to toes
         const crusLen = tibiaLen * 0.58;
         const metaLen = tibiaLen * 0.48;
-        const crus = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, crusLen, 4, 6), chitinMat);
-        crus.rotation.z = -0.42;
-        crus.position.set(-crusLen * 0.2, -crusLen * 0.45, 0);
+        const crus = new THREE.Mesh(
+          createTaperedLimbGeo(crusLen, 0.056, 0.036, -0.04, 0, 8, 8),
+          chitinMat
+        );
+        crus.rotation.z = -0.415;
         crus.castShadow = true;
+        crus.receiveShadow = true;
         kneePivot.add(crus);
 
         hockPivot = new THREE.Group();
         hockPivot.position.set(-crusLen * 0.4, -crusLen * 0.88, 0);
         kneePivot.add(hockPivot);
 
-        const hockBall = new THREE.Mesh(new THREE.SphereGeometry(0.046, 6, 5), fleshMat);
+        const hockBall = new THREE.Mesh(
+          applyCavityAO(new THREE.SphereGeometry(0.046, 8, 6), (_x, y) => 0.6 + 0.4 * Math.max(0, y / 0.046)),
+          fleshMat
+        );
         hockPivot.add(hockBall);
 
-        const meta = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, metaLen, 4, 6), chitinMat);
+        const meta = new THREE.Mesh(
+          createTaperedLimbGeo(metaLen, 0.038, 0.026, 0.03, 0, 8, 7),
+          chitinMat
+        );
         meta.rotation.z = 0.52;
-        meta.position.set(metaLen * 0.24, -metaLen * 0.42, 0);
         meta.castShadow = true;
+        meta.receiveShadow = true;
         hockPivot.add(meta);
 
-        // Digitigrade twin toe claws + Non-Slip Pad Grip
+        // Digitigrade curved toe claws + Non-Slip Pad Grip
         const footAnchorY = -metaLen * 0.84;
         const footAnchorX = metaLen * 0.48;
         for (const toeSide of [-1, 0, 1]) {
-          const toe = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.16, 4), boneMat);
+          const toe = new THREE.Mesh(
+            createCurvedClawGeo(0.16, 0.025, 0.48, 6, 4),
+            boneMat
+          );
           toe.rotation.z = -Math.PI * 0.48;
           toe.rotation.y = toeSide * 0.22;
-          toe.position.set(footAnchorX + 0.08, footAnchorY + 0.01, toeSide * 0.045);
+          toe.position.set(footAnchorX, footAnchorY + 0.015, toeSide * 0.042);
+          toe.castShadow = true;
           hockPivot.add(toe);
         }
 
@@ -1613,15 +2634,21 @@ export function buildXenogorgon3DMesh(
           hockPivot.add(pad);
         }
       } else {
-        const tibia = new THREE.Mesh(new THREE.ConeGeometry(0.052, tibiaLen, 5), chitinMat);
-        tibia.rotation.z = Math.PI;
-        tibia.position.set(0, -tibiaLen * 0.5, 0);
+        const tibia = new THREE.Mesh(
+          createTaperedLimbGeo(tibiaLen, 0.056, 0.03, -0.03, 0, 8, 8),
+          chitinMat
+        );
         tibia.castShadow = true;
+        tibia.receiveShadow = true;
         kneePivot.add(tibia);
 
-        const footClaw = new THREE.Mesh(new THREE.ConeGeometry(0.046, 0.14, 5), spikeMat);
+        const footClaw = new THREE.Mesh(
+          createCurvedClawGeo(0.15, 0.042, 0.45, 6, 4),
+          spikeMat
+        );
         footClaw.rotation.z = -Math.PI * 0.45;
-        footClaw.position.set(0.05, -tibiaLen, 0);
+        footClaw.position.set(0.02, -tibiaLen + 0.015, 0);
+        footClaw.castShadow = true;
         kneePivot.add(footClaw);
 
         if (limbCfg.nonSlipPadVisible) {
@@ -1736,10 +2763,13 @@ export function buildXenogorgon3DMesh(
 
   root.scale.setScalar(scale);
 
-  // Persistent animation state for spring-damped secondary motion
+  // Persistent animation state for spring-damped secondary motion & bioluminescence
   let prevHeading = 0;
   let headingInitialized = false;
   let turnBend = 0;
+  let smoothBroodBoost = 0;
+  let smoothHeatGlow = 0;
+  let sacPulsePhase = 0;
   const tailYaw = new Float32Array(tailSegCount);
   const tailYawVel = new Float32Array(tailSegCount);
 
@@ -1769,6 +2799,8 @@ export function buildXenogorgon3DMesh(
       headingAngle,
       groundHeightAt,
       eggLayProgress = 0,
+      broodGlowBoost = 0,
+      heatGlowFactor = 0,
       treadmillMode = false,
       previewAnim = 'idle',
       showRigGuides = false,
@@ -1808,6 +2840,48 @@ export function buildXenogorgon3DMesh(
         }
       }
 
+      // 1b. Brood sac bioluminescent pulsation (faint idle glow; intensifies near heat or post-egg lay)
+      const previewLayGlow = previewAnim === 'egg_lay' ? Math.max(0.4, archCurve) : 0;
+      const targetBoost = Math.max(0, Math.min(1.25, Math.max(broodGlowBoost, previewLayGlow)));
+      const targetHeat = Math.max(0, Math.min(1.0, heatGlowFactor));
+      smoothBroodBoost = THREE.MathUtils.damp(smoothBroodBoost, targetBoost, 5.5, safeDt);
+      smoothHeatGlow = THREE.MathUtils.damp(smoothHeatGlow, targetHeat, 5.5, safeDt);
+      sacPulsePhase += safeDt * (2.15 + smoothBroodBoost * 2.55);
+      const sacPulseWave =
+        0.5 +
+        0.36 * Math.sin(sacPulsePhase) +
+        0.14 * Math.sin(sacPulsePhase * 2.15 + 0.65);
+
+      const isEmptySac = abdCfg.broodContents === 'empty';
+      const baseSacEmissive = isEmptySac ? 0.06 : 0.14;
+      const baseSacSwing = isEmptySac ? 0.07 : 0.14;
+      const boostSacEmissive = smoothBroodBoost * (0.95 + 0.42 * sacPulseWave);
+      sacMat.emissive.copy(sacBaseEmissive).lerp(sacHotEmissive, Math.min(1, smoothBroodBoost * 0.85));
+      if (smoothHeatGlow > 0.01) {
+        sacMat.emissive.lerp(sacWarmTint, smoothHeatGlow * 0.35);
+      }
+      sacMat.emissiveIntensity = baseSacEmissive + baseSacSwing * sacPulseWave + boostSacEmissive;
+      sacMat.opacity = isEmptySac
+        ? Math.max(0.76, sacBaseOpacity - smoothBroodBoost * 0.12)
+        : Math.max(0.56, sacBaseOpacity - (0.04 + smoothBroodBoost * 0.1) * sacPulseWave);
+
+      const baseEggEmissive = abdCfg.broodContents === 'hatching' ? 0.62 : 0.28;
+      eggMat.emissiveIntensity =
+        baseEggEmissive +
+        0.14 * sacPulseWave +
+        smoothBroodBoost * (0.85 + 0.32 * sacPulseWave);
+
+      sacLight.color.copy(sacLightBaseColor);
+      if (smoothHeatGlow > 0.01) {
+        sacLight.color.lerp(sacWarmTint, smoothHeatGlow * 0.4);
+      }
+      const baseLightInt = isEmptySac ? 0.08 : 0.18;
+      sacLight.intensity =
+        baseLightInt +
+        (isEmptySac ? 0.08 : 0.16) * sacPulseWave +
+        smoothBroodBoost * (1.55 + 0.65 * sacPulseWave);
+      sacLight.distance = (2.35 + smoothBroodBoost * 1.65) * scale;
+
       // 2. Continuous idle breathing + crouch dip + gait bob
       const breathWave = Math.sin(time * 2.35);
       const bob = Math.sin(effectiveGait * 2) * 0.05 * effectiveSpeedRatio * (1 - archCurve * 0.7);
@@ -1819,7 +2893,7 @@ export function buildXenogorgon3DMesh(
       }
       for (let i = 0; i < ribMembraneMeshes.length; i++) {
         const pulse = 1 + breathWave * 0.06;
-        ribMembraneMeshes[i].scale.z = 0.32 * 0.96 * pulse;
+        ribMembraneMeshes[i].scale.z = pulse;
       }
       for (let i = 0; i < broodEggMeshes.length; i++) {
         if (abdCfg.broodContents === 'hatching') {
@@ -2110,43 +3184,49 @@ export function buildFirstPersonRig(
   textures?: SharedTextures
 ): FirstPersonRig {
   const form = resolveEvolvedForm(evolution);
-  const carapaceHex = form === 'stalker_arachnid' ? '#171321' : appearance.carapaceColor;
-  const accentHex = form === 'pyre_maw' ? '#fb923c' : appearance.accentColor;
-  const glowHex = form === 'pyre_maw' ? '#fde047' : appearance.glowColor;
+  const baseCarapace = new THREE.Color(
+    form === 'stalker_arachnid' ? '#171321' : appearance.carapaceColor
+  ).lerp(new THREE.Color('#22282d'), 0.22);
+  const accentHex = form === 'pyre_maw' ? '#ea7c2a' : appearance.accentColor;
+  const glowHex = form === 'pyre_maw' ? '#f5b942' : appearance.glowColor;
 
-  const armMat = new THREE.MeshPhysicalMaterial({
-    color: carapaceHex,
+  const armMat = new THREE.MeshStandardMaterial({
+    color: baseCarapace,
     map: textures?.chitin ?? null,
-    bumpMap: textures?.chitinBump ?? null,
-    bumpScale: 0.025,
+    normalMap: textures?.chitinNormal ?? null,
+    normalScale: new THREE.Vector2(1.15, 1.15),
     roughnessMap: textures?.chitinRough ?? null,
-    roughness: form === 'stalker_arachnid' ? 0.14 : 0.18,
-    metalness: 0.18,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.08,
+    roughness: form === 'stalker_arachnid' ? 0.92 : 1.0,
+    metalness: 0.08,
+    vertexColors: true,
   });
   const fleshMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(carapaceHex).lerp(new THREE.Color('#5b2833'), 0.42),
-    bumpMap: textures?.fleshBump ?? null,
-    bumpScale: 0.035,
+    color: baseCarapace.clone().lerp(new THREE.Color('#5c272f'), 0.56),
+    map: textures?.flesh ?? null,
+    normalMap: textures?.fleshNormal ?? null,
+    normalScale: new THREE.Vector2(1.25, 1.25),
     roughnessMap: textures?.fleshRough ?? null,
-    roughness: 0.54,
+    roughness: 1.0,
+    metalness: 0.02,
+    vertexColors: true,
   });
   const clawMat = new THREE.MeshStandardMaterial({
-    color: accentHex,
-    emissive: form === 'pyre_maw' ? '#ea580c' : '#000000',
-    emissiveIntensity: form === 'pyre_maw' ? 0.65 : 0,
-    bumpMap: textures?.rockBump ?? null,
-    bumpScale: 0.03,
-    roughnessMap: textures?.rockRough ?? null,
-    roughness: 0.78,
-    metalness: 0.18,
+    color: new THREE.Color(accentHex).lerp(new THREE.Color('#4a4035'), 0.45),
+    emissive: form === 'pyre_maw' ? '#c2410c' : '#000000',
+    emissiveIntensity: form === 'pyre_maw' ? 0.55 : 0,
+    map: textures?.bone ?? null,
+    normalMap: textures?.boneNormal ?? null,
+    normalScale: new THREE.Vector2(1.05, 1.05),
+    roughnessMap: textures?.boneRough ?? null,
+    roughness: 1.0,
+    metalness: 0.04,
+    vertexColors: true,
   });
   const emberMat = new THREE.MeshStandardMaterial({
     color: glowHex,
     emissive: glowHex,
-    emissiveIntensity: 1.4,
-    roughness: 0.2,
+    emissiveIntensity: 1.35,
+    roughness: 0.25,
   });
 
   const root = new THREE.Group();
@@ -2157,27 +3237,38 @@ export function buildFirstPersonRig(
     pivot.position.set(side * 0.42, -0.34, -0.52);
 
     const forearm = new THREE.Mesh(
-      new THREE.CapsuleGeometry(form === 'brood_matriarch' ? 0.088 : 0.068, 0.42, 5, 8),
+      createTaperedLimbGeo(0.44, form === 'brood_matriarch' ? 0.092 : 0.072, 0.045, 0.04, side * 0.03, 9, 8),
       armMat
     );
     forearm.rotation.x = Math.PI * 0.48;
     forearm.rotation.z = side * -0.22;
-    forearm.position.set(side * -0.06, 0.02, -0.16);
+    forearm.position.set(side * -0.02, 0.01, 0.08);
     pivot.add(forearm);
 
-    const wristJoint = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 6), fleshMat);
+    const wristCollar = new THREE.Mesh(createSocketCollarGeo(0.052, 0.045), armMat);
+    wristCollar.rotation.x = -Math.PI * 0.5;
+    wristCollar.position.set(side * -0.08, 0.02, -0.33);
+    pivot.add(wristCollar);
+
+    const wristJoint = new THREE.Mesh(
+      applyCavityAO(new THREE.SphereGeometry(0.052, 8, 6), (_x, y) => 0.58 + 0.42 * Math.max(0, y / 0.052)),
+      fleshMat
+    );
     wristJoint.position.set(side * -0.08, 0.02, -0.34);
     pivot.add(wristJoint);
 
     if (form === 'brood_matriarch' || appearance.features.shoulderPlates) {
-      const gauntlet = new THREE.Mesh(new THREE.DodecahedronGeometry(0.11, 0), armMat);
+      const gauntlet = new THREE.Mesh(
+        applyCavityAO(new THREE.DodecahedronGeometry(0.11, 0), (_x, y) => 0.6 + 0.4 * Math.max(0, y / 0.11)),
+        armMat
+      );
       gauntlet.scale.set(0.9, 0.8, 1.4);
       gauntlet.position.set(side * -0.09, 0.08, -0.22);
       pivot.add(gauntlet);
       for (let s = 0; s < 2; s++) {
-        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.14, 5), clawMat);
+        const spike = new THREE.Mesh(createCurvedClawGeo(0.145, 0.026, 0.45, 5, 4), clawMat);
         spike.rotation.x = -0.35;
-        spike.position.set(side * -0.09, 0.15, -0.15 - s * 0.11);
+        spike.position.set(side * -0.09, 0.11, -0.14 - s * 0.11);
         pivot.add(spike);
       }
     }
@@ -2188,24 +3279,24 @@ export function buildFirstPersonRig(
       pivot.add(vein);
     }
 
-    // 2-Finger Raptorial claws vs legacy 3-talon
+    // Curved 2-Finger Raptorial claws vs legacy 3-talon
     const clawCount = isRaptorial || appearance.clawStyle === 'scythe' ? 2 : 3;
     for (let c = 0; c < clawCount; c++) {
       const offset = (c - (clawCount - 1) * 0.5) * (isRaptorial ? 0.075 : 0.055);
       const len = isRaptorial ? 0.34 : appearance.clawStyle === 'scythe' ? 0.36 : appearance.clawStyle === 'crusher' ? 0.24 : 0.29;
       const rad = isRaptorial ? 0.024 : appearance.clawStyle === 'crusher' ? 0.028 : 0.018;
-      const talon = new THREE.Mesh(new THREE.ConeGeometry(rad, len, 5), clawMat);
-      talon.rotation.x = isRaptorial ? -Math.PI * 0.55 : -Math.PI * 0.44;
+      const talon = new THREE.Mesh(createCurvedClawGeo(len, rad, 0.54, 7, 5), clawMat);
+      talon.rotation.x = isRaptorial ? -Math.PI * 0.54 : -Math.PI * 0.44;
       talon.rotation.z = side * 0.18;
-      talon.position.set(side * -0.1 + offset, 0.02, -0.46);
+      talon.position.set(side * -0.09 + offset, 0.02, -0.34);
       pivot.add(talon);
     }
 
     if (form === 'stalker_arachnid' || appearance.torso.spiderLimbsCount >= 6) {
-      const spiderLeg = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.54, 5), clawMat);
+      const spiderLeg = new THREE.Mesh(createCurvedClawGeo(0.54, 0.022, 0.34, 7, 5), clawMat);
       spiderLeg.rotation.x = -Math.PI * 0.38;
       spiderLeg.rotation.z = side * 0.65;
-      spiderLeg.position.set(side * 0.28, 0.08, -0.22);
+      spiderLeg.position.set(side * 0.14, 0.02, -0.12);
       pivot.add(spiderLeg);
     }
 
@@ -2222,10 +3313,10 @@ export function buildFirstPersonRig(
   root.add(jawGroup);
 
   for (const side of [-1, 0, 1]) {
-    const jawFang = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.18, 5), clawMat);
+    const jawFang = new THREE.Mesh(createCurvedClawGeo(0.18, 0.028, 0.48, 5, 4), clawMat);
     jawFang.rotation.x = -Math.PI * 0.36;
     jawFang.rotation.z = side * -0.22;
-    jawFang.position.set(side * 0.09, side === 0 ? 0.01 : 0.04, -0.06);
+    jawFang.position.set(side * 0.075, side === 0 ? -0.02 : 0.0, 0.01);
     jawGroup.add(jawFang);
   }
   const throatGlow = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), emberMat);
@@ -2806,68 +3897,100 @@ export function buildAlly3D(
 ): THREE.Group {
   const group = new THREE.Group();
   const isDrone = variant === 'drone';
-  const mainMat = new THREE.MeshPhysicalMaterial({
-    color: isDrone ? '#0f3940' : variant === 'spitter' ? '#365314' : '#164e63',
+  const mainMat = new THREE.MeshStandardMaterial({
+    color: isDrone ? '#18373e' : variant === 'spitter' ? '#334b1d' : '#1b3f4a',
     map: textures.chitin,
-    bumpMap: textures.chitinBump,
-    bumpScale: 0.025,
+    normalMap: textures.chitinNormal,
+    normalScale: new THREE.Vector2(1.05, 1.05),
     roughnessMap: textures.chitinRough,
-    roughness: 0.24,
-    metalness: 0.22,
-    clearcoat: 0.72,
+    roughness: 1.0,
+    metalness: 0.08,
+    vertexColors: true,
   });
   const accMat = new THREE.MeshStandardMaterial({
-    color: isDrone ? '#a5f3fc' : variant === 'spitter' ? '#a3e635' : '#67e8f9',
-    emissive: isDrone ? '#0891b2' : '#000000',
-    emissiveIntensity: isDrone ? 0.4 : 0,
-    roughness: 0.45,
+    color: isDrone ? '#8cbcc7' : variant === 'spitter' ? '#8fb347' : '#6eaab8',
+    emissive: isDrone ? '#0d5e70' : '#000000',
+    emissiveIntensity: isDrone ? 0.25 : 0,
+    map: textures.bone,
+    normalMap: textures.boneNormal,
+    roughnessMap: textures.boneRough,
+    roughness: 1.0,
+    metalness: 0.04,
+    vertexColors: true,
   });
 
   const s = isDrone && matured ? 0.62 : 0.46;
-  const torso = new THREE.Mesh(new THREE.SphereGeometry(s * 0.72, 10, 8), mainMat);
-  torso.scale.set(1.35, 0.78, 0.95);
+  const torso = new THREE.Mesh(
+    createSculptedSegmentGeo(s * 0.96, s * 0.56, s * 0.68, 14, 10, {
+      frontTaper: 0.84,
+      rearTaper: 0.74,
+      dorsalRidge: 0.14,
+      ribFreq: 3,
+      ribDepth: 0.04,
+    }),
+    mainMat
+  );
   torso.position.y = s * 0.72;
   torso.castShadow = true;
+  torso.receiveShadow = true;
   group.add(torso);
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(s * 0.44, 10, 8), mainMat);
-  head.scale.set(1.2, 0.85, 0.95);
-  head.position.set(s * 0.85, s * 0.78, 0);
+  const head = new THREE.Mesh(
+    createSculptedSegmentGeo(s * 0.52, s * 0.37, s * 0.42, 12, 8, {
+      frontTaper: 0.78,
+      rearTaper: 0.9,
+      dorsalRidge: 0.12,
+    }),
+    mainMat
+  );
+  head.position.set(s * 0.82, s * 0.78, 0);
+  head.castShadow = true;
   group.add(head);
 
   if (isDrone) {
-    const crestPlate = new THREE.Mesh(new THREE.ConeGeometry(s * 0.34, s * 0.72, 6), accMat);
-    crestPlate.scale.set(0.35, 1, 1.35);
-    crestPlate.rotation.z = 0.55;
-    crestPlate.position.set(s * 0.55, s * 1.05, 0);
+    const crestPlate = new THREE.Mesh(
+      createCarapaceScaleGeo(s * 0.68, s * 0.28, s * 0.14, 0.05),
+      accMat
+    );
+    crestPlate.rotation.z = 0.42;
+    crestPlate.position.set(s * 0.52, s * 1.04, 0);
+    crestPlate.castShadow = true;
     group.add(crestPlate);
 
     for (const side of [-1, 1]) {
-      const earCrest = new THREE.Mesh(new THREE.ConeGeometry(s * 0.1, s * 0.65, 5), accMat);
+      const earCrest = new THREE.Mesh(
+        createCurvedClawGeo(s * 0.62, s * 0.095, 0.48, 6, 5),
+        accMat
+      );
       earCrest.rotation.x = side * -0.65;
       earCrest.rotation.z = 0.35;
-      earCrest.position.set(s * 0.68, s * 1.05, side * s * 0.42);
+      earCrest.position.set(s * 0.58, s * 0.88, side * s * 0.24);
+      earCrest.castShadow = true;
       group.add(earCrest);
     }
   } else {
     const eyeMat = new THREE.MeshStandardMaterial({
-      color: variant === 'spitter' ? '#bef264' : '#67e8f9',
-      emissive: variant === 'spitter' ? '#a3e635' : '#22d3ee',
-      emissiveIntensity: 1.5,
+      color: variant === 'spitter' ? '#a3cc4b' : '#58b4c9',
+      emissive: variant === 'spitter' ? '#84cc16' : '#22d3ee',
+      emissiveIntensity: 1.25,
+      roughness: 0.3,
     });
     for (const side of [-1, 1]) {
       const eye = new THREE.Mesh(new THREE.SphereGeometry(s * 0.1, 6, 6), eyeMat);
-      eye.position.set(s * 1.15, s * 0.88, side * s * 0.22);
+      eye.position.set(s * 1.12, s * 0.88, side * s * 0.22);
       group.add(eye);
     }
   }
 
   for (const side of [-1, 1]) {
     for (const xOff of [-0.35, 0.3]) {
-      const leg = new THREE.Mesh(new THREE.ConeGeometry(s * 0.11, s * 0.75, 5), accMat);
-      leg.rotation.z = Math.PI;
+      const leg = new THREE.Mesh(
+        createTaperedLimbGeo(s * 0.72, s * 0.1, s * 0.025, 0.05, 0, 6, 5),
+        accMat
+      );
       leg.rotation.x = side * -0.45;
-      leg.position.set(xOff * s, s * 0.35, side * s * 0.65);
+      leg.position.set(xOff * s, s * 0.65, side * s * 0.42);
+      leg.castShadow = true;
       group.add(leg);
     }
   }
@@ -2878,26 +4001,34 @@ export function buildAlly3D(
 export function buildEgg3D(variant: 'skirmisher' | 'spitter' | 'drone', textures?: SharedTextures): THREE.Group {
   const group = new THREE.Group();
   const isDrone = variant === 'drone';
-  const shellMat = new THREE.MeshPhysicalMaterial({
-    color: isDrone ? '#134e5e' : variant === 'spitter' ? '#3f6212' : '#0e7490',
-    emissive: isDrone ? '#22d3ee' : variant === 'spitter' ? '#84cc16' : '#0284c7',
-    emissiveIntensity: 0.42,
-    bumpMap: textures?.fleshBump ?? null,
-    bumpScale: 0.035,
+  const shellMat = new THREE.MeshStandardMaterial({
+    color: isDrone ? '#1c4652' : variant === 'spitter' ? '#3d571a' : '#185468',
+    emissive: isDrone ? '#187d91' : variant === 'spitter' ? '#5c8a14' : '#0b5c85',
+    emissiveIntensity: 0.35,
+    map: textures?.flesh ?? null,
+    normalMap: textures?.fleshNormal ?? null,
+    normalScale: new THREE.Vector2(1.1, 1.1),
     roughnessMap: textures?.fleshRough ?? null,
-    roughness: 0.16,
-    metalness: 0.05,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
+    roughness: 0.85,
+    metalness: 0.04,
+    vertexColors: true,
   });
-  const egg = new THREE.Mesh(new THREE.SphereGeometry(0.45, 16, 12), shellMat);
+  const eggGeo = applyCavityAO(
+    new THREE.SphereGeometry(0.45, 16, 12),
+    (_x, y) => 0.58 + 0.42 * Math.max(-0.5, y / 0.45)
+  );
+  const egg = new THREE.Mesh(eggGeo, shellMat);
   egg.scale.set(0.88, 1.32, 0.88);
   egg.position.y = 0.56;
   egg.castShadow = true;
   egg.receiveShadow = true;
   group.add(egg);
 
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.05, 6, 14), shellMat);
+  const ringGeo = applyCavityAO(
+    new THREE.TorusGeometry(0.42, 0.05, 7, 14),
+    (_x, y) => 0.6 + 0.4 * Math.max(0, y / 0.42)
+  );
+  const ring = new THREE.Mesh(ringGeo, shellMat);
   ring.rotation.x = Math.PI * 0.5;
   ring.position.y = 0.28;
   group.add(ring);

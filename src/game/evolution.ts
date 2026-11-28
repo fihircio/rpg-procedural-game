@@ -68,6 +68,7 @@ export interface TorsoAnatomicalConfig {
 }
 
 export interface AbdomenAnatomicalConfig {
+  widenAbdomen: boolean;
   abdomenLength: number;
   broodSacScale: number;
   broodSacWidth: number;
@@ -85,6 +86,7 @@ export interface TailAnatomicalConfig {
   segmentCount: number; // 3..12
   dramaticExtension: number; // 0..1 morph target
   maceEnabled: boolean;
+  knifeEndEnabled: boolean;
   maceSize: number;
   maceSpikeCount: number; // 4..16
 }
@@ -412,6 +414,7 @@ export function createDefaultAppearance(): CharacterAppearance {
       spiderLimbArticulation: 0.8,
     },
     abdomen: {
+      widenAbdomen: false,
       abdomenLength: 1.35,
       broodSacScale: 1.05,
       broodSacWidth: 1.0,
@@ -428,6 +431,7 @@ export function createDefaultAppearance(): CharacterAppearance {
       segmentCount: 5,
       dramaticExtension: 0.25,
       maceEnabled: true,
+      knifeEndEnabled: false,
       maceSize: 1.0,
       maceSpikeCount: 8,
     },
@@ -574,6 +578,10 @@ export function sanitizeAppearance(raw: unknown): CharacterAppearance {
       ),
     },
     abdomen: {
+      widenAbdomen:
+        typeof rawAbdomen.widenAbdomen === 'boolean'
+          ? rawAbdomen.widenAbdomen
+          : def.abdomen.widenAbdomen,
       abdomenLength: sanitizeNum(rawAbdomen.abdomenLength, 0.8, 2.2, def.abdomen.abdomenLength),
       broodSacScale: sanitizeNum(rawAbdomen.broodSacScale, 0.7, 1.6, def.abdomen.broodSacScale),
       broodSacWidth: sanitizeNum(rawAbdomen.broodSacWidth, 0.55, 1.85, def.abdomen.broodSacWidth),
@@ -611,6 +619,10 @@ export function sanitizeAppearance(raw: unknown): CharacterAppearance {
       segmentCount: Math.round(sanitizeNum(rawTail.segmentCount, 3, 12, def.tail.segmentCount)),
       dramaticExtension: sanitizeNum(rawTail.dramaticExtension, 0, 1, def.tail.dramaticExtension),
       maceEnabled: typeof rawTail.maceEnabled === 'boolean' ? rawTail.maceEnabled : def.tail.maceEnabled,
+      knifeEndEnabled:
+        typeof rawTail.knifeEndEnabled === 'boolean'
+          ? rawTail.knifeEndEnabled
+          : def.tail.knifeEndEnabled,
       maceSize: sanitizeNum(rawTail.maceSize, 0.5, 1.8, def.tail.maceSize),
       maceSpikeCount: Math.round(
         sanitizeNum(rawTail.maceSpikeCount, 4, 16, def.tail.maceSpikeCount)

@@ -167,6 +167,7 @@ export class GameEngine {
   private camera: THREE.PerspectiveCamera;
   private pmremEnvTex: THREE.Texture | null = null;
   private sunLight: THREE.DirectionalLight;
+  private rimLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private fog: THREE.FogExp2;
   private isSoftwareGl = false;
@@ -236,6 +237,7 @@ export class GameEngine {
   private bossSpawnTimer = 85;
   private acidHealTick = 0;
   private ventHealTick = 0;
+  private recentEggLayTimer = 0;
 
   private chunks = new Map<string, WorldChunk>();
   private activeChunks: WorldChunk[] = [];
@@ -352,6 +354,12 @@ export class GameEngine {
     this.sunLight.shadow.camera.bottom = -d;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
+
+    // Subtle cool canopy-sky rim light opposing sunLight so dark sculpted chitin separates cleanly
+    this.rimLight = new THREE.DirectionalLight('#7ec8e3', 0.72);
+    this.rimLight.position.set(-16, 14, -14);
+    this.scene.add(this.rimLight);
+    this.scene.add(this.rimLight.target);
 
     this.textures = createSharedTextures(maxAniso);
     this.groundTextures = createGroundDetailTextures(maxAniso);
@@ -980,6 +988,7 @@ export class GameEngine {
     this.hunterSquadCooldown = 18;
     this.bossSpawnTimer = 85;
     this.slashAnimTimer = 0;
+    this.recentEggLayTimer = 0;
     this.chunks.clear();
     this.activeChunks = [];
     this.nest = null;
@@ -1756,6 +1765,7 @@ export class GameEngine {
     p.roarCooldown = Math.max(0, p.roarCooldown - dt);
     p.leapCooldown = Math.max(0, p.leapCooldown - dt);
     p.netSlowTimer = Math.max(0, p.netSlowTimer - dt);
+    this.recentEggLayTimer = Math.max(0, this.recentEggLayTimer - dt);
     this.mouseLeftBuffered = Math.max(0, this.mouseLeftBuffered - dt);
 
     // Check landmark zones around player
@@ -2321,6 +2331,7 @@ export class GameEngine {
       }
     }
 
+    this.recentEggLayTimer = 6.0;
     this.audio.playEggLay();
     this.emitHud();
   }
@@ -4414,13 +4425,55 @@ export class GameEngine {
     }
     posAttr.needsUpdate = true;
 
-    // Move directional sun shadow frustum with player
+    // Move directional sun shadow frustum and rim light with player
     this.sunLight.position.set(pxM + 18, pGroundM + 32, pzM + 14);
     this.sunLight.target.position.set(pxM, pGroundM, pzM);
+    this.rimLight.position.set(pxM - 16, pGroundM + 14, pzM - 14);
+    this.rimLight.target.position.set(pxM, pGroundM, pzM);
 
     const eggLayProgress =
       p.eggLayTimer > 0 ? clamp(1 - p.eggLayTimer / Math.max(0.01, p.eggLayDuration), 0, 1) : 0;
     const activeHeading = this.phase === 'title' ? p.angle : p.bodyAngle;
+
+    // Compute heat-source proximity (Nest Thermal Vent, burning trees, thermal scorch puddles, caldera warmth, active breath)
+    let heatGlowFactor = biome === 'caldera' ? 0.45 : 0;
+    if (p.isBreathing) {
+      heatGlowFactor = Math.max(heatGlowFactor, 0.65);
+    }
+    if (this.nest) {
+      const ventDist = Math.hypot(p.x - this.nest.vent.x, p.y - this.nest.vent.y);
+      const ventMaxDist = this.nest.vent.radius + 145;
+      if (ventDist < ventMaxDist) {
+        heatGlowFactor = Math.max(heatGlowFactor, 1 - ventDist / ventMaxDist);
+      }
+    }
+    for (let i = 0; i < this.scorchDecals.length; i++) {
+      const d = this.scorchDecals[i];
+      if (d.kind !== 'thermal') continue;
+      const dist = Math.hypot(p.x - d.x, p.y - d.y);
+      const maxD = d.radius + 115;
+      if (dist < maxD) {
+        heatGlowFactor = Math.max(heatGlowFactor, (1 - dist / maxD) * 0.9);
+      }
+    }
+    for (let c = 0; c < this.activeChunks.length; c++) {
+      const props = this.activeChunks[c].props;
+      for (let i = 0; i < props.length; i++) {
+        const prop = props[i];
+        if (prop.kind !== 'tree' || (prop.burningTimer ?? 0) <= 0) continue;
+        const dist = Math.hypot(p.x - prop.x, p.y - prop.y);
+        const maxD = prop.radius + 130;
+        if (dist < maxD) {
+          heatGlowFactor = Math.max(heatGlowFactor, 1 - dist / maxD);
+        }
+      }
+    }
+
+    const recentEggBoost = Math.max(
+      eggLayProgress > 0 ? Math.sin(eggLayProgress * Math.PI) * 0.9 : 0,
+      clamp(this.recentEggLayTimer / 6.0, 0, 1)
+    );
+    const broodGlowBoost = clamp(Math.max(heatGlowFactor * 0.95, recentEggBoost), 0, 1.2);
 
     // Sync Third-Person Xenogorgon Rig with terrain-raycasted 2-bone IK & spring-damped secondary motion
     this.thirdPersonRig.root.position.set(pxM, pGroundM + pElevM, pzM);
@@ -4439,6 +4492,8 @@ export class GameEngine {
       headingAngle: activeHeading,
       groundHeightAt: this.raycastTerrainHeightMeters,
       eggLayProgress,
+      broodGlowBoost,
+      heatGlowFactor,
       treadmillMode: this.phase === 'title' || !p.onGround || p.isLeaping,
     });
 

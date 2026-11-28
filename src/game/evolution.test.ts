@@ -166,6 +166,7 @@ test('model-sheet anatomical sub-configs validate choices and clamp morph target
       spiderLimbArticulation: 1.1,
     },
     abdomen: {
+      widenAbdomen: true,
       abdomenLength: 3.1,
       broodSacScale: 1.4,
       broodSacWidth: 2.5,
@@ -182,6 +183,7 @@ test('model-sheet anatomical sub-configs validate choices and clamp morph target
       segmentCount: 15,
       dramaticExtension: 0.95,
       maceEnabled: true,
+      knifeEndEnabled: true,
       maceSize: 1.6,
       maceSpikeCount: 20,
     },
@@ -209,6 +211,7 @@ test('model-sheet anatomical sub-configs validate choices and clamp morph target
   assert.equal(custom.torso.dorsalSpikeDensity, 10);
   assert.equal(custom.torso.spiderLimbsCount, 8);
 
+  assert.equal(custom.abdomen.widenAbdomen, true);
   assert.equal(custom.abdomen.abdomenLength, 2.2);
   assert.equal(custom.abdomen.broodSacWidth, 1.85);
   assert.equal(custom.abdomen.broodSacDepth, 0.55);
@@ -219,6 +222,7 @@ test('model-sheet anatomical sub-configs validate choices and clamp morph target
 
   assert.equal(custom.tail.segmentCount, 12);
   assert.equal(custom.tail.dramaticExtension, 0.95);
+  assert.equal(custom.tail.knifeEndEnabled, true);
   assert.equal(custom.tail.maceSpikeCount, 16);
 
   assert.equal(custom.limbs.forelimbType, 'raptorial_2finger');
