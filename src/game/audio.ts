@@ -791,21 +791,77 @@ export class SoundEngine {
     });
   }
 
-  public playEggLay(): void {
+  public playEggBrace(): void {
     this.unlock();
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(190, now);
-    osc.frequency.exponentialRampToValueAtTime(360, now + 0.14);
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(118, now);
+    osc.frequency.exponentialRampToValueAtTime(74, now + 0.48);
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 340;
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.28, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-    osc.connect(gain);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.22, now + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+    osc.connect(filter);
+    filter.connect(gain);
     gain.connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.17);
+    osc.stop(now + 0.54);
+  }
+
+  public playEggLay(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Wet biological membrane release thrum
+    const bioOsc = this.ctx.createOscillator();
+    bioOsc.type = 'sine';
+    bioOsc.frequency.setValueAtTime(155, now);
+    bioOsc.frequency.exponentialRampToValueAtTime(86, now + 0.2);
+    const bioGain = this.ctx.createGain();
+    bioGain.gain.setValueAtTime(0.32, now);
+    bioGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    bioOsc.connect(bioGain);
+    bioGain.connect(this.masterGain);
+    bioOsc.start(now);
+    bioOsc.stop(now + 0.23);
+
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(620, now);
+      bp.frequency.exponentialRampToValueAtTime(1180, now + 0.14);
+      bp.Q.value = 3.2;
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, now);
+      nGain.gain.linearRampToValueAtTime(0.18, now + 0.03);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+      src.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(this.masterGain);
+      src.start(now);
+      src.stop(now + 0.18);
+    }
+
+    // Glistening egg resonance chime
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(220, now + 0.04);
+    osc.frequency.exponentialRampToValueAtTime(410, now + 0.2);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.24, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now + 0.04);
+    osc.stop(now + 0.25);
   }
 
   public playHatch(): void {

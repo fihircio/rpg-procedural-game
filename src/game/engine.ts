@@ -1,60 +1,6 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { SoundEngine } from './audio';
-import { renderGameScene, renderMinimap } from './renderer';
-import {
-  calculateDayNumber,
-  calculateThreatLevel,
-  canLayBroodEgg,
-  CHUNK_SIZE,
-  clamp,
-  DRONE_EGG_HUNGER_COST,
-  EGG_HUNGER_COST,
-  ENEMY_LEASH_SECONDS,
-  evaluateNestSite,
-  getBiomeDisplayName,
-  getNestSuitabilityName,
-  getWeatherModifiers,
-  isTargetInCone,
-  LEAP_AOE_RADIUS,
-  LEAP_COOLDOWN,
-  LEAP_DISTANCE,
-  LEAP_DURATION,
-  lerp,
-  lerpAngle,
-  MAX_CONCURRENT_ATTACKERS,
-  NEST_BUILD_REACH,
-  NEST_MAX_FOOD,
-  NEST_REINFORCE_WOOD_COST,
-  pickBiomeWeather,
-  resolveCircleObstaclePush,
-  ROAR_COOLDOWN,
-  SLASH_ARC_RAD,
-  SLASH_COOLDOWN,
-  stepSurvivalResources,
-  THERMAL_HALF_ANGLE,
-} from './rules';
-import {
-  AcousticRipple,
-  BroodEgg,
-  Enemy,
-  EnemyKind,
-  EvolvedForm,
-  FloatingText,
-  GamePhase,
-  Hatchling,
-  HudSnapshot,
-  NestPreview,
-  NestWall,
-  Particle,
-  PlayerNest,
-  PlayerState,
-  Projectile,
-  RunSummary,
-  ScorchDecal,
-  SlashEffect,
-  WeatherKind,
-  WeatherParticle,
-  WorldChunk,
-} from './types';
 import {
   BESTIARY_ENTRIES,
   BestiaryEntry,
@@ -78,17 +24,121 @@ import {
   resolveEvolvedForm,
   sanitizeAppearance,
 } from './evolution';
+import {
+  buildAlly3D,
+  buildEgg3D,
+  buildEnemy3D,
+  buildFirstPersonRig,
+  buildNest3D,
+  buildNestPreview3D,
+  buildPickup3D,
+  buildProp3D,
+  buildTree3D,
+  buildXenogorgon3DMesh,
+  createSharedTextures,
+  detectSoftwareWebGL,
+  disposeObject3D,
+  Enemy3DRig,
+  FirstPersonRig,
+  Nest3DHandle,
+  SharedTextures,
+  Tree3DHandle,
+  XenogorgonRig,
+} from './models3d';
+import { renderMinimap } from './renderer';
+import {
+  calculateDayNumber,
+  calculateThreatLevel,
+  canLayBroodEgg,
+  CHUNK_SIZE,
+  clamp,
+  computeRearAbdomenEggPosition,
+  DRONE_EGG_HUNGER_COST,
+  EGG_HUNGER_COST,
+  EGG_LAY_DURATION,
+  ENEMY_LEASH_SECONDS,
+  evaluateNestSite,
+  getBiomeDisplayName,
+  getNestSuitabilityName,
+  getWeatherModifiers,
+  isTargetInCone,
+  LEAP_AOE_RADIUS,
+  LEAP_COOLDOWN,
+  LEAP_DISTANCE,
+  LEAP_DURATION,
+  lerp,
+  lerpAngle,
+  MAX_CONCURRENT_ATTACKERS,
+  NEST_MAX_FOOD,
+  NEST_REINFORCE_WOOD_COST,
+  normalizeAngle,
+  pickBiomeWeather,
+  resolveCircleObstaclePush,
+  ROAR_COOLDOWN,
+  SLASH_ARC_RAD,
+  SLASH_COOLDOWN,
+  stepSurvivalResources,
+  THERMAL_HALF_ANGLE,
+} from './rules';
+import {
+  buildChunkClutter3D,
+  buildTerrainChunkMesh,
+  createGroundDetailTextures,
+  getTerrainHeight2D,
+  getTerrainHeightMeters,
+  GroundDetailTextures,
+  WORLD_SCALE,
+} from './terrain3d';
+import {
+  AcousticCue,
+  AcousticRipple,
+  BiomeId,
+  BroodEgg,
+  Enemy,
+  EnemyKind,
+  EvolvedForm,
+  FloatingText,
+  GamePhase,
+  Hatchling,
+  HudSnapshot,
+  NestPreview,
+  NestWall,
+  Particle,
+  PlayerNest,
+  PlayerState,
+  ProjectedFloatText,
+  Projectile,
+  RunSummary,
+  ScorchDecal,
+  ViewMode,
+  WeatherKind,
+  WorldChunk,
+} from './types';
 import { generateChunk, getBiomeAt } from './worldGen';
 
-const PARTICLE_POOL_SIZE = 260;
-const WEATHER_PARTICLE_POOL_SIZE = 110;
+const PARTICLE_POOL_SIZE = 240;
 const FLOAT_TEXT_POOL_SIZE = 44;
+const RIPPLE_POOL_SIZE = 20;
 const BEST_SCORE_STORAGE_KEY = 'xenogorgon_best_score_v1';
 const BESTIARY_STORAGE_KEY = 'xenogorgon_bestiary_v1';
 const APPEARANCE_STORAGE_KEY = 'xenogorgon_appearance_v1';
 
+const SPORE_COUNT = 180;
+const _vec3 = new THREE.Vector3();
+const _mat4 = new THREE.Matrix4();
+const _quat = new THREE.Quaternion();
+const _scaleVec = new THREE.Vector3();
+const _upAxis = new THREE.Vector3(0, 1, 0);
+const _tmpColor = new THREE.Color();
+const _bgColor = new THREE.Color();
+const _raycaster = new THREE.Raycaster();
+const _rayOrigin = new THREE.Vector3();
+const _rayDown = new THREE.Vector3(0, -1, 0);
+const _eggSocketWorld = new THREE.Vector3();
+
 export interface EngineCallbacks {
   onHudUpdate: (hud: HudSnapshot) => void;
+  onOverlayUpdate?: (texts: ProjectedFloatText[], cues: AcousticCue[]) => void;
   onPhaseChange: (phase: GamePhase, summary?: RunSummary) => void;
   onBestiaryChange?: (bestiary: BestiaryMap) => void;
   onBestiaryUnlock?: (entry: BestiaryEntry) => void;
@@ -96,13 +146,65 @@ export interface EngineCallbacks {
   onAppearanceChange?: (appearance: CharacterAppearance) => void;
 }
 
+interface PropVisualEntry {
+  kind: string;
+  group: THREE.Group;
+  treeHandle?: Tree3DHandle;
+  isStump?: boolean;
+  charred?: boolean;
+}
+
 export class GameEngine {
-  private canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
+  private container: HTMLElement;
   private minimapCanvas: HTMLCanvasElement | null = null;
   private minimapCtx: CanvasRenderingContext2D | null = null;
   private callbacks: EngineCallbacks;
   public audio = new SoundEngine();
+
+  // Three.js Scene & Renderer
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private pmremEnvTex: THREE.Texture | null = null;
+  private sunLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private fog: THREE.FogExp2;
+  private isSoftwareGl = false;
+  private textures: SharedTextures;
+  private groundTextures: GroundDetailTextures;
+  private groundMat: THREE.MeshStandardMaterial;
+
+  // Player 3D Rigs
+  private thirdPersonRig!: XenogorgonRig;
+  private fpRig!: FirstPersonRig;
+  private fpHolder = new THREE.Group();
+  private viewMode: ViewMode = 'first';
+  private pointerLocked = false;
+  private contextLost = false;
+
+  // Dynamic 3D Entity Meshes
+  private terrainMeshes = new Map<string, THREE.Mesh>();
+  private clutterGroups = new Map<string, THREE.Group>();
+  private propMeshes = new Map<number, PropVisualEntry>();
+  private pickupMeshes = new Map<number, THREE.Group>();
+  private enemyMeshes = new Map<number, Enemy3DRig>();
+  private eggMeshes = new Map<number, THREE.Group>();
+  private allyMeshes = new Map<number, { group: THREE.Group; matured: boolean; variant: string }>();
+  private projectileMeshes = new Map<number, THREE.Mesh>();
+  private decalMeshes = new Map<number, THREE.Mesh>();
+  private nestVisual: { handle: Nest3DHandle; x: number; y: number; suitability: string; reinforcement: number } | null = null;
+  private nestPreviewVisual: ReturnType<typeof buildNestPreview3D> | null = null;
+
+  // Instanced 3D Particles, Atmospheric Spores & Pooled Acoustic Ripple Rings
+  private particleInstanced: THREE.InstancedMesh;
+  private sporePoints: THREE.Points;
+  private sporeMat: THREE.PointsMaterial;
+  private sporePositions: Float32Array;
+  private sporeSeeds: Float32Array;
+  private ripplePool: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
+  private slashArcMesh: THREE.Mesh;
+  private slashArcMat: THREE.MeshBasicMaterial;
+  private lastRenderDt = 0.016;
 
   private rafId: number | null = null;
   private paceTimeoutId: number | null = null;
@@ -110,7 +212,6 @@ export class GameEngine {
   private resizeObserver: ResizeObserver | null = null;
   private viewW = 1280;
   private viewH = 720;
-  private dpr = 1;
 
   private phase: GamePhase = 'title';
   private seed = 482917;
@@ -121,16 +222,14 @@ export class GameEngine {
   private bestScore = 0;
   private kills = 0;
   private hatchlingsHatched = 0;
-  private lastDamageSource = 'Starvation';
+  private lastDamageSource = 'Jungle Predators';
 
   private hitstopTimer = 0;
   private trauma = 0;
-  private cameraX = 0;
-  private cameraY = 0;
-  private cameraZoom = 1;
   private spawnTimer = 2.5;
   private ambientTimer = 0.25;
   private hudSyncTimer = 0;
+  private overlaySyncTimer = 0;
   private stepRippleTimer = 0;
   private alertLevel = 0;
   private hunterSquadCooldown = 18;
@@ -149,17 +248,15 @@ export class GameEngine {
   private hatchlings: Hatchling[] = [];
   private projectiles: Projectile[] = [];
   private scorchDecals: ScorchDecal[] = [];
-  private slashEffects: SlashEffect[] = [];
+  private slashAnimTimer = 0;
+  private slashAnimDir = 1;
   private particles: Particle[] = [];
   private particleCursor = 0;
-  private weatherParticles: WeatherParticle[] = [];
-  private weatherCursor = 0;
   private weatherKind: WeatherKind = 'clear';
   private activeWeatherVisual: WeatherKind = 'clear';
   private weatherIntensity = 0;
   private weatherTimer = 0;
   private weatherCooldown = 11;
-  private weatherSpawnTimer = 0;
   private forcedWeather: WeatherKind | null = null;
   private floatingTexts: FloatingText[] = [];
   private floatTextCursor = 0;
@@ -172,35 +269,193 @@ export class GameEngine {
   private appearance: CharacterAppearance = createDefaultAppearance();
   private modalFrozen = false;
 
-  // Unified input state
+  // Input state
   private keysHeld = new Set<string>();
   private justPressed = new Set<string>();
   private mouseLeftHeld = false;
   private mouseLeftBuffered = 0;
   private mouseRightHeld = false;
-  private pointerClientX = 0;
-  private pointerClientY = 0;
-  private hasPointerMoved = false;
-  private aimWorldX = 140;
-  private aimWorldY = 0;
+  private isDraggingLook = false;
+  private lastDragX = 0;
+  private lastDragY = 0;
 
-  constructor(canvas: HTMLCanvasElement, callbacks: EngineCallbacks) {
-    this.canvas = canvas;
-    const context = canvas.getContext('2d', { alpha: false });
-    if (!context) throw new Error('Could not acquire 2D context');
-    this.ctx = context;
+  constructor(container: HTMLElement, callbacks: EngineCallbacks) {
+    this.container = container;
     this.callbacks = callbacks;
 
     this.bestScore = this.loadBestScore();
     this.bestiary = this.loadBestiary();
     this.appearance = this.loadAppearance();
+
+    // Probe software WebGL renderer before creating main renderer
+    const probeCanvas = document.createElement('canvas');
+    const probeGl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+    this.isSoftwareGl = detectSoftwareWebGL(probeGl);
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.dataset.testid = 'game-canvas';
+    this.container.appendChild(this.renderer.domElement);
+
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color('#0f231a');
+    this.fog = new THREE.FogExp2('#132d22', 0.015);
+    this.scene.fog = this.fog;
+
+    this.camera = new THREE.PerspectiveCamera(72, 16 / 9, 0.12, 160);
+    this.camera.add(this.fpHolder);
+    this.scene.add(this.camera);
+
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const roomEnv = new RoomEnvironment();
+      this.pmremEnvTex = pmrem.fromScene(roomEnv, 0.04).texture;
+      this.scene.environment = this.pmremEnvTex;
+      roomEnv.dispose();
+      pmrem.dispose();
+    } catch {
+      // Fallback safely if PMREM unavailable
+    }
+
+    // Canopy green sky bounce / dark humus earth bounce
+    this.hemiLight = new THREE.HemisphereLight('#86efac', '#142018', 0.85);
+    this.scene.add(this.hemiLight);
+
+    // Warm golden canopy-filtered directional sun with soft shadows
+    this.sunLight = new THREE.DirectionalLight('#ffecc4', 1.9);
+    this.sunLight.position.set(18, 32, 14);
+    this.sunLight.castShadow = !this.isSoftwareGl;
+    const shadowRes = this.isSoftwareGl ? 1024 : 2048;
+    this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.03;
+    this.sunLight.shadow.radius = 3;
+    this.sunLight.shadow.camera.near = 2;
+    this.sunLight.shadow.camera.far = 90;
+    const d = 28;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    this.textures = createSharedTextures(maxAniso);
+    this.groundTextures = createGroundDetailTextures(maxAniso);
+    this.groundMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      map: this.groundTextures.map,
+      bumpMap: this.groundTextures.bumpMap,
+      bumpScale: 0.045,
+      roughnessMap: this.groundTextures.roughnessMap,
+      roughness: 0.92,
+      metalness: 0.03,
+    });
+
+    // Instanced 3D particles (fire, acid, wood splinters, jungle leaves)
+    const pGeo = new THREE.DodecahedronGeometry(0.16, 0);
+    const pMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+    this.particleInstanced = new THREE.InstancedMesh(pGeo, pMat, PARTICLE_POOL_SIZE);
+    this.particleInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.particleInstanced.frustumCulled = false;
+    this.scene.add(this.particleInstanced);
+
+    // Floating Atmospheric Spores / Canopy Embers
+    this.sporePositions = new Float32Array(SPORE_COUNT * 3);
+    this.sporeSeeds = new Float32Array(SPORE_COUNT * 3);
+    for (let i = 0; i < SPORE_COUNT; i++) {
+      this.sporeSeeds[i * 3] = (Math.random() - 0.5) * 44;
+      this.sporeSeeds[i * 3 + 1] = 0.4 + Math.random() * 6.5;
+      this.sporeSeeds[i * 3 + 2] = (Math.random() - 0.5) * 44;
+      this.sporePositions[i * 3] = this.sporeSeeds[i * 3];
+      this.sporePositions[i * 3 + 1] = this.sporeSeeds[i * 3 + 1];
+      this.sporePositions[i * 3 + 2] = this.sporeSeeds[i * 3 + 2];
+    }
+    const sporeGeo = new THREE.BufferGeometry();
+    sporeGeo.setAttribute('position', new THREE.BufferAttribute(this.sporePositions, 3));
+    this.sporeMat = new THREE.PointsMaterial({
+      color: '#a7f3d0',
+      map: this.textures.glowSprite,
+      size: 0.24,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.sporePoints = new THREE.Points(sporeGeo, this.sporeMat);
+    this.sporePoints.frustumCulled = false;
+    this.scene.add(this.sporePoints);
+
+    // Pooled 3D Ground Acoustic Ripple Rings
+    const ringGeo = new THREE.RingGeometry(0.84, 1.0, 32);
+    ringGeo.rotateX(-Math.PI * 0.5);
+    for (let i = 0; i < RIPPLE_POOL_SIZE; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#67e8f9',
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(ringGeo, mat);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.ripplePool.push({ mesh, mat });
+    }
+
+    // 3D Claw Slash Arc
+    const slashGeo = new THREE.RingGeometry(0.8, 2.2, 20, 1, -Math.PI * 0.42, Math.PI * 0.84);
+    slashGeo.rotateX(-Math.PI * 0.5);
+    this.slashArcMat = new THREE.MeshBasicMaterial({
+      color: '#67e8f9',
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.slashArcMesh = new THREE.Mesh(slashGeo, this.slashArcMat);
+    this.slashArcMesh.visible = false;
+    this.scene.add(this.slashArcMesh);
+
+    this.initPools();
+    this.rebuildPlayer3DRigs();
+
     this.callbacks.onBestiaryChange?.(this.bestiary);
     this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
     this.callbacks.onAppearanceChange?.(this.appearance);
-    this.initPools();
+
     this.resetWorld(this.seed, 'title');
     this.attachEvents();
     this.updateCanvasSize();
+  }
+
+  private rebuildPlayer3DRigs(): void {
+    if (this.thirdPersonRig) {
+      this.scene.remove(this.thirdPersonRig.root);
+      this.thirdPersonRig.dispose();
+    }
+    if (this.fpRig) {
+      this.fpHolder.remove(this.fpRig.root);
+      this.fpRig.dispose();
+    }
+    this.thirdPersonRig = buildXenogorgon3DMesh(this.appearance, this.evolution, this.textures);
+    this.scene.add(this.thirdPersonRig.root);
+
+    this.fpRig = buildFirstPersonRig(this.appearance, this.evolution, this.textures);
+    this.fpHolder.add(this.fpRig.root);
   }
 
   public setMinimapCanvas(canvas: HTMLCanvasElement | null): void {
@@ -208,10 +463,43 @@ export class GameEngine {
     this.minimapCtx = canvas ? canvas.getContext('2d') : null;
   }
 
+  public getViewMode(): ViewMode {
+    return this.viewMode;
+  }
+
+  public toggleViewMode(): ViewMode {
+    this.viewMode = this.viewMode === 'first' ? 'third' : 'first';
+    this.emitHud();
+    return this.viewMode;
+  }
+
+  public requestPointerLock(): void {
+    if (this.phase !== 'playing' || this.modalFrozen) return;
+    try {
+      const p = this.renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {});
+      }
+    } catch {
+      // Ignore if pointer lock restricted in sandboxed iframe
+    }
+  }
+
+  public exitPointerLock(): void {
+    try {
+      if (document.pointerLockElement) {
+        document.exitPointerLock?.();
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
   public setModalFrozen(frozen: boolean): void {
     this.modalFrozen = frozen;
     if (frozen) {
       this.clearInputState();
+      this.exitPointerLock();
     }
     this.syncAmbient(0);
   }
@@ -268,20 +556,14 @@ export class GameEngine {
       }
     }
 
+    this.rebuildPlayer3DRigs();
     this.audio.unlock();
     this.audio.playHatch();
     const newForm = resolveEvolvedForm(this.evolution);
     if (newForm !== prevForm && newForm !== 'base') {
-      this.spawnFloatingText(
-        this.player.x,
-        this.player.y - 48,
-        `APEX: ${getEvolvedFormName(newForm)}!`,
-        '#fde047',
-        1.3,
-        '⚡'
-      );
+      this.spawnFloatingText(this.player.x, this.player.y, `APEX: ${getEvolvedFormName(newForm)}!`, '#fde047', 1.3, '⚡');
     } else {
-      this.spawnFloatingText(this.player.x, this.player.y - 40, 'Evolved!', '#67e8f9', 1.15);
+      this.spawnFloatingText(this.player.x, this.player.y, 'Evolved!', '#67e8f9', 1.15);
     }
     this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
     this.emitHud();
@@ -299,6 +581,7 @@ export class GameEngine {
     this.evolution = { ...this.evolution, activeForm: form };
     const matStats = computeMatriarchStats(this.evolution, this.appearance);
     this.player.radius = 21 * matStats.radiusMultiplier;
+    this.rebuildPlayer3DRigs();
     this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
     this.emitHud();
   }
@@ -306,6 +589,7 @@ export class GameEngine {
   public setAppearance(next: CharacterAppearance): void {
     this.appearance = sanitizeAppearance(next);
     this.saveAppearance(this.appearance);
+    this.rebuildPlayer3DRigs();
     this.callbacks.onAppearanceChange?.(this.appearance);
   }
 
@@ -331,7 +615,7 @@ export class GameEngine {
     const preview = this.nestPreview;
     if (!preview) return false;
     if (!preview.valid) {
-      this.spawnFloatingText(preview.x, preview.y - 34, 'Blocked — Choose Clear Ground', '#f87171', 0.95);
+      this.spawnFloatingText(preview.x, preview.y, 'Blocked — Choose Clear Ground', '#f87171', 0.95);
       return false;
     }
 
@@ -358,7 +642,6 @@ export class GameEngine {
       }
     }
 
-    // Re-apply wooden reinforcement stakes if relocating a reinforced nest
     if (prevReinforce > 0) {
       this.appendWoodReinforceWalls(walls, preview.x, preview.y, preview.radius, entranceAngle, prevReinforce);
     }
@@ -389,15 +672,8 @@ export class GameEngine {
     this.nestBuildMode = false;
     this.nestPreview = null;
     this.audio.playNestClaim();
-    this.emitAcousticRipple(preview.x, preview.y, 260, 58, 'rgba(94, 234, 212, 0.7)');
-    this.spawnFloatingText(
-      preview.x,
-      preview.y - 36,
-      `${getNestSuitabilityName(preview.suitability)} Nest Built!`,
-      '#5eead4',
-      1.18,
-      '🪺'
-    );
+    this.emitAcousticRipple(preview.x, preview.y, 260, 58, '#5eead4');
+    this.spawnFloatingText(preview.x, preview.y, `${getNestSuitabilityName(preview.suitability)} Nest Built!`, '#5eead4', 1.18, '🪺');
     this.emitHud();
     return true;
   }
@@ -429,21 +705,15 @@ export class GameEngine {
     if (this.phase !== 'playing') return false;
     const p = this.player;
     if (!this.nest) {
-      this.spawnFloatingText(p.x, p.y - 34, 'Build a Nest First [B]', '#7dd3fc', 0.9);
+      this.spawnFloatingText(p.x, p.y, 'Build a Nest First [B]', '#7dd3fc', 0.9);
       return false;
     }
     if (this.nest.reinforcementLevel >= 3) {
-      this.spawnFloatingText(p.x, p.y - 34, 'Nest Max Reinforced', '#34d399', 0.9);
+      this.spawnFloatingText(p.x, p.y, 'Nest Max Reinforced', '#34d399', 0.9);
       return false;
     }
     if (this.wood < NEST_REINFORCE_WOOD_COST) {
-      this.spawnFloatingText(
-        p.x,
-        p.y - 34,
-        `Need ${NEST_REINFORCE_WOOD_COST} Wood (Chop Trees)`,
-        '#fde68a',
-        0.9
-      );
+      this.spawnFloatingText(p.x, p.y, `Need ${NEST_REINFORCE_WOOD_COST} Wood (Chop Trees)`, '#fde68a', 0.9);
       return false;
     }
 
@@ -459,14 +729,8 @@ export class GameEngine {
       this.nest.reinforcementLevel
     );
     this.audio.playNestClaim();
-    this.emitAcousticRipple(this.nest.x, this.nest.y, 240, 64, 'rgba(253, 230, 138, 0.65)');
-    this.spawnFloatingText(
-      this.nest.x,
-      this.nest.y - 36,
-      `Nest Reinforced Lv.${this.nest.reinforcementLevel}!`,
-      '#fde68a',
-      1.12
-    );
+    this.emitAcousticRipple(this.nest.x, this.nest.y, 240, 64, '#fde68a');
+    this.spawnFloatingText(this.nest.x, this.nest.y, `Nest Reinforced Lv.${this.nest.reinforcementLevel}!`, '#fde68a', 1.12);
     this.emitHud();
     return true;
   }
@@ -475,20 +739,20 @@ export class GameEngine {
     if (this.phase !== 'playing') return false;
     const p = this.player;
     if (!this.nest) {
-      this.spawnFloatingText(p.x, p.y - 34, 'Build a Nest First [B]', '#7dd3fc', 0.9);
+      this.spawnFloatingText(p.x, p.y, 'Build a Nest First [B]', '#7dd3fc', 0.9);
       return false;
     }
     const larder = this.nest.larder;
     if (!this.nest.playerInside) {
-      this.spawnFloatingText(p.x, p.y - 34, 'Enter Nest First', '#7dd3fc', 0.9);
+      this.spawnFloatingText(p.x, p.y, 'Enter Nest First', '#7dd3fc', 0.9);
       return false;
     }
     if (p.hunger <= 30) {
-      this.spawnFloatingText(p.x, p.y - 34, 'Too Hungry to Store', '#fbbf24', 0.9);
+      this.spawnFloatingText(p.x, p.y, 'Too Hungry to Store', '#fbbf24', 0.9);
       return false;
     }
     if (larder.foodBank >= larder.maxFood) {
-      this.spawnFloatingText(p.x, p.y - 34, 'Larder Full', '#34d399', 0.9);
+      this.spawnFloatingText(p.x, p.y, 'Larder Full', '#34d399', 0.9);
       return false;
     }
     const deposit = Math.min(25, Math.floor(p.hunger - 20), larder.maxFood - larder.foodBank);
@@ -496,15 +760,7 @@ export class GameEngine {
     p.hunger -= deposit;
     larder.foodBank += deposit;
     this.audio.playNestClaim();
-    this.spawnFloatingText(
-      larder.x,
-      larder.y - 24,
-      `+${deposit} Stored`,
-      '#6ee7b7',
-      1.05,
-      '🍖',
-      'heal'
-    );
+    this.spawnFloatingText(larder.x, larder.y, `+${deposit} Stored`, '#6ee7b7', 1.05, '🍖', 'heal');
     this.emitHud();
     return true;
   }
@@ -538,7 +794,7 @@ export class GameEngine {
     try {
       localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(app));
     } catch {
-      // ignore storage failure
+      // ignore
     }
   }
 
@@ -568,7 +824,7 @@ export class GameEngine {
     try {
       localStorage.setItem(BESTIARY_STORAGE_KEY, JSON.stringify(map));
     } catch {
-      // ignore storage failure
+      // ignore
     }
   }
 
@@ -586,7 +842,7 @@ export class GameEngine {
     try {
       localStorage.setItem(BEST_SCORE_STORAGE_KEY, String(Math.floor(val)));
     } catch {
-      // ignore storage failure
+      // ignore
     }
   }
 
@@ -610,19 +866,6 @@ export class GameEngine {
       vrot: 0,
     }));
 
-    this.weatherParticles = Array.from({ length: WEATHER_PARTICLE_POOL_SIZE }, () => ({
-      active: false,
-      x: 0,
-      y: 0,
-      vx: 0,
-      vy: 0,
-      size: 6,
-      alpha: 0.5,
-      life: 0,
-      maxLife: 1,
-      kind: 'drop',
-    }));
-
     this.floatingTexts = Array.from({ length: FLOAT_TEXT_POOL_SIZE }, () => ({
       active: false,
       x: 0,
@@ -632,8 +875,9 @@ export class GameEngine {
       text: '',
       color: '#ffffff',
       life: 0,
-      maxLife: 0.8,
+      maxLife: 0.85,
       scale: 1,
+      elev: 34,
     }));
   }
 
@@ -645,6 +889,76 @@ export class GameEngine {
       this.weatherTimer = 999;
       this.weatherIntensity = 0.85;
       this.emitHud();
+    }
+  }
+
+  private clearAllSceneEntities(): void {
+    this.terrainMeshes.forEach((m) => {
+      this.scene.remove(m);
+      m.geometry.dispose();
+    });
+    this.terrainMeshes.clear();
+
+    this.clutterGroups.forEach((g) => {
+      this.scene.remove(g);
+      disposeObject3D(g);
+    });
+    this.clutterGroups.clear();
+
+    this.propMeshes.forEach((v) => {
+      this.scene.remove(v.group);
+      if (v.treeHandle) v.treeHandle.dispose();
+      else disposeObject3D(v.group);
+    });
+    this.propMeshes.clear();
+
+    this.pickupMeshes.forEach((g) => {
+      this.scene.remove(g);
+      disposeObject3D(g);
+    });
+    this.pickupMeshes.clear();
+
+    this.enemyMeshes.forEach((r) => {
+      this.scene.remove(r.root);
+      r.dispose();
+    });
+    this.enemyMeshes.clear();
+
+    this.eggMeshes.forEach((g) => {
+      this.scene.remove(g);
+      disposeObject3D(g);
+    });
+    this.eggMeshes.clear();
+
+    this.allyMeshes.forEach((a) => {
+      this.scene.remove(a.group);
+      disposeObject3D(a.group);
+    });
+    this.allyMeshes.clear();
+
+    this.projectileMeshes.forEach((m) => {
+      this.scene.remove(m);
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    });
+    this.projectileMeshes.clear();
+
+    this.decalMeshes.forEach((m) => {
+      this.scene.remove(m);
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    });
+    this.decalMeshes.clear();
+
+    if (this.nestVisual) {
+      this.scene.remove(this.nestVisual.handle.root);
+      this.nestVisual.handle.dispose();
+      this.nestVisual = null;
+    }
+    if (this.nestPreviewVisual) {
+      this.scene.remove(this.nestPreviewVisual.root);
+      this.nestPreviewVisual.dispose();
+      this.nestPreviewVisual = null;
     }
   }
 
@@ -665,7 +979,7 @@ export class GameEngine {
     this.alertLevel = 0;
     this.hunterSquadCooldown = 18;
     this.bossSpawnTimer = 85;
-    this.cameraZoom = 1;
+    this.slashAnimTimer = 0;
     this.chunks.clear();
     this.activeChunks = [];
     this.nest = null;
@@ -677,11 +991,13 @@ export class GameEngine {
     this.hatchlings = [];
     this.projectiles = [];
     this.scorchDecals = [];
-    this.slashEffects = [];
+
+    this.clearAllSceneEntities();
+    this.rebuildPlayer3DRigs();
 
     for (let i = 0; i < this.particles.length; i++) this.particles[i].active = false;
-    for (let i = 0; i < this.weatherParticles.length; i++) this.weatherParticles[i].active = false;
     for (let i = 0; i < this.floatingTexts.length; i++) this.floatingTexts[i].active = false;
+    for (const r of this.ripplePool) r.mesh.visible = false;
 
     if (this.forcedWeather && this.forcedWeather !== 'clear') {
       this.weatherKind = this.forcedWeather;
@@ -696,7 +1012,6 @@ export class GameEngine {
       this.weatherTimer = 0;
       this.weatherCooldown = 10 + Math.random() * 6;
     }
-    this.weatherSpawnTimer = 0;
 
     this.player = {
       x: 0,
@@ -731,19 +1046,23 @@ export class GameEngine {
       isLeaping: false,
       leapTimer: 0,
       leapCooldown: 0,
+      eggLayTimer: 0,
+      eggLayDuration: EGG_LAY_DURATION,
+      eggLayMode: null,
+      eggLaySpawned: false,
       inNest: false,
       inAltar: false,
       inAcid: false,
       netSlowTimer: 0,
+      elev: 0,
+      velZ: 0,
+      pitch: -0.06,
+      onGround: true,
+      isSprinting: false,
+      isClimbing: false,
     };
 
-    this.cameraX = 0;
-    this.cameraY = 0;
-    this.aimWorldX = 140;
-    this.aimWorldY = 0;
-
     this.ensureChunksAround(0, 0);
-    // Spawn 2 early scouts patrolling local camps outside spawn ring (no global tracking)
     this.spawnEnemyAtRing(480, 'stalker');
     this.spawnEnemyAtRing(560, 'stalker');
 
@@ -757,6 +1076,7 @@ export class GameEngine {
     const nextSeed = withNewSeed ? Math.floor(100000 + Math.random() * 899999) : this.seed;
     this.clearInputState();
     this.resetWorld(nextSeed, 'playing');
+    this.requestPointerLock();
   }
 
   public randomizeSeedOnTitle(): number {
@@ -772,6 +1092,7 @@ export class GameEngine {
     }
     if (phase !== 'playing') {
       this.clearInputState();
+      this.exitPointerLock();
     }
     this.callbacks.onPhaseChange(phase, summary);
     this.syncAmbient(0);
@@ -784,6 +1105,7 @@ export class GameEngine {
     } else if (this.phase === 'paused') {
       this.clearInputState();
       this.setPhase('playing');
+      this.requestPointerLock();
     }
   }
 
@@ -804,11 +1126,8 @@ export class GameEngine {
   public startLoop(): void {
     if (this.rafId !== null || this.paceTimeoutId !== null) return;
     this.lastTimestamp = performance.now();
-    const tick = (now: number) => {
-      const frameStart = performance.now();
-      const rawDt = Math.max(0, (now - this.lastTimestamp) / 1000);
-      this.lastTimestamp = now;
-      const dt = Math.min(rawDt, 0.05);
+
+    const scheduleNext = () => {
       if (this.phase === 'paused' || this.modalFrozen) {
         this.rafId = null;
         this.paceTimeoutId = window.setTimeout(() => {
@@ -817,18 +1136,41 @@ export class GameEngine {
         }, 120);
         return;
       }
-      this.update(dt);
-      this.render();
-      const frameMs = performance.now() - frameStart;
-      if (frameMs > 4) {
-        this.rafId = null;
-        this.paceTimeoutId = window.setTimeout(() => {
-          this.paceTimeoutId = null;
-          this.rafId = requestAnimationFrame(tick);
-        }, 48);
-      } else {
-        this.rafId = requestAnimationFrame(tick);
+
+      if (this.isSoftwareGl) {
+        const gl = this.renderer.getContext() as WebGL2RenderingContext;
+        if (gl && typeof gl.fenceSync === 'function') {
+          const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+          gl.flush();
+          const poll = () => {
+            if (sync && gl.getSyncParameter(sync, gl.SYNC_STATUS) === gl.UNSIGNALED) {
+              this.paceTimeoutId = window.setTimeout(poll, 16);
+              return;
+            }
+            if (sync) gl.deleteSync(sync);
+            this.paceTimeoutId = window.setTimeout(() => {
+              this.paceTimeoutId = null;
+              this.rafId = requestAnimationFrame(tick);
+            }, 32);
+          };
+          this.rafId = null;
+          poll();
+          return;
+        }
       }
+
+      this.rafId = requestAnimationFrame(tick);
+    };
+
+    const tick = (now: number) => {
+      const rawDt = Math.max(0, (now - this.lastTimestamp) / 1000);
+      this.lastTimestamp = now;
+      const dt = Math.min(rawDt, 0.05);
+      if (!(this.phase === 'paused' || this.modalFrozen)) {
+        this.update(dt);
+        this.render();
+      }
+      scheduleNext();
     };
     this.rafId = requestAnimationFrame(tick);
   }
@@ -844,6 +1186,28 @@ export class GameEngine {
     }
     this.detachEvents();
     this.resizeObserver?.disconnect();
+    this.exitPointerLock();
+    this.clearAllSceneEntities();
+    if (this.thirdPersonRig) this.thirdPersonRig.dispose();
+    if (this.fpRig) this.fpRig.dispose();
+    this.particleInstanced.geometry.dispose();
+    (this.particleInstanced.material as THREE.Material).dispose();
+    this.sporePoints.geometry.dispose();
+    this.sporeMat.dispose();
+    this.slashArcMesh.geometry.dispose();
+    this.slashArcMat.dispose();
+    this.ripplePool.forEach((r, idx) => {
+      if (idx === 0) r.mesh.geometry.dispose();
+      r.mat.dispose();
+    });
+    this.groundTextures.dispose();
+    this.groundMat.dispose();
+    this.textures.dispose();
+    this.pmremEnvTex?.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
     this.audio.dispose();
   }
 
@@ -864,33 +1228,22 @@ export class GameEngine {
     this.mouseLeftHeld = false;
     this.mouseRightHeld = false;
     this.mouseLeftBuffered = 0;
+    this.isDraggingLook = false;
     if (this.player) {
       this.player.isBreathing = false;
+      this.player.isSprinting = false;
     }
   }
 
   private updateCanvasSize(): void {
-    const rect = this.canvas.getBoundingClientRect();
+    const rect = this.container.getBoundingClientRect();
     const w = Math.max(320, Math.floor(rect.width || window.innerWidth));
     const h = Math.max(240, Math.floor(rect.height || window.innerHeight));
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.viewW = w;
     this.viewH = h;
-    this.canvas.width = Math.floor(w * this.dpr);
-    this.canvas.height = Math.floor(h * this.dpr);
-  }
-
-  private screenToWorld(clientX: number, clientY: number): { x: number; y: number } {
-    const rect = this.canvas.getBoundingClientRect();
-    const sx = clientX - rect.left;
-    const sy = clientY - rect.top;
-    const zoom = Math.max(0.8, this.cameraZoom || 1);
-    const effW = this.viewW / zoom;
-    const effH = this.viewH / zoom;
-    return {
-      x: this.cameraX - effW * 0.5 + sx / zoom,
-      y: this.cameraY - effH * 0.5 + sy / zoom,
-    };
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false);
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -902,7 +1255,6 @@ export class GameEngine {
       code === 'ArrowLeft' ||
       code === 'ArrowRight'
     ) {
-      // Avoid scrolling or triggering focused buttons unexpectedly
       if (this.phase === 'playing') {
         e.preventDefault();
       }
@@ -919,6 +1271,12 @@ export class GameEngine {
       return;
     }
 
+    if (code === 'KeyV' && this.phase === 'playing') {
+      e.preventDefault();
+      this.toggleViewMode();
+      return;
+    }
+
     if (code === 'Escape' && this.phase === 'playing' && this.nestBuildMode) {
       e.preventDefault();
       this.nestBuildMode = false;
@@ -927,7 +1285,7 @@ export class GameEngine {
       return;
     }
 
-    if (code === 'Escape' || code === 'KeyP') {
+    if (code === 'KeyP') {
       if (this.phase === 'playing' || this.phase === 'paused') {
         e.preventDefault();
         this.togglePause();
@@ -935,12 +1293,17 @@ export class GameEngine {
       }
     }
 
+    if (code === 'Escape' && this.phase === 'paused') {
+      e.preventDefault();
+      this.togglePause();
+      return;
+    }
+
     if (code === 'KeyM') {
       this.toggleMute();
       return;
     }
 
-    // R on paused/gameover restarts; R during active gameplay triggers Xenogorgon Roar!
     if (code === 'KeyR' && (this.phase === 'paused' || this.phase === 'gameover')) {
       e.preventDefault();
       this.startNewGame(false);
@@ -965,24 +1328,30 @@ export class GameEngine {
   };
 
   private onPointerMove = (e: PointerEvent) => {
-    this.pointerClientX = e.clientX;
-    this.pointerClientY = e.clientY;
-    this.hasPointerMoved = true;
-    const world = this.screenToWorld(e.clientX, e.clientY);
-    this.aimWorldX = world.x;
-    this.aimWorldY = world.y;
+    if (this.phase !== 'playing' || this.modalFrozen) return;
+    if (this.pointerLocked) {
+      this.player.angle = normalizeAngle(this.player.angle + e.movementX * 0.0024);
+      this.player.pitch = clamp(this.player.pitch - e.movementY * 0.0021, -1.25, 1.25);
+    } else if (this.isDraggingLook) {
+      const dx = e.clientX - this.lastDragX;
+      const dy = e.clientY - this.lastDragY;
+      this.lastDragX = e.clientX;
+      this.lastDragY = e.clientY;
+      this.player.angle = normalizeAngle(this.player.angle + dx * 0.0045);
+      this.player.pitch = clamp(this.player.pitch - dy * 0.004, -1.25, 1.25);
+    }
   };
 
   private onPointerDown = (e: PointerEvent) => {
     this.audio.unlock();
-    this.pointerClientX = e.clientX;
-    this.pointerClientY = e.clientY;
-    this.hasPointerMoved = true;
-    const world = this.screenToWorld(e.clientX, e.clientY);
-    this.aimWorldX = world.x;
-    this.aimWorldY = world.y;
+    if (this.phase !== 'playing' || this.modalFrozen) return;
 
-    if (this.phase !== 'playing') return;
+    if (!this.pointerLocked) {
+      this.requestPointerLock();
+      this.isDraggingLook = true;
+      this.lastDragX = e.clientX;
+      this.lastDragY = e.clientY;
+    }
 
     if (this.nestBuildMode) {
       if (e.button === 0) {
@@ -997,7 +1366,7 @@ export class GameEngine {
 
     if (e.button === 0) {
       this.mouseLeftHeld = true;
-      this.mouseLeftBuffered = 0.12;
+      this.mouseLeftBuffered = 0.14;
     } else if (e.button === 2) {
       this.mouseRightHeld = true;
     }
@@ -1006,6 +1375,12 @@ export class GameEngine {
   private onPointerUp = (e: PointerEvent) => {
     if (e.button === 0) this.mouseLeftHeld = false;
     if (e.button === 2) this.mouseRightHeld = false;
+    this.isDraggingLook = false;
+  };
+
+  private onPointerLockChange = () => {
+    this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
+    this.emitHud();
   };
 
   private onContextMenu = (e: MouseEvent) => {
@@ -1022,63 +1397,140 @@ export class GameEngine {
     }
   };
 
+  private onContextLost = (e: Event) => {
+    e.preventDefault();
+    this.contextLost = true;
+  };
+
+  private onContextRestored = () => {
+    this.contextLost = false;
+  };
+
   private attachEvents(): void {
+    const canvas = this.renderer.domElement;
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onWindowBlur);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
+    document.addEventListener('pointerlockchange', this.onPointerLockChange);
 
-    this.canvas.addEventListener('pointermove', this.onPointerMove);
-    this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    canvas.addEventListener('pointermove', this.onPointerMove);
+    canvas.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointerup', this.onPointerUp);
-    this.canvas.addEventListener('contextmenu', this.onContextMenu);
+    canvas.addEventListener('contextmenu', this.onContextMenu);
+    canvas.addEventListener('webglcontextlost', this.onContextLost);
+    canvas.addEventListener('webglcontextrestored', this.onContextRestored);
 
     this.resizeObserver = new ResizeObserver(() => this.updateCanvasSize());
-    this.resizeObserver.observe(this.canvas);
+    this.resizeObserver.observe(this.container);
   }
 
   private detachEvents(): void {
+    const canvas = this.renderer.domElement;
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    document.removeEventListener('pointerlockchange', this.onPointerLockChange);
 
-    this.canvas.removeEventListener('pointermove', this.onPointerMove);
-    this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    canvas.removeEventListener('pointermove', this.onPointerMove);
+    canvas.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointerup', this.onPointerUp);
-    this.canvas.removeEventListener('contextmenu', this.onContextMenu);
+    canvas.removeEventListener('contextmenu', this.onContextMenu);
+    canvas.removeEventListener('webglcontextlost', this.onContextLost);
+    canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
   }
 
   private ensureChunksAround(wx: number, wy: number): void {
     const pcx = Math.floor(wx / CHUNK_SIZE);
     const pcy = Math.floor(wy / CHUNK_SIZE);
     const active: WorldChunk[] = [];
+    const activeKeys = new Set<string>();
+
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
         const cx = pcx + dx;
         const cy = pcy + dy;
         const key = `${cx},${cy}`;
+        activeKeys.add(key);
         let chunk = this.chunks.get(key);
         if (!chunk) {
           chunk = generateChunk(cx, cy, this.seed, () => this.nextEntityId++);
           this.chunks.set(key, chunk);
         }
         active.push(chunk);
+
+        if (!this.terrainMeshes.has(key)) {
+          const mesh = buildTerrainChunkMesh(cx, cy, this.seed, this.groundMat);
+          this.scene.add(mesh);
+          this.terrainMeshes.set(key, mesh);
+        }
+
+        if (!this.clutterGroups.has(key)) {
+          const clutter = buildChunkClutter3D(
+            cx,
+            cy,
+            this.seed,
+            chunk.props,
+            this.groundTextures,
+            this.textures.foliage,
+            this.textures.foliageRough,
+            this.textures.bark,
+            this.textures.barkBump,
+            this.textures.rockBump,
+            this.textures.rockRough,
+            this.isSoftwareGl
+          );
+          this.scene.add(clutter);
+          this.clutterGroups.set(key, clutter);
+        }
       }
     }
+
+    // Remove far terrain chunk & clutter meshes to bound GPU memory
+    for (const [key, mesh] of this.terrainMeshes.entries()) {
+      if (!activeKeys.has(key)) {
+        this.scene.remove(mesh);
+        mesh.geometry.dispose();
+        this.terrainMeshes.delete(key);
+      }
+    }
+    for (const [key, clutter] of this.clutterGroups.entries()) {
+      if (!activeKeys.has(key)) {
+        this.scene.remove(clutter);
+        disposeObject3D(clutter);
+        this.clutterGroups.delete(key);
+      }
+    }
+
     this.activeChunks = active;
   }
 
+  private raycastTerrainHeightMeters = (wxM: number, wzM: number): number => {
+    const wx2D = wxM / WORLD_SCALE;
+    const wy2D = wzM / WORLD_SCALE;
+    const cx = Math.floor(wx2D / CHUNK_SIZE);
+    const cy = Math.floor(wy2D / CHUNK_SIZE);
+    const chunkMesh = this.terrainMeshes.get(`${cx},${cy}`);
+    if (chunkMesh) {
+      _rayOrigin.set(wxM, 60, wzM);
+      _raycaster.set(_rayOrigin, _rayDown);
+      const hits = _raycaster.intersectObject(chunkMesh, false);
+      if (hits.length > 0) {
+        return hits[0].point.y;
+      }
+    }
+    return getTerrainHeightMeters(wx2D, wy2D, this.seed);
+  };
+
   private update(dt: number): void {
+    this.lastRenderDt = dt;
     this.time += dt;
     this.trauma = Math.max(0, this.trauma - dt * 1.9);
 
     if (this.phase === 'title') {
-      // Gentle living jungle camera drift around the resting Matriarch
-      this.cameraX = Math.sin(this.time * 0.22) * 55 - 40;
-      this.cameraY = Math.cos(this.time * 0.17) * 32;
       this.player.tailPhase += dt * 2.4;
-      this.player.angle = Math.sin(this.time * 0.6) * 0.25 - 0.15;
+      this.player.angle = Math.sin(this.time * 0.45) * 0.25 - 0.15;
       this.player.bodyAngle = lerpAngle(this.player.bodyAngle, this.player.angle, dt * 2);
       this.spawnAmbientLeaf(dt);
       this.updateParticles(dt);
@@ -1087,7 +1539,6 @@ export class GameEngine {
     }
 
     if (this.phase === 'paused' || this.phase === 'gameover') {
-      // Keep floating particles/shake fading cleanly on gameover
       if (this.phase === 'gameover') {
         this.updateParticles(dt);
         this.updateFloatingTexts(dt);
@@ -1096,11 +1547,9 @@ export class GameEngine {
       return;
     }
 
-    // Real-dt visual feedback updates (continue during hitstop)
     this.player.hitFlash = Math.max(0, this.player.hitFlash - dt);
     this.player.ghostHp = lerp(this.player.ghostHp, this.player.hp, Math.min(1, dt * 3.5));
-    this.player.squashX = lerp(this.player.squashX, 1, Math.min(1, dt * 12));
-    this.player.squashY = lerp(this.player.squashY, 1, Math.min(1, dt * 12));
+    this.slashAnimTimer = Math.max(0, this.slashAnimTimer - dt);
 
     for (const chunk of this.activeChunks) {
       for (const prop of chunk.props) {
@@ -1130,28 +1579,12 @@ export class GameEngine {
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
     this.updateScorchDecals(dt);
-    this.updateSlashEffects(dt);
     this.updatePickups(dt);
     this.updateWeather(dt);
     this.syncAmbient(dt);
     this.spawnAmbientLeaf(dt);
     this.manageEnemySpawning(dt);
 
-    // Smooth camera follow & Nest focus zoom
-    const targetCamX = this.player.x + Math.cos(this.player.angle) * 32;
-    const targetCamY = this.player.y + Math.sin(this.player.angle) * 32;
-    this.cameraX = lerp(this.cameraX, targetCamX, Math.min(1, dt * 8));
-    this.cameraY = lerp(this.cameraY, targetCamY, Math.min(1, dt * 8));
-    const targetZoom = this.nest?.playerInside ? 1.12 : 1.0;
-    this.cameraZoom = lerp(this.cameraZoom, targetZoom, Math.min(1, dt * 4.5));
-
-    if (this.hasPointerMoved) {
-      const w = this.screenToWorld(this.pointerClientX, this.pointerClientY);
-      this.aimWorldX = w.x;
-      this.aimWorldY = w.y;
-    }
-
-    // Check Game Over
     if (this.player.hp <= 0) {
       this.triggerGameOver();
     }
@@ -1160,6 +1593,12 @@ export class GameEngine {
     if (this.hudSyncTimer >= 0.14) {
       this.hudSyncTimer = 0;
       this.emitHud();
+    }
+
+    this.overlaySyncTimer += dt;
+    if (this.overlaySyncTimer >= 0.033) {
+      this.overlaySyncTimer = 0;
+      this.emitOverlay();
     }
 
     this.justPressed.clear();
@@ -1184,8 +1623,8 @@ export class GameEngine {
       radius: 8,
       maxRadius,
       loudness,
-      life: isRoar ? 0.85 : 0.65,
-      maxLife: isRoar ? 0.85 : 0.65,
+      life: isRoar ? 0.95 : 0.7,
+      maxLife: isRoar ? 0.95 : 0.7,
       color,
       isRoar,
       dirAngle,
@@ -1207,20 +1646,9 @@ export class GameEngine {
 
   private updateNestPreview(): void {
     const p = this.player;
-    let tx = p.x + Math.cos(p.angle) * 115;
-    let ty = p.y + Math.sin(p.angle) * 115;
-    if (this.hasPointerMoved) {
-      const dx = this.aimWorldX - p.x;
-      const dy = this.aimWorldY - p.y;
-      const d = Math.hypot(dx, dy);
-      if (d > NEST_BUILD_REACH && d > 0.001) {
-        tx = p.x + (dx / d) * NEST_BUILD_REACH;
-        ty = p.y + (dy / d) * NEST_BUILD_REACH;
-      } else {
-        tx = this.aimWorldX;
-        ty = this.aimWorldY;
-      }
-    }
+    const reach = clamp(120 - p.pitch * 45, 75, 185);
+    const tx = p.x + Math.cos(p.angle) * reach;
+    const ty = p.y + Math.sin(p.angle) * reach;
     const props = this.activeChunks.flatMap((c) => c.props);
     this.nestPreview = evaluateNestSite(tx, ty, props, true);
   }
@@ -1232,25 +1660,28 @@ export class GameEngine {
         if (prop.shakeTimer && prop.shakeTimer > 0) {
           prop.shakeTimer = Math.max(0, prop.shakeTimer - dt);
         }
+        if (prop.kind === 'tree' && prop.isStump && prop.fallProgress !== undefined && prop.fallProgress < 1) {
+          prop.fallProgress = Math.min(1, prop.fallProgress + dt * 1.55);
+        }
         if (prop.kind === 'tree' && !prop.isStump && prop.burningTimer && prop.burningTimer > 0) {
           prop.burningTimer = Math.max(0, prop.burningTimer - dt);
           prop.burnTickTimer = (prop.burnTickTimer ?? 0.35) - dt;
 
-          if (Math.random() < dt * 10) {
+          if (Math.random() < dt * 12) {
             const a = Math.random() * Math.PI * 2;
-            const rr = prop.radius * (0.4 + Math.random() * 0.9);
+            const rr = prop.radius * (0.35 + Math.random() * 0.85);
             this.spawnParticle({
               x: prop.x + Math.cos(a) * rr,
               y: prop.y + Math.sin(a) * rr,
-              z: 18 + Math.random() * 22,
+              z: 22 + Math.random() * 34,
               vx: (Math.random() - 0.5) * 28,
-              vy: -18 - Math.random() * 24,
-              vz: 36,
-              size: 4 + Math.random() * 4,
+              vy: (Math.random() - 0.5) * 28,
+              vz: 48 + Math.random() * 32,
+              size: 4.5 + Math.random() * 4,
               color: Math.random() < 0.45 ? '#fb923c' : '#fde047',
-              alpha: 0.85,
-              maxLife: 0.42,
-              gravity: -20,
+              alpha: 0.9,
+              maxLife: 0.45,
+              gravity: -15,
               kind: 'circle',
             });
           }
@@ -1291,8 +1722,7 @@ export class GameEngine {
     p.inNest = inside;
     n.scentAlertOutside = Math.max(0, n.scentAlertOutside - dt);
 
-    // Stealth nest canopy fades cleanly when inside
-    const targetAlpha = inside ? 0.14 : 0.9;
+    const targetAlpha = inside ? 0.12 : 0.62;
     n.canopyAlpha = lerp(n.canopyAlpha, targetAlpha, Math.min(1, dt * 6));
 
     if (inside) {
@@ -1312,15 +1742,7 @@ export class GameEngine {
       n.larder.foodBank -= drawn;
       p.hunger = clamp(p.hunger + drawn, 0, p.maxHunger);
       this.audio.playEat();
-      this.spawnFloatingText(
-        p.x,
-        p.y - 36,
-        `+${Math.round(drawn)} Larder Ration`,
-        '#6ee7b7',
-        1.05,
-        '🍖',
-        'heal'
-      );
+      this.spawnFloatingText(p.x, p.y, `+${Math.round(drawn)} Larder Ration`, '#6ee7b7', 1.05, '🍖', 'heal');
     }
   }
 
@@ -1336,17 +1758,14 @@ export class GameEngine {
     p.netSlowTimer = Math.max(0, p.netSlowTimer - dt);
     this.mouseLeftBuffered = Math.max(0, this.mouseLeftBuffered - dt);
 
-    // Check landmark zones around player (Ancient Altar & Acid Pool)
+    // Check landmark zones around player
     p.inAltar = false;
     p.inAcid = false;
     for (const chunk of this.activeChunks) {
       for (const prop of chunk.props) {
         if (prop.kind === 'altar' && Math.hypot(p.x - prop.x, p.y - prop.y) <= prop.radius + 78) {
           p.inAltar = true;
-        } else if (
-          prop.kind === 'acid_pool' &&
-          Math.hypot(p.x - prop.x, p.y - prop.y) <= prop.radius + 10
-        ) {
+        } else if (prop.kind === 'acid_pool' && Math.hypot(p.x - prop.x, p.y - prop.y) <= prop.radius + 10) {
           p.inAcid = true;
         }
       }
@@ -1365,40 +1784,111 @@ export class GameEngine {
       p.leapTimer -= dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
+      const leapProg = 1 - clamp(p.leapTimer / LEAP_DURATION, 0, 1);
+      p.elev = Math.sin(leapProg * Math.PI) * 58;
+      p.onGround = false;
       p.gaitPhase += dt * 12;
       if (p.leapTimer <= 0) {
         p.isLeaping = false;
+        p.elev = 0;
+        p.onGround = true;
         this.finishGlacierLeap(matStats);
       }
       return;
     }
 
-    // Movement input
-    let ix = 0;
-    let iy = 0;
-    if (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp')) iy -= 1;
-    if (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown')) iy += 1;
-    if (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft')) ix -= 1;
-    if (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight')) ix += 1;
+    // Camera-relative WASD + Arrow movement
+    let forwardInput = 0;
+    let strafeInput = 0;
+    if (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp')) forwardInput += 1;
+    if (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown')) forwardInput -= 1;
+    if (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight')) strafeInput += 1;
+    if (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft')) strafeInput -= 1;
 
-    const isMoving = ix !== 0 || iy !== 0;
+    const fwdX = Math.cos(p.angle);
+    const fwdY = Math.sin(p.angle);
+    const rightX = -Math.sin(p.angle);
+    const rightY = Math.cos(p.angle);
+
+    let ix = fwdX * forwardInput + rightX * strafeInput;
+    let iy = fwdY * forwardInput + rightY * strafeInput;
+
+    const isMoving = Math.hypot(ix, iy) > 0.01;
     if (isMoving) {
       const len = Math.hypot(ix, iy);
       ix /= len;
       iy /= len;
     }
 
+    if (p.eggLayTimer > 0) {
+      p.eggLayTimer = Math.max(0, p.eggLayTimer - dt);
+      const layProgress = 1 - p.eggLayTimer / Math.max(0.01, p.eggLayDuration);
+      if (layProgress >= 0.72 && !p.eggLaySpawned) {
+        p.eggLaySpawned = true;
+        this.spawnEggFromRearAbdomen(p.eggLayMode ?? 'drone');
+      }
+      if (p.eggLayTimer <= 0) {
+        p.eggLayMode = null;
+      }
+    }
+
+    p.isSprinting = isMoving && p.eggLayTimer <= 0 && (this.keysHeld.has('ShiftLeft') || this.keysHeld.has('ShiftRight'));
     const weatherMods = getWeatherModifiers(this.activeWeatherVisual, this.weatherIntensity);
-    const baseSpeed = (p.isBreathing ? 215 : 275) * matStats.moveSpeedMultiplier;
+    const sprintMult = p.isSprinting ? 1.38 : 1.0;
+    const baseSpeed = (p.isBreathing ? 210 : 275) * matStats.moveSpeedMultiplier * sprintMult;
     const netFactor = p.netSlowTimer > 0 ? 0.52 : 1.0;
-    const moveSpeed = baseSpeed * weatherMods.moveSpeedMultiplier * netFactor;
+    const layBraceFactor = p.eggLayTimer > 0 ? 0.35 : 1.0;
+    const moveSpeed = baseSpeed * weatherMods.moveSpeedMultiplier * netFactor * layBraceFactor;
+
     p.vx = lerp(p.vx, ix * moveSpeed, Math.min(1, dt * 14));
     p.vy = lerp(p.vy, iy * moveSpeed, Math.min(1, dt * 14));
 
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
+    const prevX = p.x;
+    const prevY = p.y;
+    const prevGround = getTerrainHeight2D(prevX, prevY, this.seed);
 
-    // Obstacle & Sanctuary ridge wall collision resolution
+    let nextX = p.x + p.vx * dt;
+    let nextY = p.y + p.vy * dt;
+    const stepDist = Math.hypot(nextX - prevX, nextY - prevY);
+    const nextGround = getTerrainHeight2D(nextX, nextY, this.seed);
+    const upSlope = stepDist > 0.05 ? (nextGround - prevGround) / stepDist : 0;
+
+    // Steep rocky cliff climbing requires Shift (Sprint/Climb) or airborne jump!
+    if (upSlope > 0.48 && !p.isSprinting && p.elev <= 4) {
+      nextX = prevX;
+      nextY = prevY;
+      p.vx *= 0.25;
+      p.vy *= 0.25;
+      p.isClimbing = false;
+    } else {
+      p.isClimbing = p.isSprinting && upSlope > 0.32;
+    }
+
+    p.x = nextX;
+    p.y = nextY;
+
+    // Vertical Jump & Gravity physics
+    if (this.justPressed.has('Space')) {
+      if (matStats.leapUnlocked && p.leapCooldown <= 0 && (p.isSprinting || isMoving) && this.keysHeld.has('ShiftLeft')) {
+        this.tryPerformLeap();
+      } else if (p.onGround) {
+        p.velZ = 190;
+        p.onGround = false;
+        p.elev = Math.max(p.elev, 1);
+      }
+    }
+
+    if (!p.onGround || p.elev > 0) {
+      p.velZ -= 490 * dt;
+      p.elev += p.velZ * dt;
+      if (p.elev <= 0) {
+        p.elev = 0;
+        p.velZ = 0;
+        p.onGround = true;
+      }
+    }
+
+    // Obstacle & Nest wall collision resolution
     for (const chunk of this.activeChunks) {
       for (const prop of chunk.props) {
         if (!prop.solid) continue;
@@ -1423,31 +1913,26 @@ export class GameEngine {
     p.gaitPhase += (speed * dt) / 14;
     p.tailPhase += dt * (2.6 + speed * 0.018);
 
-    // Emit subtle footstep acoustic ripples unless Stalker-Arachnid silent movement is unlocked
-    if (speed > 80 && !matStats.silentMovement) {
+    // Emit acoustic ripples on footsteps (louder when sprinting, silent if Stalker-Arachnid)
+    if (speed > 80 && p.onGround && !matStats.silentMovement) {
       this.stepRippleTimer -= dt;
       if (this.stepRippleTimer <= 0) {
-        this.stepRippleTimer = 0.42;
-        this.emitAcousticRipple(p.x, p.y, 125 * matStats.noiseMultiplier, 32, 'rgba(148, 163, 184, 0.55)');
+        this.stepRippleTimer = p.isSprinting ? 0.28 : 0.44;
+        const rad = (p.isSprinting ? 185 : 120) * matStats.noiseMultiplier;
+        const loud = p.isSprinting ? 52 : 30;
+        this.emitAcousticRipple(p.x, p.y, rad, loud, p.isSprinting ? '#cbd5e1' : '#94a3b8');
       }
     }
 
-    // Smooth body turn & head aim
     if (isMoving) {
       const moveAngle = Math.atan2(iy, ix);
       p.bodyAngle = lerpAngle(p.bodyAngle, moveAngle, Math.min(1, dt * 10));
-      if (!this.hasPointerMoved) {
-        this.aimWorldX = p.x + Math.cos(moveAngle) * 140;
-        this.aimWorldY = p.y + Math.sin(moveAngle) * 140;
-      }
+    } else {
+      p.bodyAngle = lerpAngle(p.bodyAngle, p.angle, Math.min(1, dt * 6));
     }
-    const aimAngle = Math.atan2(this.aimWorldY - p.y, this.aimWorldX - p.x);
-    p.angle = lerpAngle(p.angle, aimAngle, Math.min(1, dt * 18));
 
-    // Thermal Breath intent (suppressed while placing nest)
-    const wantBreath =
-      !this.nestBuildMode &&
-      (this.mouseRightHeld || this.keysHeld.has('ShiftLeft') || this.keysHeld.has('ShiftRight'));
+    // Thermal Breath (RMB or KeyT backup)
+    const wantBreath = !this.nestBuildMode && (this.mouseRightHeld || this.keysHeld.has('KeyT'));
     const canStartBreath = p.thermal > 8;
     p.isBreathing = wantBreath && (p.isBreathing ? p.thermal > 0.5 : canStartBreath);
 
@@ -1475,7 +1960,7 @@ export class GameEngine {
       this.lastDamageSource = 'Starvation';
     }
 
-    // B = Toggle Nest Scouting Preview / Confirm Placement; Enter confirms when active
+    // B = Toggle Nest Scouting Ring / Confirm Placement
     if (this.justPressed.has('KeyB')) {
       if (this.nestBuildMode) {
         this.confirmNestPlacement();
@@ -1486,27 +1971,18 @@ export class GameEngine {
       this.confirmNestPlacement();
     }
 
-    // Glacier Leap (Q, or Space while moving & Leap ready)
+    // Glacier Leap (Q)
     if (this.justPressed.has('KeyQ')) {
       this.tryPerformLeap();
-    } else if (
-      this.justPressed.has('Space') &&
-      matStats.leapUnlocked &&
-      p.leapCooldown <= 0 &&
-      isMoving
-    ) {
-      this.tryPerformLeap();
-    } else if (this.justPressed.has('Space') && !this.nestBuildMode) {
-      this.mouseLeftBuffered = 0.12;
     }
 
-    // Claw / Bite Melee Slash (Left click or Space)
+    // Claw Slash (Left Click)
     if (!this.nestBuildMode && (this.mouseLeftBuffered > 0 || this.mouseLeftHeld) && p.slashCooldown <= 0) {
       this.mouseLeftBuffered = 0;
       this.performMeleeSlash();
     }
 
-    // Thermal Breath cone damage & scorch trail
+    // Thermal Breath cone damage & 3D jaw eruption
     if (p.isBreathing) {
       this.audio.playThermalPulse(this.time);
       this.emitThermalParticles(dt);
@@ -1520,19 +1996,16 @@ export class GameEngine {
       }
     }
 
-    // E = Standard Brood Egg, F = Eyeless Acoustic Drone Egg
     if (this.justPressed.has('KeyE')) {
-      this.tryLayBroodEgg('standard');
+      this.tryLayBroodEgg('drone');
     } else if (this.justPressed.has('KeyF')) {
       this.tryLayBroodEgg('drone');
     }
 
-    // R = Xenogorgon Acoustic Roar
     if (this.justPressed.has('KeyR')) {
       this.performRoar();
     }
 
-    // N = Deposit food to Nest Larder, H = Reinforce Nest with Wood
     if (this.justPressed.has('KeyN')) {
       this.depositToLarder();
     }
@@ -1555,8 +2028,6 @@ export class GameEngine {
     p.vx = Math.cos(leapAngle) * spd;
     p.vy = Math.sin(leapAngle) * spd;
     p.bodyAngle = leapAngle;
-    p.squashX = 1.24;
-    p.squashY = 0.82;
     this.audio.playLeap();
   }
 
@@ -1564,26 +2035,9 @@ export class GameEngine {
     const p = this.player;
     p.vx *= 0.3;
     p.vy *= 0.3;
-    p.squashX = 0.86;
-    p.squashY = 1.2;
     this.audio.playPounceLand();
     this.trauma = Math.min(1, this.trauma + 0.38);
-    this.emitAcousticRipple(p.x, p.y, 340, 82, 'rgba(103, 232, 249, 0.85)');
-
-    this.spawnParticle({
-      x: p.x,
-      y: p.y,
-      z: 2,
-      vx: 0,
-      vy: 0,
-      vz: 0,
-      size: LEAP_AOE_RADIUS * 0.85,
-      color: '#67e8f9',
-      alpha: 0.9,
-      maxLife: 0.35,
-      gravity: 0,
-      kind: 'ring',
-    });
+    this.emitAcousticRipple(p.x, p.y, 340, 82, '#67e8f9');
 
     const pounceDmg = Math.round(28 * matStats.leapDamageMultiplier);
     for (const en of this.enemies) {
@@ -1600,18 +2054,15 @@ export class GameEngine {
     const p = this.player;
     if (p.roarCooldown > 0) return;
     p.roarCooldown = ROAR_COOLDOWN;
-    p.squashX = 1.18;
-    p.squashY = 0.86;
     this.trauma = Math.min(1, this.trauma + 0.22);
     this.audio.playRoar();
 
     this.emitAcousticRipple(p.x, p.y, 560, 100, '#38bdf8', true, p.angle);
-    this.spawnFloatingText(p.x, p.y - 42, 'ROAR!', '#38bdf8', 1.25, '🔊', 'alert');
+    this.spawnFloatingText(p.x, p.y, 'ROAR!', '#38bdf8', 1.25, '🔊', 'alert');
 
     const summonX = p.x + Math.cos(p.angle) * 230;
     const summonY = p.y + Math.sin(p.angle) * 230;
 
-    // Summon all nearby Eyeless Acoustic Drones to swarm the roared direction
     for (const h of this.hatchlings) {
       if (h.variant !== 'drone') continue;
       if (Math.hypot(h.x - p.x, h.y - p.y) <= 680) {
@@ -1621,7 +2072,6 @@ export class GameEngine {
       }
     }
 
-    // Startle nearby enemies in roar cone
     for (const en of this.enemies) {
       if (en.aiState === 'ko') continue;
       if (isTargetInCone(p.x, p.y, p.angle, 210, 0.72, en.x, en.y, en.radius)) {
@@ -1639,73 +2089,38 @@ export class GameEngine {
     p.slashTimer = 0.18;
     p.slashDir = p.slashDir === 1 ? -1 : 1;
     p.slashAngle = p.angle;
-    p.squashX = 1.15;
-    p.squashY = 0.88;
+    this.slashAnimTimer = 0.18;
+    this.slashAnimDir = p.slashDir;
 
-    // Slight forward lunge
-    p.vx += Math.cos(p.angle) * 140;
-    p.vy += Math.sin(p.angle) * 140;
+    p.vx += Math.cos(p.angle) * 115;
+    p.vy += Math.sin(p.angle) * 115;
 
     const matStats = computeMatriarchStats(this.evolution, this.appearance);
     const slashRange = matStats.slashRangeTotal;
 
-    this.slashEffects.push({
-      x: p.x + Math.cos(p.angle) * 24,
-      y: p.y + Math.sin(p.angle) * 24,
-      angle: p.angle,
-      radius: slashRange,
-      life: 0.16,
-      maxLife: 0.16,
-      flip: p.slashDir,
-    });
-
     this.audio.playSlash();
     if (!matStats.silentMovement) {
-      this.emitAcousticRipple(p.x, p.y, 240 * matStats.noiseMultiplier, 68, 'rgba(103, 232, 249, 0.6)');
+      this.emitAcousticRipple(p.x, p.y, 240 * matStats.noiseMultiplier, 68, '#67e8f9');
     }
 
     let hitAny = false;
     let heavyHit = false;
 
-    // Check enemies in melee arc
     for (const en of this.enemies) {
       if (en.aiState === 'ko') continue;
-      if (
-        isTargetInCone(
-          p.x,
-          p.y,
-          p.angle,
-          slashRange,
-          SLASH_ARC_RAD * 0.5,
-          en.x,
-          en.y,
-          en.radius
-        )
-      ) {
+      if (isTargetInCone(p.x, p.y, p.angle, slashRange, SLASH_ARC_RAD * 0.5, en.x, en.y, en.radius)) {
         const dmg = Math.round((32 + matStats.slashDamageBonus) * (1 - en.armor * 0.55));
-        this.damageEnemy(en, dmg, p.angle, 320, false, 'claw');
+        this.damageEnemy(en, dmg, p.angle, 300, false, 'claw');
         hitAny = true;
         if (en.hp <= 0) heavyHit = true;
       }
     }
 
-    // Check destructible props in melee arc
     for (const chunk of this.activeChunks) {
       for (let i = chunk.props.length - 1; i >= 0; i--) {
         const prop = chunk.props[i];
         if (!prop.destructible) continue;
-        if (
-          isTargetInCone(
-            p.x,
-            p.y,
-            p.angle,
-            slashRange,
-            SLASH_ARC_RAD * 0.5,
-            prop.x,
-            prop.y,
-            prop.radius
-          )
-        ) {
+        if (isTargetInCone(p.x, p.y, p.angle, slashRange, SLASH_ARC_RAD * 0.5, prop.x, prop.y, prop.radius)) {
           const woodDmg = matStats.instantWoodDestruction
             ? prop.hp + 10
             : 24 + Math.round(matStats.slashDamageBonus * 0.5);
@@ -1717,7 +2132,7 @@ export class GameEngine {
 
     if (hitAny) {
       this.hitstopTimer = heavyHit ? 0.065 : 0.036;
-      this.trauma = Math.min(1, this.trauma + (heavyHit ? 0.45 : 0.24));
+      this.trauma = Math.min(1, this.trauma + (heavyHit ? 0.42 : 0.22));
     }
   }
 
@@ -1725,25 +2140,27 @@ export class GameEngine {
     const p = this.player;
     const matStats = computeMatriarchStats(this.evolution, this.appearance);
     const halfAngle = THERMAL_HALF_ANGLE * matStats.thermalConeMultiplier;
-    const count = Math.min(2, Math.max(1, Math.round(dt * 65)));
-    const ox = p.x + Math.cos(p.angle) * 28;
-    const oy = p.y + Math.sin(p.angle) * 28;
+    const count = Math.min(3, Math.max(1, Math.round(dt * 80)));
+    const ox = p.x + Math.cos(p.angle) * 20;
+    const oy = p.y + Math.sin(p.angle) * 20;
+    const oz = 24 + p.elev;
     for (let i = 0; i < count; i++) {
-      const a = p.angle + (Math.random() * 2 - 1) * halfAngle * 0.9;
+      const a = p.angle + (Math.random() * 2 - 1) * halfAngle * 0.85;
+      const pitchSpread = p.pitch + (Math.random() - 0.5) * 0.16;
       const spd = 290 + Math.random() * 210;
-      const isAcid = Math.random() < 0.38;
+      const isAcid = Math.random() < 0.36;
       this.spawnParticle({
         x: ox,
         y: oy,
-        z: 10,
-        vx: Math.cos(a) * spd,
-        vy: Math.sin(a) * spd,
-        vz: 15 + Math.random() * 25,
-        size: 4 + Math.random() * 5,
+        z: oz,
+        vx: Math.cos(a) * spd * Math.cos(pitchSpread),
+        vy: Math.sin(a) * spd * Math.cos(pitchSpread),
+        vz: Math.sin(pitchSpread) * spd * 0.7 + 14,
+        size: 5 + Math.random() * 5,
         color: isAcid ? '#a3e635' : Math.random() < 0.5 ? '#fb923c' : '#fde047',
-        alpha: 0.9,
-        maxLife: 0.34 + Math.random() * 0.18,
-        gravity: 30,
+        alpha: 0.95,
+        maxLife: 0.36 + Math.random() * 0.18,
+        gravity: 25,
         kind: 'circle',
       });
     }
@@ -1758,10 +2175,9 @@ export class GameEngine {
     const oy = p.y + Math.sin(p.angle) * 20;
 
     if (Math.random() < 0.35) {
-      this.emitAcousticRipple(ox, oy, 220, 52, 'rgba(251, 146, 60, 0.55)');
+      this.emitAcousticRipple(ox, oy, 220, 52, '#fb923c');
     }
 
-    // Leave glowing scorch/acid puddle along cone
     if (this.scorchDecals.length < 40 && Math.random() < Math.max(0.55, matStats.puddleChance)) {
       const dist = 95 + Math.random() * (range * 0.55);
       const a = p.angle + (Math.random() - 0.5) * halfAngle;
@@ -1807,37 +2223,66 @@ export class GameEngine {
 
   private tryLayBroodEgg(mode: 'standard' | 'drone'): void {
     const p = this.player;
+    if (p.eggLayTimer > 0) return;
     const broodStats = computeBroodStats(this.evolution);
     const cost = mode === 'drone' ? DRONE_EGG_HUNGER_COST : EGG_HUNGER_COST;
-    if (
-      !canLayBroodEgg(
-        p.hunger,
-        this.eggs.length,
-        this.hatchlings.length,
-        p.eggCooldown,
-        broodStats.maxBrood,
-        cost
-      )
-    ) {
+    if (!canLayBroodEgg(p.hunger, this.eggs.length, this.hatchlings.length, p.eggCooldown, broodStats.maxBrood, cost)) {
       if (this.eggs.length + this.hatchlings.length >= broodStats.maxBrood) {
-        this.spawnFloatingText(p.x, p.y - 34, 'Brood Full', '#7dd3fc', 0.9);
+        this.spawnFloatingText(p.x, p.y, 'Brood Full', '#7dd3fc', 0.9);
       } else if (p.hunger < cost + 4) {
-        this.spawnFloatingText(p.x, p.y - 34, 'Need Hunger', '#fbbf24', 0.9);
+        this.spawnFloatingText(p.x, p.y, 'Need Hunger', '#fbbf24', 0.9);
       }
       return;
     }
 
+    // Begin 1.2-second rear-abdomen crouch-and-arch egg-laying animation
     p.hunger = clamp(p.hunger - cost, 0, p.maxHunger);
-    p.eggCooldown = 0.65;
-    p.squashX = 0.86;
-    p.squashY = 1.18;
+    p.eggCooldown = EGG_LAY_DURATION + 0.45;
+    p.eggLayDuration = EGG_LAY_DURATION;
+    p.eggLayTimer = EGG_LAY_DURATION;
+    p.eggLayMode = mode;
+    p.eggLaySpawned = false;
+    this.audio.playEggBrace();
+    this.emitHud();
+  }
+
+  private spawnEggFromRearAbdomen(mode: 'standard' | 'drone'): void {
+    const p = this.player;
+    const broodStats = computeBroodStats(this.evolution);
+    const matStats = computeMatriarchStats(this.evolution, this.appearance);
+
+    // Ensure rig transforms reflect the exact crouch-and-arch rear abdomen eggSocket pose
+    const pxM = p.x * WORLD_SCALE;
+    const pzM = p.y * WORLD_SCALE;
+    const pGroundM = this.raycastTerrainHeightMeters(pxM, pzM);
+    this.thirdPersonRig.root.position.set(pxM, pGroundM + p.elev * WORLD_SCALE, pzM);
+    this.thirdPersonRig.root.rotation.y = -p.bodyAngle;
+    this.thirdPersonRig.root.updateMatrixWorld(true);
+    this.thirdPersonRig.eggSocket.getWorldPosition(_eggSocketWorld);
+
+    const socketX = _eggSocketWorld.x / WORLD_SCALE;
+    const socketY = _eggSocketWorld.z / WORLD_SCALE;
+    const fwdDot = (socketX - p.x) * Math.cos(p.bodyAngle) + (socketY - p.y) * Math.sin(p.bodyAngle);
+    const fallbackRear = computeRearAbdomenEggPosition(
+      p.x,
+      p.y,
+      p.bodyAngle,
+      this.appearance.torsoLength,
+      this.appearance.abdomenPosture,
+      matStats.scaleMultiplier,
+      0
+    );
+    const baseEx = Number.isFinite(socketX) && fwdDot < -4 ? socketX : fallbackRear.x;
+    const baseEy = Number.isFinite(socketY) && fwdDot < -4 ? socketY : fallbackRear.y;
+    const rightX = -Math.sin(p.bodyAngle);
+    const rightY = Math.cos(p.bodyAngle);
 
     const eggCountToLay = mode === 'drone' && broodStats.doubleDroneEggs ? 2 : 1;
     for (let k = 0; k < eggCountToLay; k++) {
       if (k > 0 && this.eggs.length + this.hatchlings.length >= broodStats.maxBrood) break;
-      const spread = k === 0 ? 0 : 26;
-      const ex = p.x - Math.cos(p.bodyAngle) * 28 + Math.cos(p.bodyAngle + 1.57) * spread;
-      const ey = p.y - Math.sin(p.bodyAngle) * 28 + Math.sin(p.bodyAngle + 1.57) * spread;
+      const spread = k === 0 ? 0 : 24;
+      const ex = baseEx + rightX * spread;
+      const ey = baseEy + rightY * spread;
       const variant: BroodEgg['variant'] =
         mode === 'drone'
           ? 'drone'
@@ -1856,20 +2301,20 @@ export class GameEngine {
         variant,
       });
 
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 10; i++) {
         const a = Math.random() * Math.PI * 2;
-        const spd = 45 + Math.random() * 65;
+        const spd = 42 + Math.random() * 62;
         this.spawnParticle({
           x: ex,
           y: ey,
           z: 6,
           vx: Math.cos(a) * spd,
           vy: Math.sin(a) * spd,
-          vz: 40,
-          size: 3.5,
+          vz: 38,
+          size: 3.8,
           color: variant === 'drone' ? '#cffafe' : '#67e8f9',
-          alpha: 0.9,
-          maxLife: 0.4,
+          alpha: 0.92,
+          maxLife: 0.45,
           gravity: 110,
           kind: 'circle',
         });
@@ -1919,48 +2364,15 @@ export class GameEngine {
         this.audio.playHatch();
         this.spawnFloatingText(
           egg.x,
-          egg.y - 22,
+          egg.y,
           variant === 'drone' ? 'Drone Hatched!' : variant === 'spitter' ? 'Spitter Hatched!' : 'Hatched!',
           variant === 'drone' ? '#cffafe' : '#67e8f9',
           1.0
         );
-        this.spawnParticle({
-          x: egg.x,
-          y: egg.y,
-          z: 2,
-          vx: 0,
-          vy: 0,
-          vz: 0,
-          size: 26,
-          color: '#67e8f9',
-          alpha: 0.9,
-          maxLife: 0.35,
-          gravity: 0,
-          kind: 'ring',
-        });
-        for (let k = 0; k < 12; k++) {
-          const a = Math.random() * Math.PI * 2;
-          const spd = 70 + Math.random() * 110;
-          this.spawnParticle({
-            x: egg.x,
-            y: egg.y,
-            z: 8,
-            vx: Math.cos(a) * spd,
-            vy: Math.sin(a) * spd,
-            vz: 80 + Math.random() * 60,
-            size: 4,
-            color: k % 2 === 0 ? '#a5f3fc' : '#a3e635',
-            alpha: 1,
-            maxLife: 0.45,
-            gravity: 210,
-            kind: 'splinter',
-          });
-        }
         this.emitHud();
       }
     }
 
-    // Update Hatchlings & Eyeless Acoustic Drones AI
     for (let i = this.hatchlings.length - 1; i >= 0; i--) {
       const h = this.hatchlings[i];
       h.life -= dt;
@@ -1969,19 +2381,17 @@ export class GameEngine {
       h.hitFlash = Math.max(0, h.hitFlash - dt);
       h.soundTargetTimer = Math.max(0, h.soundTargetTimer - dt);
 
-      // Heal inside Player Nest
       if (n && Math.hypot(h.x - n.x, h.y - n.y) <= n.radius) {
         h.hp = clamp(h.hp + 8 * dt, 0, h.maxHp);
       }
 
-      // Eyeless Drone maturation after 4.0s
       if (h.variant === 'drone' && !h.matured) {
         h.matureAge += dt;
         if (h.matureAge >= 4.0) {
           h.matured = true;
           h.maxHp = Math.round(h.maxHp * 1.25);
           h.hp = h.maxHp;
-          this.spawnFloatingText(h.x, h.y - 20, 'Drone Matured!', '#a5f3fc', 0.95);
+          this.spawnFloatingText(h.x, h.y, 'Drone Matured!', '#a5f3fc', 0.95);
         }
       }
 
@@ -1997,7 +2407,6 @@ export class GameEngine {
       let targetEnemy: Enemy | null = null;
 
       if (h.variant === 'drone') {
-        // Eyeless Acoustic Hunter Drone: hunts purely by AcousticRipples & close-range vibrations
         if (h.matured) {
           let bestRipple: AcousticRipple | null = null;
           let bestLoudness = 0;
@@ -2018,7 +2427,6 @@ export class GameEngine {
             h.soundTargetTimer = 2.6;
           }
 
-          // Close-range acoustic vibration detection of active enemies near sound target or drone
           let bestD2 = 190 * 190;
           for (const en of this.enemies) {
             if (en.aiState === 'ko') continue;
@@ -2040,7 +2448,6 @@ export class GameEngine {
           }
         }
       } else {
-        // Standard Skirmisher & Mini Spitter AI
         let bestDist = 420 * 420;
         for (const en of this.enemies) {
           if (en.aiState === 'ko') continue;
@@ -2061,7 +2468,6 @@ export class GameEngine {
       const dy = ty - h.y;
       const d = Math.hypot(dx, dy);
 
-      // Spitter ranged projectile
       if (h.variant === 'spitter' && targetEnemy && d <= 260 && d >= 95 && h.spitCooldown <= 0) {
         h.spitCooldown = 1.25;
         const shotA = Math.atan2(targetEnemy.y - h.y, targetEnemy.x - h.x);
@@ -2093,7 +2499,6 @@ export class GameEngine {
       h.y += h.vy * dt;
       h.gaitPhase += (Math.hypot(h.vx, h.vy) * dt) / 9;
 
-      // Collide hatchlings/drones with nest perimeter walls (can traverse burrow mouth freely)
       if (n) {
         for (const w of n.walls) {
           const res = resolveCircleObstaclePush(h.x, h.y, h.radius, w.x, w.y, w.radius);
@@ -2104,26 +2509,11 @@ export class GameEngine {
         }
       }
 
-      // Bite attack on target enemy
       const biteDmg = h.variant === 'drone' ? broodStats.droneDamage : broodStats.damage;
       if (targetEnemy && d <= h.radius + targetEnemy.radius + 14 && h.attackCooldown <= 0) {
         h.attackCooldown = broodStats.attackCooldown;
         const biteAngle = Math.atan2(targetEnemy.y - h.y, targetEnemy.x - h.x);
         this.damageEnemy(targetEnemy, biteDmg, biteAngle, 95, true, 'brood');
-        this.spawnParticle({
-          x: (h.x + targetEnemy.x) * 0.5,
-          y: (h.y + targetEnemy.y) * 0.5,
-          z: 8,
-          vx: 0,
-          vy: 0,
-          vz: 0,
-          size: 16,
-          color: h.variant === 'drone' ? '#cffafe' : '#67e8f9',
-          alpha: 0.9,
-          maxLife: 0.2,
-          gravity: 0,
-          kind: 'ring',
-        });
       }
     }
   }
@@ -2140,34 +2530,27 @@ export class GameEngine {
       if (!fromThermal) {
         this.audio.playSplinter();
       }
-      this.emitAcousticRipple(
-        prop.x,
-        prop.y,
-        340,
-        84,
-        fromThermal ? 'rgba(251, 146, 60, 0.65)' : 'rgba(134, 239, 172, 0.68)'
-      );
+      this.emitAcousticRipple(prop.x, prop.y, 340, 84, fromThermal ? '#fb923c' : '#86efac');
 
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < 7; i++) {
         const a = Math.random() * Math.PI * 2;
         const spd = 45 + Math.random() * 90;
         this.spawnParticle({
           x: prop.x + (Math.random() - 0.5) * prop.radius,
           y: prop.y + (Math.random() - 0.5) * prop.radius,
-          z: 24 + Math.random() * 14,
+          z: 36 + Math.random() * 26,
           vx: Math.cos(a) * spd,
           vy: Math.sin(a) * spd,
-          vz: 20 + Math.random() * 30,
+          vz: 24 + Math.random() * 34,
           size: 4 + Math.random() * 2.5,
-          color: fromThermal ? (i % 2 === 0 ? '#fb923c' : '#fde047') : i % 2 === 0 ? '#4ade80' : '#86efac',
+          color: fromThermal ? (i % 2 === 0 ? '#fb923c' : '#fde047') : i % 2 === 0 ? '#4ade80' : '#92400e',
           alpha: 0.9,
           maxLife: 0.75,
           gravity: 55,
-          kind: 'leaf',
+          kind: i % 2 === 0 ? 'leaf' : 'splinter',
         });
       }
 
-      // Chopping living trees occasionally shakes loose bonus fruit or grubs
       if (!fromThermal && prop.hp > 0 && Math.random() < 0.22) {
         const dropA = Math.random() * Math.PI * 2;
         const dropD = prop.radius + 16;
@@ -2194,24 +2577,14 @@ export class GameEngine {
         prop.destructible = false;
         prop.burningTimer = 0;
         prop.charred = fromThermal;
+        prop.fallProgress = 0;
+        prop.fallAngle = this.player.angle + (Math.random() - 0.5) * 0.6;
 
         this.score += 20;
         this.biomass += 4;
         this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
-        this.emitAcousticRipple(
-          prop.x,
-          prop.y,
-          410,
-          92,
-          fromThermal ? 'rgba(249, 115, 22, 0.72)' : 'rgba(134, 239, 172, 0.78)'
-        );
-        this.spawnFloatingText(
-          prop.x,
-          prop.y - 24,
-          fromThermal ? 'Charred Stump' : '+2 Wood!',
-          fromThermal ? '#fb923c' : '#fde68a',
-          1.0
-        );
+        this.emitAcousticRipple(prop.x, prop.y, 410, 92, fromThermal ? '#f97316' : '#86efac');
+        this.spawnFloatingText(prop.x, prop.y, fromThermal ? 'Charred Stump' : '+2 Wood!', fromThermal ? '#fb923c' : '#fde68a', 1.0);
 
         for (let i = 0; i < 12; i++) {
           const a = Math.random() * Math.PI * 2;
@@ -2219,7 +2592,7 @@ export class GameEngine {
           this.spawnParticle({
             x: prop.x,
             y: prop.y,
-            z: 16,
+            z: 22,
             vx: Math.cos(a) * spd,
             vy: Math.sin(a) * spd,
             vz: 80 + Math.random() * 70,
@@ -2274,7 +2647,7 @@ export class GameEngine {
     }
 
     this.audio.playSplinter();
-    this.emitAcousticRipple(prop.x, prop.y, 280, 74, 'rgba(251, 191, 36, 0.58)');
+    this.emitAcousticRipple(prop.x, prop.y, 280, 74, '#fbbf24');
 
     for (let i = 0; i < 6; i++) {
       const a = Math.random() * Math.PI * 2;
@@ -2282,7 +2655,7 @@ export class GameEngine {
       this.spawnParticle({
         x: prop.x,
         y: prop.y,
-        z: 10,
+        z: 14,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
         vz: 70 + Math.random() * 70,
@@ -2304,25 +2677,7 @@ export class GameEngine {
       this.biomass += bio;
       this.alertLevel = clamp(this.alertLevel + (isOutpost ? 16 : 4), 0, 100);
       this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
-      this.spawnFloatingText(prop.x, prop.y - 16, `+${pts} · +${bio} Bio`, '#fbbf24', 0.95);
-      for (let i = 0; i < 14; i++) {
-        const a = Math.random() * Math.PI * 2;
-        const spd = 80 + Math.random() * 150;
-        this.spawnParticle({
-          x: prop.x,
-          y: prop.y,
-          z: 12,
-          vx: Math.cos(a) * spd,
-          vy: Math.sin(a) * spd,
-          vz: 90 + Math.random() * 90,
-          size: 5 + Math.random() * 4,
-          color: i % 3 === 0 ? '#fde68a' : '#92400e',
-          alpha: 1,
-          maxLife: 0.55,
-          gravity: 260,
-          kind: 'splinter',
-        });
-      }
+      this.spawnFloatingText(prop.x, prop.y, `+${pts} · +${bio} Bio`, '#fbbf24', 0.95);
       if (isOutpost || Math.random() < 0.65) {
         chunk.pickups.push({
           id: this.nextEntityId++,
@@ -2381,13 +2736,14 @@ export class GameEngine {
               : '#fef08a';
 
     this.spawnFloatingText(
-      en.x + (Math.random() - 0.5) * 18,
-      en.y - en.radius - 8,
+      en.x + (Math.random() - 0.5) * 16,
+      en.y + (Math.random() - 0.5) * 16,
       `-${dmg}`,
       color,
-      dmg >= 25 ? 1.18 : 0.96,
+      dmg >= 25 ? 1.2 : 0.98,
       icon,
-      source
+      source,
+      en.radius * 2.1
     );
 
     for (let i = 0; i < (quiet ? 4 : 9); i++) {
@@ -2396,7 +2752,7 @@ export class GameEngine {
       this.spawnParticle({
         x: en.x,
         y: en.y,
-        z: 10,
+        z: 18,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
         vz: 40 + Math.random() * 60,
@@ -2423,26 +2779,8 @@ export class GameEngine {
       this.bestiary = recordFaunaKill(this.bestiary, en.kind, this.elapsedSec);
       this.saveBestiary(this.bestiary);
       this.callbacks.onBestiaryChange?.(this.bestiary);
-      const pts =
-        en.kind === 'boss'
-          ? 400
-          : en.kind === 'hunter'
-            ? 140
-            : en.kind === 'brute'
-              ? 120
-              : en.kind === 'spitter'
-                ? 75
-                : 50;
-      const killBio =
-        en.kind === 'boss'
-          ? 35
-          : en.kind === 'hunter'
-            ? 14
-            : en.kind === 'brute'
-              ? 10
-              : en.kind === 'spitter'
-                ? 6
-                : 4;
+      const pts = en.kind === 'boss' ? 400 : en.kind === 'hunter' ? 140 : en.kind === 'brute' ? 120 : en.kind === 'spitter' ? 75 : 50;
+      const killBio = en.kind === 'boss' ? 35 : en.kind === 'hunter' ? 14 : en.kind === 'brute' ? 10 : en.kind === 'spitter' ? 6 : 4;
       this.score += pts;
       this.biomass += killBio;
       this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
@@ -2450,7 +2788,7 @@ export class GameEngine {
         this.bestScore = this.score;
         this.saveBestScore(this.bestScore);
       }
-      this.spawnFloatingText(en.x, en.y - 26, `+${pts} · +${killBio} Bio`, '#34d399', 1.15);
+      this.spawnFloatingText(en.x, en.y, `+${pts} · +${killBio} Bio`, '#34d399', 1.15, undefined, undefined, en.radius * 2.4);
 
       const pcx = Math.floor(en.x / CHUNK_SIZE);
       const pcy = Math.floor(en.y / CHUNK_SIZE);
@@ -2515,15 +2853,12 @@ export class GameEngine {
     p.hitFlash = 0.12;
     p.vx += Math.cos(knockAngle) * knockForce;
     p.vy += Math.sin(knockAngle) * knockForce;
-    p.squashX = 0.84;
-    p.squashY = 1.2;
     this.trauma = Math.min(1, this.trauma + 0.52);
     this.hitstopTimer = 0.045;
     this.lastDamageSource = sourceName;
     this.audio.playPlayerHurt();
-    this.spawnFloatingText(p.x, p.y - 30, `-${Math.round(amount)}`, '#f87171', 1.15);
+    this.spawnFloatingText(p.x + Math.cos(p.angle) * 35, p.y + Math.sin(p.angle) * 35, `-${Math.round(amount)}`, '#f87171', 1.15);
 
-    // Spiked Carapace melee reflection
     if (attacker && attacker.aiState !== 'ko') {
       const matStats = computeMatriarchStats(this.evolution, this.appearance);
       if (matStats.reflectRatio > 0) {
@@ -2575,7 +2910,6 @@ export class GameEngine {
 
       en.disengageCooldown = Math.max(0, en.disengageCooldown - dt);
 
-      // Burn DoT from Thermal Breath / Burning Trees
       if (en.burnTimer > 0) {
         en.burnTimer -= dt;
         en.burnTickTimer -= dt;
@@ -2586,7 +2920,6 @@ export class GameEngine {
         }
       }
 
-      // Frost Stun from Glacier Leap / Roar
       if (en.stunTimer > 0) {
         en.stunTimer -= dt;
         en.vx *= 0.84;
@@ -2596,24 +2929,19 @@ export class GameEngine {
         continue;
       }
 
-      // Check ground modifiers under enemy (ice_patch slides, acid_pool slows)
       let onIce = false;
       let inAcid = false;
       for (const chunk of this.activeChunks) {
         for (const prop of chunk.props) {
           if (prop.kind === 'ice_patch' && Math.hypot(en.x - prop.x, en.y - prop.y) <= prop.radius) {
             onIce = true;
-          } else if (
-            prop.kind === 'acid_pool' &&
-            Math.hypot(en.x - prop.x, en.y - prop.y) <= prop.radius
-          ) {
+          } else if (prop.kind === 'acid_pool' && Math.hypot(en.x - prop.x, en.y - prop.y) <= prop.radius) {
             inAcid = true;
           }
         }
       }
       const speedMod = inAcid ? 0.55 : 1.0;
 
-      // Encounter-Only AI: IDLE / PATROL around spawn camp until player enters sight/hearing radius or attacks
       if (en.aggroState === 'idle' || en.aggroState === 'patrol') {
         en.hasToken = false;
         en.stateTimer -= dt;
@@ -2648,11 +2976,7 @@ export class GameEngine {
             en.vx = lerp(en.vx, Math.cos(pa) * en.speed * 0.48 * speedMod, Math.min(1, dt * 6));
             en.vy = lerp(en.vy, Math.sin(pa) * en.speed * 0.48 * speedMod, Math.min(1, dt * 6));
             if (en.kind === 'hunter') {
-              en.spotlightAngle = lerpAngle(
-                en.spotlightAngle ?? pa,
-                pa + Math.sin(this.time * 1.8 + en.id) * 0.4,
-                Math.min(1, dt * 5)
-              );
+              en.spotlightAngle = lerpAngle(en.spotlightAngle ?? pa, pa + Math.sin(this.time * 1.8 + en.id) * 0.4, Math.min(1, dt * 5));
             }
           }
         }
@@ -2662,7 +2986,6 @@ export class GameEngine {
         en.gaitPhase += (Math.hypot(en.vx, en.vy) * dt) / 12;
         this.pushEnemyOutOfObstacles(en);
 
-        // Encounter Aggro Check (Sight / Hunter Spotlight / Loud Acoustic Ripple)
         if (en.disengageCooldown <= 0) {
           let sightRadius = en.aggroSightRadius * (matStats.silentMovement ? 0.75 : 1.0);
           if (inStealthNest) sightRadius *= 0.32;
@@ -2670,16 +2993,7 @@ export class GameEngine {
 
           let spotted = distToPlayer <= sightRadius;
           if (!spotted && en.kind === 'hunter' && !inStealthNest) {
-            spotted = isTargetInCone(
-              en.x,
-              en.y,
-              en.spotlightAngle ?? en.angle,
-              en.aggroSightRadius + 85,
-              0.42,
-              p.x,
-              p.y,
-              p.radius
-            );
+            spotted = isTargetInCone(en.x, en.y, en.spotlightAngle ?? en.angle, en.aggroSightRadius + 85, 0.42, p.x, p.y, p.radius);
           }
           if (!spotted && en.kind !== 'vine' && !inStealthNest) {
             for (const rp of this.acousticRipples) {
@@ -2700,7 +3014,6 @@ export class GameEngine {
         continue;
       }
 
-      // RETURNING TO CAMP: after 3s outside territory leash
       if (en.aggroState === 'returning') {
         en.hasToken = false;
         const hdx = en.homeX - en.x;
@@ -2724,7 +3037,6 @@ export class GameEngine {
         continue;
       }
 
-      // COMBAT STATE: Check 3-second territory leash distance
       const distPlayerFromCamp = Math.hypot(p.x - en.homeX, p.y - en.homeY);
       const hiddenInNest = (inStealthNest || inDefenseNest) && (n?.scentAlertOutside ?? 0) <= 0;
       if (distPlayerFromCamp > en.territoryRadius || hiddenInNest) {
@@ -2735,7 +3047,7 @@ export class GameEngine {
           en.leashTimer = 0;
           en.disengageCooldown = 1.5;
           en.aiState = en.kind === 'spitter' || en.kind === 'hunter' ? 'kite' : 'approach';
-          this.spawnFloatingText(en.x, en.y - en.radius - 10, 'Disengaged', '#94a3b8', 0.85);
+          this.spawnFloatingText(en.x, en.y, 'Disengaged', '#94a3b8', 0.85);
           continue;
         }
       } else {
@@ -2759,7 +3071,7 @@ export class GameEngine {
             en.aiState = 'recover';
             en.stateTimer = 2.2;
             en.hasToken = false;
-            this.emitAcousticRipple(en.x, en.y, 200, 52, 'rgba(244, 63, 94, 0.5)');
+            this.emitAcousticRipple(en.x, en.y, 200, 52, '#f43f5e');
             for (let t = 0; t < 4; t++) {
               const a = angleToPlayer + (t - 1.5) * 0.42;
               this.projectiles.push({
@@ -2820,7 +3132,7 @@ export class GameEngine {
             en.angle = lungeA;
             en.vx = Math.cos(lungeA) * 520;
             en.vy = Math.sin(lungeA) * 520;
-            this.emitAcousticRipple(en.x, en.y, 190, 58, 'rgba(251, 191, 36, 0.5)');
+            this.emitAcousticRipple(en.x, en.y, 190, 58, '#fbbf24');
           }
         } else if (en.aiState === 'lunge') {
           if (distToPlayer <= p.radius + en.radius + 6) {
@@ -2864,21 +3176,7 @@ export class GameEngine {
             en.stateTimer = 1.3;
             en.hasToken = false;
             this.trauma = Math.min(1, this.trauma + 0.25);
-            this.emitAcousticRipple(en.telegraphX, en.telegraphY, 320, 80, 'rgba(248, 113, 113, 0.6)');
-            this.spawnParticle({
-              x: en.telegraphX,
-              y: en.telegraphY,
-              z: 2,
-              vx: 0,
-              vy: 0,
-              vz: 0,
-              size: 56,
-              color: '#f87171',
-              alpha: 0.85,
-              maxLife: 0.3,
-              gravity: 0,
-              kind: 'ring',
-            });
+            this.emitAcousticRipple(en.telegraphX, en.telegraphY, 320, 80, '#f87171');
             if (Math.hypot(p.x - en.telegraphX, p.y - en.telegraphY) <= 62 + p.radius) {
               this.damagePlayer(en.damage, 'Ironclad Brute', angleToPlayer, 360, en);
             }
@@ -2946,7 +3244,6 @@ export class GameEngine {
           en.stateTimer = 1.2;
         }
       } else if (en.kind === 'hunter') {
-        // Expedition Tracker: sweeps spotlight, fires tranquilizer darts and capture nets
         en.spotlightAngle = lerpAngle(en.spotlightAngle ?? en.angle, angleToPlayer + Math.sin(this.time * 2.1 + en.id) * 0.25, Math.min(1, dt * 6));
         if (en.aiState === 'kite' || en.aiState === 'approach') {
           en.angle = lerpAngle(en.angle, angleToPlayer, Math.min(1, dt * 8));
@@ -2981,7 +3278,7 @@ export class GameEngine {
             en.hasToken = false;
             const shotA = Math.atan2(en.telegraphY - en.y, en.telegraphX - en.x);
             const useNet = Math.random() < 0.38;
-            this.emitAcousticRipple(en.x, en.y, 260, 72, 'rgba(251, 191, 36, 0.6)');
+            this.emitAcousticRipple(en.x, en.y, 260, 72, '#fbbf24');
             this.projectiles.push({
               id: this.nextEntityId++,
               x: en.x + Math.cos(shotA) * 18,
@@ -3001,7 +3298,6 @@ export class GameEngine {
           en.stateTimer = 1.1;
         }
       } else if (en.kind === 'boss') {
-        // Apex Dreadgorgon Boss: Heavy slam + radial mortar barrage
         if (en.aiState === 'approach') {
           en.angle = lerpAngle(en.angle, angleToPlayer, Math.min(1, dt * 4));
           en.vx = lerp(en.vx, Math.cos(angleToPlayer) * en.speed * speedMod, Math.min(1, dt * 4.5));
@@ -3026,21 +3322,7 @@ export class GameEngine {
             en.aiState = 'recover';
             en.stateTimer = 1.2;
             this.trauma = Math.min(1, this.trauma + 0.45);
-            this.emitAcousticRipple(en.telegraphX, en.telegraphY, 420, 92, 'rgba(249, 115, 22, 0.7)');
-            this.spawnParticle({
-              x: en.telegraphX,
-              y: en.telegraphY,
-              z: 4,
-              vx: 0,
-              vy: 0,
-              vz: 0,
-              size: 88,
-              color: '#f97316',
-              alpha: 0.9,
-              maxLife: 0.35,
-              gravity: 0,
-              kind: 'ring',
-            });
+            this.emitAcousticRipple(en.telegraphX, en.telegraphY, 420, 92, '#f97316');
             if (Math.hypot(p.x - en.telegraphX, p.y - en.telegraphY) <= 88 + p.radius) {
               this.damagePlayer(en.damage, 'Apex Dreadgorgon', angleToPlayer, 420, en);
             }
@@ -3051,7 +3333,7 @@ export class GameEngine {
           if (en.stateTimer <= 0) {
             en.aiState = 'recover';
             en.stateTimer = 1.6;
-            this.emitAcousticRipple(en.x, en.y, 400, 90, 'rgba(249, 115, 22, 0.65)');
+            this.emitAcousticRipple(en.x, en.y, 400, 90, '#f97316');
             for (let m = 0; m < 8; m++) {
               const a = (m / 8) * Math.PI * 2 + angleToPlayer;
               this.projectiles.push({
@@ -3104,7 +3386,6 @@ export class GameEngine {
       }
     }
     if (n.suitability === 'defense') {
-      // Unpathable ledge across rocky ridge entrance blocks ground enemies
       const gateX = n.x + Math.cos(n.entranceAngle) * (n.radius + 14);
       const gateY = n.y + Math.sin(n.entranceAngle) * (n.radius + 14);
       const gateRes = resolveCircleObstaclePush(en.x, en.y, en.radius, gateX, gateY, 42);
@@ -3139,7 +3420,6 @@ export class GameEngine {
       }
 
       if (!pr.fromEnemy) {
-        // Player brood spitter projectile hitting enemies
         let hitEnemy = false;
         for (const en of this.enemies) {
           if (en.aiState === 'ko') continue;
@@ -3153,7 +3433,7 @@ export class GameEngine {
           this.projectiles.splice(i, 1);
           continue;
         }
-      } else if (Math.hypot(pr.x - p.x, pr.y - p.y) <= pr.radius + p.radius) {
+      } else if (Math.hypot(pr.x - p.x, pr.y - p.y) <= pr.radius + p.radius && p.elev < 28) {
         const srcName =
           pr.kind === 'mortar'
             ? 'Apex Dreadgorgon'
@@ -3165,7 +3445,7 @@ export class GameEngine {
         this.damagePlayer(pr.damage, srcName, Math.atan2(pr.vy, pr.vx), 140);
         if (pr.kind === 'net') {
           p.netSlowTimer = 1.8;
-          this.spawnFloatingText(p.x, p.y - 44, 'Netted!', '#fbbf24', 1.0);
+          this.spawnFloatingText(p.x, p.y, 'Netted!', '#fbbf24', 1.0);
         }
         if (pr.kind === 'spore') {
           this.scorchDecals.push({
@@ -3183,7 +3463,6 @@ export class GameEngine {
         continue;
       }
 
-      // Blocked by solid trees/boulders
       let hitSolid = false;
       for (const chunk of this.activeChunks) {
         for (const prop of chunk.props) {
@@ -3211,23 +3490,12 @@ export class GameEngine {
       }
       if (d.tickTimer <= 0) {
         d.tickTimer = 0.4;
-        if (d.kind === 'thermal' || d.kind === 'acid') {
-          for (const en of this.enemies) {
-            if (en.aiState === 'ko') continue;
-            if (Math.hypot(en.x - d.x, en.y - d.y) <= d.radius + en.radius * 0.6) {
-              this.damageEnemy(en, 4, en.angle + Math.PI, 10, true, 'thermal');
-            }
+        for (const en of this.enemies) {
+          if (en.aiState === 'ko') continue;
+          if (Math.hypot(en.x - d.x, en.y - d.y) <= d.radius + en.radius * 0.6) {
+            this.damageEnemy(en, 4, en.angle + Math.PI, 10, true, 'thermal');
           }
         }
-      }
-    }
-  }
-
-  private updateSlashEffects(dt: number): void {
-    for (let i = this.slashEffects.length - 1; i >= 0; i--) {
-      this.slashEffects[i].life -= dt;
-      if (this.slashEffects[i].life <= 0) {
-        this.slashEffects.splice(i, 1);
       }
     }
   }
@@ -3245,11 +3513,11 @@ export class GameEngine {
           }
         }
         const d = Math.hypot(p.x - pk.x, p.y - pk.y);
-        if (d < 68 && d > 1) {
-          pk.x += ((p.x - pk.x) / d) * 140 * dt;
-          pk.y += ((p.y - pk.y) / d) * 140 * dt;
+        if (d < 72 && d > 1) {
+          pk.x += ((p.x - pk.x) / d) * 155 * dt;
+          pk.y += ((p.y - pk.y) / d) * 155 * dt;
         }
-        if (d <= p.radius + pk.radius + 8) {
+        if (d <= p.radius + pk.radius + 10) {
           if (pk.kind === 'wood') {
             const woodGain = pk.woodValue ?? 1;
             this.wood += woodGain;
@@ -3259,7 +3527,7 @@ export class GameEngine {
               this.saveBestScore(this.bestScore);
             }
             this.audio.playEat();
-            this.spawnFloatingText(pk.x, pk.y - 16, `+${woodGain} Wood`, '#fde68a', 0.95);
+            this.spawnFloatingText(pk.x, pk.y, `+${woodGain} Wood`, '#fde68a', 0.95);
           } else {
             const bioGain =
               pk.biomassValue ??
@@ -3286,36 +3554,11 @@ export class GameEngine {
             this.audio.playEat();
             this.spawnFloatingText(
               pk.x,
-              pk.y - 16,
-              pk.kind === 'apex_core'
-                ? `APEX CORE +${bioGain} Bio!`
-                : `+${pk.hungerRestore} Food · +${bioGain} Bio`,
+              pk.y,
+              pk.kind === 'apex_core' ? `APEX CORE +${bioGain} Bio!` : `+${pk.hungerRestore} Food · +${bioGain} Bio`,
               pk.kind === 'apex_core' ? '#fde047' : '#4ade80',
               pk.kind === 'apex_core' ? 1.25 : 0.95
             );
-          }
-          for (let k = 0; k < 7; k++) {
-            const a = Math.random() * Math.PI * 2;
-            const spd = 45 + Math.random() * 75;
-            this.spawnParticle({
-              x: pk.x,
-              y: pk.y,
-              z: 6,
-              vx: Math.cos(a) * spd,
-              vy: Math.sin(a) * spd,
-              vz: 45,
-              size: 3.5,
-              color:
-                pk.kind === 'wood'
-                  ? '#fde68a'
-                  : pk.kind === 'fruit' || pk.kind === 'apex_core'
-                    ? '#fbbf24'
-                    : '#4ade80',
-              alpha: 1,
-              maxLife: 0.35,
-              gravity: 130,
-              kind: 'circle',
-            });
           }
           chunk.pickups.splice(i, 1);
           this.emitHud();
@@ -3330,23 +3573,21 @@ export class GameEngine {
 
     const inNest = Boolean(this.nest?.playerInside);
 
-    // Escalating Hunter Patrols on high Alert Level (patrol around their landing zone)
     if (this.alertLevel >= 75 && this.hunterSquadCooldown <= 0 && !inNest) {
       this.alertLevel = 30;
       this.hunterSquadCooldown = 28;
       this.spawnEnemyAtRing(440, 'hunter');
       this.spawnEnemyAtRing(470, 'hunter');
       this.spawnEnemyAtRing(420, 'stalker');
-      this.spawnFloatingText(this.player.x, this.player.y - 52, 'Hunter Patrol Nearby!', '#fbbf24', 1.15, '🔦', 'alert');
+      this.spawnFloatingText(this.player.x, this.player.y, 'Hunter Patrol Nearby!', '#fbbf24', 1.15, '🔦', 'alert');
     }
 
-    // Periodic Apex Dreadgorgon Boss Territory Spawn
     const hasBoss = this.enemies.some((e) => e.kind === 'boss' && e.aiState !== 'ko');
     if (this.bossSpawnTimer <= 0 && !hasBoss && !inNest) {
       this.bossSpawnTimer = 115;
       this.audio.playBossAlert();
       this.spawnEnemyAtRing(480, 'boss');
-      this.spawnFloatingText(this.player.x, this.player.y - 56, 'APEX DREADGORGON NEARBY!', '#f97316', 1.3, '☠️', 'alert');
+      this.spawnFloatingText(this.player.x, this.player.y, 'APEX DREADGORGON NEARBY!', '#f97316', 1.3, '☠️', 'alert');
     }
 
     this.spawnTimer -= dt;
@@ -3380,11 +3621,7 @@ export class GameEngine {
       }
     }
 
-    const threat = calculateThreatLevel(
-      this.elapsedSec,
-      Math.hypot(this.player.x, this.player.y),
-      this.kills
-    );
+    const threat = calculateThreatLevel(this.elapsedSec, Math.hypot(this.player.x, this.player.y), this.kills);
     const scale = 1 + (threat - 1) * 0.08;
 
     let hp = 48 * scale;
@@ -3475,20 +3712,21 @@ export class GameEngine {
   private spawnAmbientLeaf(dt: number): void {
     this.ambientTimer -= dt;
     if (this.ambientTimer > 0) return;
-    this.ambientTimer = 0.22;
-    const x = this.cameraX + (Math.random() - 0.5) * this.viewW;
-    const y = this.cameraY + (Math.random() - 0.5) * this.viewH;
+    this.ambientTimer = 0.16;
+    const x = this.player.x + (Math.random() - 0.5) * 620;
+    const y = this.player.y + (Math.random() - 0.5) * 620;
+    const isRain = this.activeWeatherVisual === 'acid_rain' && Math.random() < 0.7;
     this.spawnParticle({
       x,
       y,
-      z: 35,
-      vx: 18 + Math.random() * 20,
-      vy: 14 + Math.random() * 14,
-      vz: -8,
-      size: 3.5,
-      color: Math.random() < 0.3 ? '#a7f3d0' : '#4ade80',
-      alpha: 0.45,
-      maxLife: 2.2,
+      z: isRain ? 180 : 85,
+      vx: isRain ? -40 : 18 + Math.random() * 20,
+      vy: isRain ? 12 : 14 + Math.random() * 14,
+      vz: isRain ? -320 : -14,
+      size: isRain ? 2.5 : 3.5,
+      color: isRain ? '#bef264' : Math.random() < 0.3 ? '#a7f3d0' : '#4ade80',
+      alpha: 0.55,
+      maxLife: isRain ? 0.6 : 2.6,
       gravity: 0,
       kind: 'leaf',
     });
@@ -3552,22 +3790,24 @@ export class GameEngine {
     color: string,
     scale = 1,
     icon?: string,
-    source?: FloatingText['source']
+    source?: FloatingText['source'],
+    elev = 36
   ): void {
     const ft = this.floatingTexts[this.floatTextCursor];
     this.floatTextCursor = (this.floatTextCursor + 1) % this.floatingTexts.length;
     ft.active = true;
     ft.x = x;
     ft.y = y;
-    ft.vx = (Math.random() - 0.5) * 24;
-    ft.vy = -34;
+    ft.vx = (Math.random() - 0.5) * 20;
+    ft.vy = -26;
     ft.text = text;
     ft.color = color;
-    ft.life = 0.85;
-    ft.maxLife = 0.85;
+    ft.life = 0.88;
+    ft.maxLife = 0.88;
     ft.scale = scale;
     ft.icon = icon;
     ft.source = source;
+    ft.elev = elev;
   }
 
   private updateFloatingTexts(dt: number): void {
@@ -3579,8 +3819,8 @@ export class GameEngine {
         ft.active = false;
         continue;
       }
+      ft.elev = (ft.elev ?? 36) + 28 * dt;
       ft.x += ft.vx * dt;
-      ft.y += ft.vy * dt;
       ft.vx *= 0.94;
     }
   }
@@ -3612,67 +3852,6 @@ export class GameEngine {
         this.emitHud();
       }
     }
-
-    // Update existing weather particles
-    for (let i = 0; i < this.weatherParticles.length; i++) {
-      const wp = this.weatherParticles[i];
-      if (!wp.active) continue;
-      wp.life -= dt;
-      if (wp.life <= 0) {
-        if (wp.kind === 'drop') {
-          // Turn finished raindrop into a tiny ground splash
-          wp.kind = 'splash';
-          wp.vx = 0;
-          wp.vy = 0;
-          wp.size = 7 + Math.random() * 5;
-          wp.maxLife = 0.22;
-          wp.life = 0.22;
-          wp.alpha = 0.55;
-        } else {
-          wp.active = false;
-        }
-        continue;
-      }
-      wp.x += wp.vx * dt;
-      wp.y += wp.vy * dt;
-    }
-
-    if (this.activeWeatherVisual === 'clear' || this.weatherIntensity <= 0.05) return;
-
-    this.weatherSpawnTimer -= dt;
-    if (this.activeWeatherVisual === 'acid_rain') {
-      while (this.weatherSpawnTimer <= 0) {
-        this.weatherSpawnTimer += 0.028;
-        const wp = this.weatherParticles[this.weatherCursor];
-        this.weatherCursor = (this.weatherCursor + 1) % this.weatherParticles.length;
-        wp.active = true;
-        wp.kind = 'drop';
-        wp.x = Math.random() * (this.viewW + 140) - 40;
-        wp.y = Math.random() * this.viewH * 0.72 - 30;
-        wp.vx = -155;
-        wp.vy = 620 + Math.random() * 140;
-        wp.size = 14;
-        wp.alpha = 0.45 + Math.random() * 0.35;
-        wp.maxLife = 0.38 + Math.random() * 0.24;
-        wp.life = wp.maxLife;
-      }
-    } else if (this.activeWeatherVisual === 'dense_fog') {
-      while (this.weatherSpawnTimer <= 0) {
-        this.weatherSpawnTimer += 0.36;
-        const wp = this.weatherParticles[this.weatherCursor];
-        this.weatherCursor = (this.weatherCursor + 1) % this.weatherParticles.length;
-        wp.active = true;
-        wp.kind = 'fog';
-        wp.x = Math.random() * this.viewW;
-        wp.y = Math.random() * this.viewH;
-        wp.vx = 24 + Math.random() * 22;
-        wp.vy = -8 + Math.random() * 16;
-        wp.size = 62 + Math.random() * 48;
-        wp.alpha = 0.16 + Math.random() * 0.12;
-        wp.maxLife = 3.8 + Math.random() * 1.6;
-        wp.life = wp.maxLife;
-      }
-    }
   }
 
   private triggerGameOver(): void {
@@ -3693,6 +3872,56 @@ export class GameEngine {
       causeOfDeath: this.lastDamageSource,
     };
     this.setPhase('gameover', summary);
+  }
+
+  private emitOverlay(): void {
+    if (!this.callbacks.onOverlayUpdate) return;
+    const p = this.player;
+    const projected: ProjectedFloatText[] = [];
+
+    for (let i = 0; i < this.floatingTexts.length; i++) {
+      const ft = this.floatingTexts[i];
+      if (!ft.active) continue;
+      const gh = getTerrainHeight2D(ft.x, ft.y, this.seed);
+      _vec3.set(ft.x * WORLD_SCALE, (gh + (ft.elev ?? 36)) * WORLD_SCALE, ft.y * WORLD_SCALE);
+      _vec3.project(this.camera);
+      if (_vec3.z > 1 || _vec3.z < -1) continue;
+      const xPct = (_vec3.x * 0.5 + 0.5) * 100;
+      const yPct = (-_vec3.y * 0.5 + 0.5) * 100;
+      if (xPct < -5 || xPct > 105 || yPct < -5 || yPct > 105) continue;
+      projected.push({
+        id: i,
+        xPct,
+        yPct,
+        text: ft.text,
+        color: ft.color,
+        alpha: clamp(ft.life / Math.max(0.01, ft.maxLife), 0, 1),
+        scale: ft.scale,
+        icon: ft.icon,
+      });
+    }
+
+    const cues: AcousticCue[] = [];
+    for (let i = 0; i < this.acousticRipples.length; i++) {
+      const rp = this.acousticRipples[i];
+      const d = Math.hypot(rp.x - p.x, rp.y - p.y);
+      if (d > 720 || d < 24) continue;
+      const angleToSound = Math.atan2(rp.y - p.y, rp.x - p.x);
+      const offset = normalizeAngle(angleToSound - p.angle);
+      const lifeRatio = clamp(rp.life / Math.max(0.01, rp.maxLife), 0, 1);
+      const distRatio = 1 - clamp(d / 720, 0, 1);
+      const intensity = clamp(lifeRatio * distRatio * (rp.loudness / 85), 0.15, 1);
+      const kind: AcousticCue['kind'] = rp.isRoar
+        ? 'roar'
+        : rp.loudness >= 80
+          ? 'tree'
+          : rp.loudness >= 54
+            ? 'combat'
+            : 'step';
+      cues.push({ id: rp.id, angleOffsetRad: offset, intensity, kind });
+    }
+
+    this.callbacks.onOverlayUpdate(projected, cues);
   }
 
   private emitHud(): void {
@@ -3736,23 +3965,10 @@ export class GameEngine {
       elapsedSec: Math.round(this.elapsedSec),
       seed: this.seed,
       slashReadyRatio: 1 - clamp(p.slashCooldown / SLASH_COOLDOWN, 0, 1),
-      eggReady: canLayBroodEgg(
-        p.hunger,
-        this.eggs.length,
-        this.hatchlings.length,
-        p.eggCooldown,
-        broodStats.maxBrood,
-        EGG_HUNGER_COST
-      ),
-      droneEggReady: canLayBroodEgg(
-        p.hunger,
-        this.eggs.length,
-        this.hatchlings.length,
-        p.eggCooldown,
-        broodStats.maxBrood,
-        DRONE_EGG_HUNGER_COST
-      ),
-      eggCooldownRatio: 1 - clamp(p.eggCooldown / 0.65, 0, 1),
+      eggReady: p.eggLayTimer <= 0 && canLayBroodEgg(p.hunger, this.eggs.length, this.hatchlings.length, p.eggCooldown, broodStats.maxBrood, EGG_HUNGER_COST),
+      droneEggReady: p.eggLayTimer <= 0 && canLayBroodEgg(p.hunger, this.eggs.length, this.hatchlings.length, p.eggCooldown, broodStats.maxBrood, DRONE_EGG_HUNGER_COST),
+      eggCooldownRatio: 1 - clamp(p.eggCooldown / (EGG_LAY_DURATION + 0.45), 0, 1),
+      isLayingEgg: p.eggLayTimer > 0,
       leapReady: matStats.leapUnlocked && p.leapCooldown <= 0,
       leapCooldownRatio: matStats.leapUnlocked ? 1 - clamp(p.leapCooldown / LEAP_COOLDOWN, 0, 1) : 0,
       roarReady: p.roarCooldown <= 0,
@@ -3788,48 +4004,503 @@ export class GameEngine {
         : null,
       starving: p.hunger <= 0.1,
       muted: this.audio.isMuted(),
+      viewMode: this.viewMode,
+      pointerLocked: this.pointerLocked,
     });
   }
 
-  private render(): void {
-    const shakeMag = this.trauma * this.trauma * 12;
-    const shakeX = (Math.random() * 2 - 1) * shakeMag;
-    const shakeY = (Math.random() * 2 - 1) * shakeMag;
+  private sync3DSceneEntities(): void {
+    // 1. Props (Trees, Boulders, Crates, Altars, Outposts, Ice, Acid)
+    const seenProps = new Set<number>();
+    for (const chunk of this.activeChunks) {
+      for (const prop of chunk.props) {
+        seenProps.add(prop.id);
+        let entry = this.propMeshes.get(prop.id);
+        if (!entry) {
+          const rM = prop.radius * WORLD_SCALE;
+          const hM = prop.height * WORLD_SCALE;
+          if (prop.kind === 'tree') {
+            const treeHandle = buildTree3D(rM, hM, prop.variant, this.textures);
+            entry = { kind: prop.kind, group: treeHandle.root, treeHandle };
+          } else {
+            const group = buildProp3D(prop.kind, rM, hM, prop.variant, this.textures);
+            entry = { kind: prop.kind, group };
+          }
+          entry.group.position.set(
+            prop.x * WORLD_SCALE,
+            getTerrainHeightMeters(prop.x, prop.y, this.seed),
+            prop.y * WORLD_SCALE
+          );
+          entry.group.rotation.y = prop.rotation;
+          this.scene.add(entry.group);
+          this.propMeshes.set(prop.id, entry);
+        }
 
-    this.ctx.save();
-    this.ctx.scale(this.dpr, this.dpr);
-    renderGameScene(this.ctx, {
+        if (entry.treeHandle) {
+          const th = entry.treeHandle;
+          if (prop.isStump) {
+            const fp = prop.fallProgress ?? 1;
+            if (fp < 1) {
+              th.trunkPivot.visible = true;
+              th.trunkPivot.rotation.z = -fp * Math.PI * 0.48;
+            } else {
+              th.trunkPivot.visible = false;
+            }
+            if (prop.charred && !entry.charred) {
+              entry.charred = true;
+              th.trunkMat.color.set('#1f1d1b');
+            }
+          } else {
+            const shake = prop.shakeTimer && prop.shakeTimer > 0 ? Math.sin(this.time * 48) * 0.12 : 0;
+            th.trunkPivot.rotation.z = shake + Math.sin(this.time * 1.4 + prop.swayPhase) * 0.015;
+            if (prop.burningTimer && prop.burningTimer > 0) {
+              th.trunkMat.emissive.set('#ea580c');
+              th.trunkMat.emissiveIntensity = 0.7;
+              th.canopyMat.color.set('#9a3412');
+            } else if (prop.hitFlash > 0) {
+              th.trunkMat.emissive.set('#ffffff');
+              th.trunkMat.emissiveIntensity = 0.4;
+            } else {
+              th.trunkMat.emissive.set('#000000');
+              th.trunkMat.emissiveIntensity = 0;
+            }
+          }
+        }
+      }
+    }
+    for (const [id, entry] of this.propMeshes.entries()) {
+      if (!seenProps.has(id)) {
+        this.scene.remove(entry.group);
+        if (entry.treeHandle) entry.treeHandle.dispose();
+        else disposeObject3D(entry.group);
+        this.propMeshes.delete(id);
+      }
+    }
+
+    // 2. Pickups
+    const seenPickups = new Set<number>();
+    for (const chunk of this.activeChunks) {
+      for (const pk of chunk.pickups) {
+        seenPickups.add(pk.id);
+        let mesh = this.pickupMeshes.get(pk.id);
+        if (!mesh) {
+          mesh = buildPickup3D(pk.kind);
+          this.scene.add(mesh);
+          this.pickupMeshes.set(pk.id, mesh);
+        }
+        const bob = pk.kind === 'wood' ? 0 : Math.sin(this.time * 3 + pk.bobPhase) * 0.12;
+        mesh.position.set(pk.x * WORLD_SCALE, getTerrainHeightMeters(pk.x, pk.y, this.seed) + bob, pk.y * WORLD_SCALE);
+        if (pk.kind !== 'wood') mesh.rotation.y = this.time * 1.3 + pk.bobPhase;
+      }
+    }
+    for (const [id, g] of this.pickupMeshes.entries()) {
+      if (!seenPickups.has(id)) {
+        this.scene.remove(g);
+        disposeObject3D(g);
+        this.pickupMeshes.delete(id);
+      }
+    }
+
+    // 3. Burrow Nest & Preview Ring
+    if (this.nest) {
+      if (
+        !this.nestVisual ||
+        Math.abs(this.nestVisual.x - this.nest.x) > 1 ||
+        Math.abs(this.nestVisual.y - this.nest.y) > 1 ||
+        this.nestVisual.suitability !== this.nest.suitability ||
+        this.nestVisual.reinforcement !== this.nest.reinforcementLevel
+      ) {
+        if (this.nestVisual) {
+          this.scene.remove(this.nestVisual.handle.root);
+          this.nestVisual.handle.dispose();
+        }
+        const handle = buildNest3D(
+          this.nest.radius * WORLD_SCALE,
+          this.nest.suitability,
+          this.nest.reinforcementLevel,
+          this.textures
+        );
+        handle.root.position.set(
+          this.nest.x * WORLD_SCALE,
+          getTerrainHeightMeters(this.nest.x, this.nest.y, this.seed),
+          this.nest.y * WORLD_SCALE
+        );
+        this.scene.add(handle.root);
+        this.nestVisual = {
+          handle,
+          x: this.nest.x,
+          y: this.nest.y,
+          suitability: this.nest.suitability,
+          reinforcement: this.nest.reinforcementLevel,
+        };
+      }
+      this.nestVisual.handle.canopyMat.opacity = this.nest.canopyAlpha;
+    } else if (this.nestVisual) {
+      this.scene.remove(this.nestVisual.handle.root);
+      this.nestVisual.handle.dispose();
+      this.nestVisual = null;
+    }
+
+    if (this.nestBuildMode && this.nestPreview) {
+      if (!this.nestPreviewVisual) {
+        this.nestPreviewVisual = buildNestPreview3D(this.nestPreview.radius * WORLD_SCALE);
+        this.scene.add(this.nestPreviewVisual.root);
+      }
+      this.nestPreviewVisual.root.visible = true;
+      this.nestPreviewVisual.root.position.set(
+        this.nestPreview.x * WORLD_SCALE,
+        getTerrainHeightMeters(this.nestPreview.x, this.nestPreview.y, this.seed),
+        this.nestPreview.y * WORLD_SCALE
+      );
+      this.nestPreviewVisual.updateColor(this.nestPreview.suitability, this.nestPreview.valid, this.time);
+    } else if (this.nestPreviewVisual) {
+      this.nestPreviewVisual.root.visible = false;
+    }
+
+    // 4. Eggs & Allies (Hatchlings & Eyeless Drones)
+    const seenEggs = new Set<number>();
+    for (const egg of this.eggs) {
+      seenEggs.add(egg.id);
+      let g = this.eggMeshes.get(egg.id);
+      if (!g) {
+        g = buildEgg3D(egg.variant ?? 'skirmisher', this.textures);
+        this.scene.add(g);
+        this.eggMeshes.set(egg.id, g);
+      }
+      const pulse = 1 + Math.sin(this.time * 6 + egg.pulsePhase) * 0.08;
+      g.scale.set(pulse, 2 - pulse, pulse);
+      g.position.set(egg.x * WORLD_SCALE, this.raycastTerrainHeightMeters(egg.x * WORLD_SCALE, egg.y * WORLD_SCALE), egg.y * WORLD_SCALE);
+    }
+    for (const [id, g] of this.eggMeshes.entries()) {
+      if (!seenEggs.has(id)) {
+        this.scene.remove(g);
+        disposeObject3D(g);
+        this.eggMeshes.delete(id);
+      }
+    }
+
+    const seenAllies = new Set<number>();
+    for (const h of this.hatchlings) {
+      seenAllies.add(h.id);
+      let entry = this.allyMeshes.get(h.id);
+      if (!entry || entry.matured !== h.matured || entry.variant !== h.variant) {
+        if (entry) {
+          this.scene.remove(entry.group);
+          disposeObject3D(entry.group);
+        }
+        const group = buildAlly3D(h.variant, h.matured, this.textures);
+        this.scene.add(group);
+        entry = { group, matured: h.matured, variant: h.variant };
+        this.allyMeshes.set(h.id, entry);
+      }
+      entry.group.position.set(
+        h.x * WORLD_SCALE,
+        getTerrainHeightMeters(h.x, h.y, this.seed) + Math.abs(Math.sin(h.gaitPhase)) * 0.08,
+        h.y * WORLD_SCALE
+      );
+      entry.group.rotation.y = -h.angle;
+    }
+    for (const [id, a] of this.allyMeshes.entries()) {
+      if (!seenAllies.has(id)) {
+        this.scene.remove(a.group);
+        disposeObject3D(a.group);
+        this.allyMeshes.delete(id);
+      }
+    }
+
+    // 5. Enemies
+    const seenEnemies = new Set<number>();
+    for (const en of this.enemies) {
+      seenEnemies.add(en.id);
+      let rig = this.enemyMeshes.get(en.id);
+      if (!rig) {
+        rig = buildEnemy3D(en.kind, en.radius * WORLD_SCALE, this.textures);
+        this.scene.add(rig.root);
+        this.enemyMeshes.set(en.id, rig);
+      }
+      rig.root.position.set(en.x * WORLD_SCALE, getTerrainHeightMeters(en.x, en.y, this.seed), en.y * WORLD_SCALE);
+      rig.root.rotation.y = -en.angle;
+      if (en.aiState === 'ko') {
+        const koRatio = clamp(en.koTimer / Math.max(0.01, en.koDuration), 0, 1);
+        rig.root.scale.setScalar(koRatio);
+      } else {
+        rig.root.scale.setScalar(1);
+      }
+      if (rig.spotlight && en.spotlightAngle !== undefined) {
+        rig.spotlight.rotation.y = -(en.spotlightAngle - en.angle);
+      }
+      rig.animate(this.time, en.gaitPhase, en.aiState, en.hitFlash, en.burnTimer);
+    }
+    for (const [id, rig] of this.enemyMeshes.entries()) {
+      if (!seenEnemies.has(id)) {
+        this.scene.remove(rig.root);
+        rig.dispose();
+        this.enemyMeshes.delete(id);
+      }
+    }
+
+    // 6. Projectiles
+    const seenProj = new Set<number>();
+    for (const pr of this.projectiles) {
+      seenProj.add(pr.id);
+      let m = this.projectileMeshes.get(pr.id);
+      if (!m) {
+        const col =
+          pr.kind === 'hatchling_acid'
+            ? '#67e8f9'
+            : pr.kind === 'mortar'
+              ? '#f97316'
+              : pr.kind === 'net'
+                ? '#fde68a'
+                : pr.kind === 'dart'
+                  ? '#38bdf8'
+                  : '#a3e635';
+        const geo = new THREE.SphereGeometry(pr.radius * WORLD_SCALE, 8, 6);
+        const mat = new THREE.MeshBasicMaterial({ color: col });
+        m = new THREE.Mesh(geo, mat);
+        this.scene.add(m);
+        this.projectileMeshes.set(pr.id, m);
+      }
+      m.position.set(pr.x * WORLD_SCALE, getTerrainHeightMeters(pr.x, pr.y, this.seed) + 0.9, pr.y * WORLD_SCALE);
+    }
+    for (const [id, m] of this.projectileMeshes.entries()) {
+      if (!seenProj.has(id)) {
+        this.scene.remove(m);
+        m.geometry.dispose();
+        (m.material as THREE.Material).dispose();
+        this.projectileMeshes.delete(id);
+      }
+    }
+
+    // 7. Scorch / Acid Decals
+    const seenDecals = new Set<number>();
+    for (const d of this.scorchDecals) {
+      seenDecals.add(d.id);
+      let m = this.decalMeshes.get(d.id);
+      if (!m) {
+        const geo = new THREE.CircleGeometry(d.radius * WORLD_SCALE, 16);
+        geo.rotateX(-Math.PI * 0.5);
+        const mat = new THREE.MeshBasicMaterial({
+          color: d.kind === 'acid' ? '#84cc16' : '#f97316',
+          transparent: true,
+          opacity: 0.52,
+          depthWrite: false,
+        });
+        m = new THREE.Mesh(geo, mat);
+        m.position.set(d.x * WORLD_SCALE, getTerrainHeightMeters(d.x, d.y, this.seed) + 0.08, d.y * WORLD_SCALE);
+        this.scene.add(m);
+        this.decalMeshes.set(d.id, m);
+      }
+      (m.material as THREE.MeshBasicMaterial).opacity = 0.52 * clamp(d.life / d.maxLife, 0, 1);
+    }
+    for (const [id, m] of this.decalMeshes.entries()) {
+      if (!seenDecals.has(id)) {
+        this.scene.remove(m);
+        m.geometry.dispose();
+        (m.material as THREE.Material).dispose();
+        this.decalMeshes.delete(id);
+      }
+    }
+
+    // 8. Expanding Ground 3D Acoustic Ripple Rings
+    for (let i = 0; i < this.ripplePool.length; i++) {
+      const slot = this.ripplePool[i];
+      const rp = this.acousticRipples[i];
+      if (!rp) {
+        slot.mesh.visible = false;
+        continue;
+      }
+      slot.mesh.visible = true;
+      const rM = rp.radius * WORLD_SCALE;
+      slot.mesh.scale.set(rM, 1, rM);
+      slot.mesh.position.set(rp.x * WORLD_SCALE, getTerrainHeightMeters(rp.x, rp.y, this.seed) + 0.14, rp.y * WORLD_SCALE);
+      slot.mat.color.set(rp.color);
+      slot.mat.opacity = clamp((rp.life / Math.max(0.01, rp.maxLife)) * 0.72, 0, 0.78);
+    }
+
+    // 9. Instanced 3D Particles
+    let activeCount = 0;
+    for (let i = 0; i < this.particles.length; i++) {
+      const pt = this.particles[i];
+      if (!pt.active) continue;
+      const gh = getTerrainHeightMeters(pt.x, pt.y, this.seed);
+      const s = (pt.size * WORLD_SCALE) * clamp(pt.life / Math.max(0.01, pt.maxLife) + 0.25, 0.2, 1.2);
+      _vec3.set(pt.x * WORLD_SCALE, gh + pt.z * WORLD_SCALE, pt.y * WORLD_SCALE);
+      _quat.setFromAxisAngle(_upAxis, pt.rot);
+      _scaleVec.set(s, s, s);
+      _mat4.compose(_vec3, _quat, _scaleVec);
+      this.particleInstanced.setMatrixAt(activeCount, _mat4);
+      _tmpColor.set(pt.color);
+      this.particleInstanced.setColorAt(activeCount, _tmpColor);
+      activeCount++;
+    }
+    this.particleInstanced.count = activeCount;
+    this.particleInstanced.instanceMatrix.needsUpdate = true;
+    if (this.particleInstanced.instanceColor) {
+      this.particleInstanced.instanceColor.needsUpdate = true;
+    }
+
+    // 10. 3D Claw Slash Arc
+    if (this.slashAnimTimer > 0) {
+      this.slashArcMesh.visible = true;
+      const prog = 1 - this.slashAnimTimer / 0.18;
+      this.slashArcMat.opacity = (1 - prog) * 0.75;
+      const pGround = getTerrainHeightMeters(this.player.x, this.player.y, this.seed);
+      this.slashArcMesh.position.set(
+        this.player.x * WORLD_SCALE,
+        pGround + this.player.elev * WORLD_SCALE + 1.05,
+        this.player.y * WORLD_SCALE
+      );
+      this.slashArcMesh.rotation.y = -this.player.angle;
+      const sScale = 1 + prog * 0.35;
+      this.slashArcMesh.scale.set(sScale, 1, sScale * this.slashAnimDir);
+    } else {
+      this.slashArcMesh.visible = false;
+    }
+  }
+
+  private updateCameraAndRigs(): void {
+    const p = this.player;
+    const pxM = p.x * WORLD_SCALE;
+    const pzM = p.y * WORLD_SCALE;
+    const pGroundM = this.raycastTerrainHeightMeters(pxM, pzM);
+    const pElevM = p.elev * WORLD_SCALE;
+    const speed = Math.hypot(p.vx, p.vy);
+    const speedRatio = clamp(speed / 280, 0, 1.3);
+
+    // Update sky/fog per biome + weather
+    const biome: BiomeId = getBiomeAt(p.x, p.y, this.seed);
+    const targetBg =
+      biome === 'glacier'
+        ? '#122936'
+        : biome === 'caldera'
+          ? '#241414'
+          : biome === 'ruins'
+            ? '#16241f'
+            : '#0f231a';
+    _bgColor.set(targetBg);
+    (this.scene.background as THREE.Color).lerp(_bgColor, 0.05);
+    this.fog.color.copy(this.scene.background as THREE.Color);
+    const baseDensity = biome === 'glacier' ? 0.015 : 0.013;
+    const weatherFogBoost =
+      this.activeWeatherVisual === 'dense_fog'
+        ? 0.022 * this.weatherIntensity
+        : this.activeWeatherVisual === 'acid_rain'
+          ? 0.008 * this.weatherIntensity
+          : 0;
+    this.fog.density = baseDensity + weatherFogBoost;
+
+    // Update drifting atmospheric spores / embers around player
+    const sporeTargetColor =
+      biome === 'caldera'
+        ? '#fb923c'
+        : biome === 'glacier'
+          ? '#bae6fd'
+          : biome === 'ruins'
+            ? '#6ee7b7'
+            : '#d9f99d';
+    _tmpColor.set(sporeTargetColor);
+    this.sporeMat.color.lerp(_tmpColor, 0.04);
+    const posAttr = this.sporePoints.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < SPORE_COUNT; i++) {
+      const sx = this.sporeSeeds[i * 3];
+      const sy = this.sporeSeeds[i * 3 + 1];
+      const sz = this.sporeSeeds[i * 3 + 2];
+      const driftX = pxM + sx + Math.sin(this.time * 0.45 + i * 0.7) * 1.6;
+      const driftZ = pzM + sz + Math.cos(this.time * 0.38 + i * 1.1) * 1.6;
+      const baseH = getTerrainHeightMeters(driftX / WORLD_SCALE, driftZ / WORLD_SCALE, this.seed);
+      const driftY = baseH + ((sy + this.time * (biome === 'caldera' ? 0.75 : 0.22)) % 6.8);
+      posAttr.setXYZ(i, driftX, driftY, driftZ);
+    }
+    posAttr.needsUpdate = true;
+
+    // Move directional sun shadow frustum with player
+    this.sunLight.position.set(pxM + 18, pGroundM + 32, pzM + 14);
+    this.sunLight.target.position.set(pxM, pGroundM, pzM);
+
+    const eggLayProgress =
+      p.eggLayTimer > 0 ? clamp(1 - p.eggLayTimer / Math.max(0.01, p.eggLayDuration), 0, 1) : 0;
+    const activeHeading = this.phase === 'title' ? p.angle : p.bodyAngle;
+
+    // Sync Third-Person Xenogorgon Rig with terrain-raycasted 2-bone IK & spring-damped secondary motion
+    this.thirdPersonRig.root.position.set(pxM, pGroundM + pElevM, pzM);
+    this.thirdPersonRig.root.rotation.y = -activeHeading;
+    this.thirdPersonRig.animate({
       time: this.time,
-      cameraX: this.cameraX,
-      cameraY: this.cameraY,
-      cameraZoom: this.cameraZoom,
-      shakeX,
-      shakeY,
-      viewW: this.viewW,
-      viewH: this.viewH,
-      chunks: this.activeChunks,
-      nest: this.nest,
-      nestPreview: this.nestPreview,
-      acousticRipples: this.acousticRipples,
-      player: this.player,
-      enemies: this.enemies,
-      eggs: this.eggs,
-      hatchlings: this.hatchlings,
-      projectiles: this.projectiles,
-      scorchDecals: this.scorchDecals,
-      slashEffects: this.slashEffects,
-      particles: this.particles,
-      weatherParticles: this.weatherParticles,
-      weatherKind: this.activeWeatherVisual,
-      weatherIntensity: this.weatherIntensity,
-      floatingTexts: this.floatingTexts,
-      aimWorldX: this.aimWorldX,
-      aimWorldY: this.aimWorldY,
-      showReticle: this.phase === 'playing',
-      evolution: this.evolution,
-      appearance: this.appearance,
+      dt: this.lastRenderDt,
+      gaitPhase: p.gaitPhase,
+      tailPhase: p.tailPhase,
+      speedRatio,
+      slashTimer: this.slashAnimTimer,
+      slashDir: this.slashAnimDir,
+      isBreathing: p.isBreathing,
+      hitFlash: p.hitFlash,
+      worldPos: { x: pxM, y: pGroundM + pElevM, z: pzM },
+      headingAngle: activeHeading,
+      groundHeightAt: this.raycastTerrainHeightMeters,
+      eggLayProgress,
+      treadmillMode: this.phase === 'title' || !p.onGround || p.isLeaping,
     });
-    this.ctx.restore();
+
+    const shakeMag = this.trauma * this.trauma * 0.14;
+    const sx = (Math.random() * 2 - 1) * shakeMag;
+    const sy = (Math.random() * 2 - 1) * shakeMag;
+
+    if (this.phase === 'title') {
+      this.thirdPersonRig.root.visible = true;
+      this.fpRig.root.visible = false;
+      const orbitA = this.time * 0.28 + 0.55;
+      this.camera.position.set(pxM + Math.cos(orbitA) * 5.6, pGroundM + 2.4, pzM + Math.sin(orbitA) * 5.6);
+      this.camera.lookAt(pxM + 0.4, pGroundM + 1.0, pzM);
+      return;
+    }
+
+    if (this.viewMode === 'first') {
+      this.thirdPersonRig.root.visible = false;
+      this.fpRig.root.visible = true;
+
+      const crouchOffset = this.nest?.playerInside ? -0.35 : 0;
+      const eggBraceDip = eggLayProgress > 0 ? -Math.sin(eggLayProgress * Math.PI) * 0.28 : 0;
+      const headBob = Math.sin(p.gaitPhase * 2) * 0.06 * speedRatio;
+      const eyeY = pGroundM + pElevM + 1.48 + crouchOffset + eggBraceDip + headBob + sy;
+
+      this.camera.position.set(pxM + sx, eyeY, pzM + sx * 0.5);
+      const lookX = pxM + Math.cos(p.pitch) * Math.cos(p.angle) * 8;
+      const lookY = eyeY + Math.sin(p.pitch) * 8;
+      const lookZ = pzM + Math.cos(p.pitch) * Math.sin(p.angle) * 8;
+      this.camera.lookAt(lookX, lookY, lookZ);
+
+      this.fpRig.animate({
+        time: this.time,
+        gaitPhase: p.gaitPhase,
+        speedRatio,
+        isSprinting: p.isSprinting,
+        isClimbing: p.isClimbing,
+        slashTimer: this.slashAnimTimer,
+        slashDir: this.slashAnimDir,
+        isBreathing: p.isBreathing,
+        eggLayProgress,
+      });
+    } else {
+      // Third-Person Predator View (inspect Xenogorgon + Abdomen/Torso customizations & Evolution morphs!)
+      this.thirdPersonRig.root.visible = true;
+      this.fpRig.root.visible = false;
+
+      const dist = this.nest?.playerInside ? 4.4 : 6.0;
+      const camY = pGroundM + pElevM + 2.9 - Math.sin(p.pitch) * 2.4 + sy;
+      const camX = pxM - Math.cos(p.angle) * dist + sx;
+      const camZ = pzM - Math.sin(p.angle) * dist;
+      const terrainUnderCam = getTerrainHeightMeters(camX / WORLD_SCALE, camZ / WORLD_SCALE, this.seed);
+      this.camera.position.set(camX, Math.max(terrainUnderCam + 0.75, camY), camZ);
+      this.camera.lookAt(pxM + Math.cos(p.angle) * 1.6, pGroundM + pElevM + 1.15, pzM + Math.sin(p.angle) * 1.6);
+    }
+  }
+
+  private render(): void {
+    if (this.contextLost) return;
+    this.sync3DSceneEntities();
+    this.updateCameraAndRigs();
+    this.renderer.render(this.scene, this.camera);
 
     if (this.minimapCanvas && this.minimapCtx && this.phase === 'playing') {
       renderMinimap(

@@ -19,7 +19,7 @@ import {
   EvolutionUpgradeId,
 } from './game/evolution';
 import { NEST_MAX_FOOD } from './game/rules';
-import { EvolvedForm, GamePhase, HudSnapshot, RunSummary } from './game/types';
+import { AcousticCue, EvolvedForm, GamePhase, HudSnapshot, ProjectedFloatText, RunSummary } from './game/types';
 
 const INITIAL_EVOLUTION = createInitialEvolutionState();
 
@@ -57,6 +57,7 @@ const INITIAL_HUD: HudSnapshot = {
   eggReady: true,
   droneEggReady: true,
   eggCooldownRatio: 1,
+  isLayingEgg: false,
   leapReady: true,
   leapCooldownRatio: 1,
   roarReady: true,
@@ -75,10 +76,12 @@ const INITIAL_HUD: HudSnapshot = {
   boss: null,
   starving: false,
   muted: false,
+  viewMode: 'first',
+  pointerLocked: false,
 };
 
 export default function App() {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const mountRef = useRef<HTMLDivElement | null>(null);
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const unlockTimerRef = useRef<number | null>(null);
@@ -95,14 +98,20 @@ export default function App() {
   const [appearance, setAppearance] = useState<CharacterAppearance>(() => createDefaultAppearance());
   const [evolutionOpen, setEvolutionOpen] = useState(false);
   const [evolutionTab, setEvolutionTab] = useState<EvolutionTab>('upgrades');
+  const [floatingTexts, setFloatingTexts] = useState<ProjectedFloatText[]>([]);
+  const [acousticCues, setAcousticCues] = useState<AcousticCue[]>([]);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const mount = mountRef.current;
+    if (!mount) return;
 
-    const engine = new GameEngine(canvas, {
+    const engine = new GameEngine(mount, {
       onHudUpdate: (snapshot) => {
         setHud(snapshot);
+      },
+      onOverlayUpdate: (texts, cues) => {
+        setFloatingTexts(texts);
+        setAcousticCues(cues);
       },
       onPhaseChange: (nextPhase, runSummary) => {
         setPhase(nextPhase);
@@ -173,10 +182,10 @@ export default function App() {
         e.preventDefault();
         setEvolutionOpen(false);
         setBestiaryOpen((prev) => !prev);
-      } else if (e.code === 'KeyV') {
+      } else if (e.code === 'Tab' || e.code === 'KeyC') {
         e.preventDefault();
         setBestiaryOpen(false);
-        setEvolutionTab((prevTab) => (phase === 'title' ? 'editor' : prevTab));
+        setEvolutionTab((prevTab) => (e.code === 'KeyC' || phase === 'title' ? 'editor' : prevTab));
         setEvolutionOpen((prev) => !prev);
       } else if (e.code === 'Escape' && (bestiaryOpen || evolutionOpen)) {
         e.preventDefault();
@@ -283,14 +292,17 @@ export default function App() {
     engineRef.current?.reinforceNest();
   }, []);
 
+  const handleToggleViewMode = useCallback(() => {
+    engineRef.current?.toggleViewMode();
+  }, []);
+
   const anyModalOpen = bestiaryOpen || evolutionOpen;
 
   return (
     <main className="relative w-full h-full overflow-hidden bg-[#09120e]">
-      <canvas
-        ref={canvasRef}
-        data-testid="game-canvas"
-        className="block w-full h-full cursor-crosshair touch-none"
+      <div
+        ref={mountRef}
+        className="w-full h-full cursor-crosshair touch-none"
       />
 
       {phase === 'title' && !anyModalOpen && (
@@ -307,6 +319,8 @@ export default function App() {
       {phase === 'playing' && (
         <GameHud
           hud={hud}
+          floatingTexts={floatingTexts}
+          acousticCues={acousticCues}
           minimapRef={minimapRef}
           recentUnlock={recentUnlock}
           onToggleMute={handleToggleMute}
@@ -314,6 +328,7 @@ export default function App() {
           onRestart={handleRestart}
           onOpenBestiary={handleOpenBestiary}
           onOpenEvolution={() => handleOpenEvolution('upgrades')}
+          onToggleViewMode={handleToggleViewMode}
           onLayDroneEgg={handleLayDroneEgg}
           onRoar={handleRoar}
           onLeap={handleLeap}

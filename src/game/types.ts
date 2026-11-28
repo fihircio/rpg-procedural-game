@@ -2,6 +2,8 @@ import type { EvolutionState } from './evolution';
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
+export type ViewMode = 'first' | 'third';
+
 export type BiomeId = 'canopy' | 'fernglade' | 'ruins' | 'caldera' | 'glacier';
 
 export type WeatherKind = 'clear' | 'acid_rain' | 'dense_fog';
@@ -133,6 +135,8 @@ export interface WorldProp {
   burnTickTimer?: number;
   isStump?: boolean;
   charred?: boolean;
+  fallProgress?: number;
+  fallAngle?: number;
 }
 
 export interface PickupItem {
@@ -187,6 +191,16 @@ export interface PlayerState {
   inAltar: boolean;
   inAcid: boolean;
   netSlowTimer: number;
+  elev: number;
+  velZ: number;
+  pitch: number;
+  onGround: boolean;
+  isSprinting: boolean;
+  isClimbing: boolean;
+  eggLayTimer: number;
+  eggLayDuration: number;
+  eggLayMode: 'standard' | 'drone' | null;
+  eggLaySpawned: boolean;
 }
 
 export interface BroodEgg {
@@ -313,6 +327,25 @@ export interface FloatingText {
   scale: number;
   icon?: string;
   source?: 'claw' | 'thermal' | 'brood' | 'reflect' | 'pounce' | 'heal' | 'alert';
+  elev?: number;
+}
+
+export interface ProjectedFloatText {
+  id: number;
+  xPct: number;
+  yPct: number;
+  text: string;
+  color: string;
+  alpha: number;
+  scale: number;
+  icon?: string;
+}
+
+export interface AcousticCue {
+  id: number;
+  angleOffsetRad: number; // 0 = ahead, +PI/2 = right, -PI/2 = left, ±PI = behind
+  intensity: number; // 0..1
+  kind: 'roar' | 'combat' | 'tree' | 'step';
 }
 
 export interface Particle {
@@ -418,6 +451,9 @@ export interface HudSnapshot {
   boss: BossEntityRef | null;
   starving: boolean;
   muted: boolean;
+  viewMode: ViewMode;
+  pointerLocked: boolean;
+  isLayingEgg: boolean;
 }
 
 export interface RunSummary {

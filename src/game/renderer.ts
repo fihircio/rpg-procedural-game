@@ -2767,6 +2767,16 @@ export function renderCharacterPreview(
     inAltar: false,
     inAcid: false,
     netSlowTimer: 0,
+    elev: 0,
+    velZ: 0,
+    pitch: 0,
+    onGround: true,
+    isSprinting: false,
+    isClimbing: false,
+    eggLayTimer: 0,
+    eggLayDuration: 1.2,
+    eggLayMode: null,
+    eggLaySpawned: false,
   };
 
   const matStats = computeMatriarchStats(evolution, appearance);

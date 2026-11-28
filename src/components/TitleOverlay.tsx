@@ -140,25 +140,21 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
       {/* Flat borderless inline control hint along bottom safe margin */}
       <div className="relative z-10 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#9ec2ad] tracking-wide">
-        <span>WASD / Arrows Move</span>
+        <span>Mouse Look</span>
         <span className="text-[#4b755c]" aria-hidden="true">·</span>
-        <span>LMB / Space Claw Slash</span>
+        <span>WASD Move</span>
         <span className="text-[#4b755c]" aria-hidden="true">·</span>
-        <span>RMB / Shift Thermal</span>
+        <span>Shift Sprint / Climb</span>
         <span className="text-[#4b755c]" aria-hidden="true">·</span>
-        <span>E Brood / F Drone Egg</span>
+        <span>Space Jump / Leap</span>
         <span className="text-[#4b755c]" aria-hidden="true">·</span>
-        <span>R Roar</span>
+        <span>LMB Claw · RMB Thermal</span>
         <span className="text-[#4b755c]" aria-hidden="true">·</span>
-        <span>Q Leap</span>
+        <span>V 1st / 3rd View</span>
         <span className="text-[#4b755c]" aria-hidden="true">·</span>
-        <span>B Build Nest</span>
+        <span>Tab / C Editor</span>
         <span className="text-[#4b755c]" aria-hidden="true">·</span>
-        <span>H Reinforce</span>
-        <span className="text-[#4b755c]" aria-hidden="true">·</span>
-        <span>N Larder</span>
-        <span className="text-[#4b755c]" aria-hidden="true">·</span>
-        <span>G Bestiary</span>
+        <span>B Nest · R Roar · G Bestiary</span>
       </div>
     </div>
   );

@@ -14,7 +14,14 @@ import {
   getUpgradeCost,
   resolveEvolvedForm,
 } from '../game/evolution';
-import { renderCharacterPreview } from '../game/renderer';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import {
+  buildXenogorgon3DMesh,
+  createSharedTextures,
+  detectSoftwareWebGL,
+  XenogorgonRig,
+} from '../game/models3d';
 import { EvolvedForm } from '../game/types';
 
 export type EvolutionTab = 'upgrades' | 'editor';
@@ -79,7 +86,12 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
   onClose,
 }) => {
   const [tab, setTab] = useState<EvolutionTab>(initialTab);
-  const previewRef = useRef<HTMLCanvasElement | null>(null);
+  const previewMountRef = useRef<HTMLDivElement | null>(null);
+  const previewRigRef = useRef<XenogorgonRig | null>(null);
+  const previewSceneRef = useRef<THREE.Scene | null>(null);
+  const previewTexRef = useRef<ReturnType<typeof createSharedTextures> | null>(null);
+  const orbitYawRef = useRef<number>(0.65);
+  const dragRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
 
   const broodStats = computeBroodStats(evolution);
   const matStats = computeMatriarchStats(evolution, appearance);
@@ -96,28 +108,140 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
     setTab(initialTab);
   }, [initialTab]);
 
+  // Initialize dedicated 3D Three.js specimen preview renderer
   useEffect(() => {
-    const canvas = previewRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const mount = previewMountRef.current;
+    if (!mount) return;
+
+    const probe = document.createElement('canvas');
+    const isSw = detectSoftwareWebGL(probe.getContext('webgl2') || probe.getContext('webgl'));
+    const renderer = new THREE.WebGLRenderer({ antialias: !isSw, alpha: false });
+    renderer.setPixelRatio(isSw ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.setSize(236, 236, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.borderRadius = '0.375rem';
+    mount.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#09140f');
+    previewSceneRef.current = scene;
+
+    let envTex: THREE.Texture | null = null;
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const room = new RoomEnvironment();
+      envTex = pmrem.fromScene(room, 0.04).texture;
+      scene.environment = envTex;
+      room.dispose();
+      pmrem.dispose();
+    } catch {
+      // ignore if PMREM unavailable
+    }
+
+    const hemi = new THREE.HemisphereLight('#a7f3d0', '#12241b', 0.9);
+    const dir = new THREE.DirectionalLight('#fff4d6', 1.7);
+    dir.position.set(3, 5, 4);
+    scene.add(hemi, dir);
+
+    const pedestal = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.45, 1.6, 0.14, 24),
+      new THREE.MeshStandardMaterial({ color: '#13281f', roughness: 0.85 })
+    );
+    pedestal.position.y = -0.07;
+    scene.add(pedestal);
+
+    const textures = createSharedTextures(renderer.capabilities.getMaxAnisotropy());
+    previewTexRef.current = textures;
+
+    const camera = new THREE.PerspectiveCamera(44, 1, 0.1, 40);
+    camera.position.set(2.9, 1.75, 2.9);
+    camera.lookAt(0, 0.72, 0);
 
     let stopped = false;
     let timerId: number | null = null;
+    let rafId: number | null = null;
     const startMs = performance.now();
+    let lastMs = startMs;
 
-    const drawFrame = () => {
+    const frame = () => {
       if (stopped) return;
-      const elapsed = (performance.now() - startMs) / 1000;
-      renderCharacterPreview(ctx, canvas.width, canvas.height, elapsed, evolution, appearance);
-      timerId = window.setTimeout(drawFrame, 130);
+      const nowMs = performance.now();
+      const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
+      lastMs = nowMs;
+      const elapsed = (nowMs - startMs) / 1000;
+      if (!dragRef.current.active) {
+        orbitYawRef.current += 0.014;
+      }
+      const rig = previewRigRef.current;
+      if (rig) {
+        rig.root.rotation.y = orbitYawRef.current;
+        rig.animate({
+          time: elapsed,
+          dt,
+          gaitPhase: elapsed * 3.0,
+          tailPhase: elapsed * 2.5,
+          speedRatio: 0.35,
+          slashTimer: 0,
+          slashDir: 1,
+          isBreathing: false,
+          hitFlash: 0,
+          headingAngle: -orbitYawRef.current,
+          treadmillMode: true,
+        });
+      }
+      renderer.render(scene, camera);
+
+      if (isSw) {
+        timerId = window.setTimeout(() => {
+          rafId = requestAnimationFrame(frame);
+        }, 70);
+      } else {
+        rafId = requestAnimationFrame(frame);
+      }
     };
 
-    drawFrame();
+    rafId = requestAnimationFrame(frame);
+
     return () => {
       stopped = true;
       if (timerId !== null) window.clearTimeout(timerId);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      if (previewRigRef.current) {
+        scene.remove(previewRigRef.current.root);
+        previewRigRef.current.dispose();
+        previewRigRef.current = null;
+      }
+      pedestal.geometry.dispose();
+      (pedestal.material as THREE.Material).dispose();
+      textures.dispose();
+      previewTexRef.current = null;
+      previewSceneRef.current = null;
+      envTex?.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === mount) {
+        mount.removeChild(renderer.domElement);
+      }
     };
+  }, []);
+
+  // Rebuild live 3D Xenogorgon mesh immediately whenever sliders, toggles, or evolution change
+  useEffect(() => {
+    const scene = previewSceneRef.current;
+    const textures = previewTexRef.current;
+    if (!scene || !textures) return;
+    if (previewRigRef.current) {
+      scene.remove(previewRigRef.current.root);
+      previewRigRef.current.dispose();
+    }
+    const rig = buildXenogorgon3DMesh(appearance, evolution, textures);
+    rig.root.scale.multiplyScalar(0.85);
+    scene.add(rig.root);
+    previewRigRef.current = rig;
   }, [evolution, appearance]);
 
   const toggleFeature = (key: keyof CharacterFeatures) => {
@@ -158,7 +282,7 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
               <span aria-hidden="true">·</span>
               <span>Drone {broodStats.droneDamage} Dmg</span>
               <span aria-hidden="true">·</span>
-              <span>Press V or Esc to Close</span>
+              <span>Press Tab, C, or Esc to Close</span>
             </div>
           </div>
 
@@ -207,14 +331,28 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
 
         {/* 2-Column Body: Live Creature Preview (Left) + Upgrades or Character Editor (Right) */}
         <div className="grid grid-cols-1 lg:grid-cols-[270px_1fr] gap-6 pt-5 items-start">
-          {/* Left Column: Live Creature Specimen Preview */}
+          {/* Left Column: Live 3D Creature Specimen Preview */}
           <div className="rounded-lg bg-[#09140f] border border-[#223e30] p-4 flex flex-col gap-3">
-            <canvas
-              ref={previewRef}
-              width={236}
-              height={236}
-              className="w-full aspect-square rounded-md block"
-              aria-label="Live character and hatchling preview"
+            <div
+              ref={previewMountRef}
+              onPointerDown={(e) => {
+                dragRef.current = { active: true, lastX: e.clientX };
+              }}
+              onPointerMove={(e) => {
+                if (!dragRef.current.active) return;
+                const dx = e.clientX - dragRef.current.lastX;
+                dragRef.current.lastX = e.clientX;
+                orbitYawRef.current += dx * 0.015;
+              }}
+              onPointerUp={() => {
+                dragRef.current.active = false;
+              }}
+              onPointerLeave={() => {
+                dragRef.current.active = false;
+              }}
+              className="w-full aspect-square rounded-md overflow-hidden cursor-grab active:cursor-grabbing"
+              aria-label="Live 3D character specimen preview (drag to rotate)"
+              title="Drag to rotate 3D Xenogorgon"
             />
             <div className="space-y-1.5 text-xs font-mono-tabular text-[#a6cab4] pt-1 border-t border-[#1e372b]">
               <div className="flex justify-between">

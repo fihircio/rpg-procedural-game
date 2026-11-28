@@ -268,6 +268,8 @@ export function resolveCircleObstaclePush(
   };
 }
 
+export const EGG_LAY_DURATION = 1.2;
+
 export function canLayBroodEgg(
   hunger: number,
   activeEggs: number,
@@ -280,6 +282,33 @@ export function canLayBroodEgg(
   if (hunger < cost + 4) return false; // prevent accidental suicide on egg lay
   if (activeEggs + activeHatchlings >= maxBrood) return false;
   return true;
+}
+
+/**
+ * Computes the world 2D spawn position directly behind the Xenogorgon's rear abdomen
+ * socket (in 2D simulation units), respecting Torso Length, Abdomen Posture, and Scale.
+ * Guaranteed to lie strictly behind the creature's facing direction.
+ */
+export function computeRearAbdomenEggPosition(
+  playerX: number,
+  playerY: number,
+  bodyAngle: number,
+  torsoLength: number,
+  abdomenPosture: number,
+  scaleMultiplier: number,
+  lateralSpread = 0
+): { x: number; y: number } {
+  // Matches 3D rear abdomen segment posterior socket: (0.24 - 1.15 * torsoLength - 0.14) meters behind root * 20 sim units/m
+  const backMeters = Math.max(0.85, (1.15 * torsoLength - 0.1) * Math.cos(abdomenPosture * 0.45)) * scaleMultiplier;
+  const backSimUnits = backMeters * 20;
+  const dirX = Math.cos(bodyAngle);
+  const dirY = Math.sin(bodyAngle);
+  const rightX = -dirY;
+  const rightY = dirX;
+  return {
+    x: playerX - dirX * backSimUnits + rightX * lateralSpread,
+    y: playerY - dirY * backSimUnits + rightY * lateralSpread,
+  };
 }
 
 export function pickBiomeWeather(biome: BiomeId, roll: number): WeatherKind {

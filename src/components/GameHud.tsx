@@ -7,10 +7,12 @@ import {
   getNestSuitabilityName,
   NEST_REINFORCE_WOOD_COST,
 } from '../game/rules';
-import { HudSnapshot } from '../game/types';
+import { AcousticCue, HudSnapshot, ProjectedFloatText } from '../game/types';
 
 interface GameHudProps {
   hud: HudSnapshot;
+  floatingTexts: ProjectedFloatText[];
+  acousticCues: AcousticCue[];
   minimapRef: React.RefObject<HTMLCanvasElement | null>;
   recentUnlock: BestiaryEntry | null;
   onToggleMute: () => void;
@@ -18,6 +20,7 @@ interface GameHudProps {
   onRestart: () => void;
   onOpenBestiary: () => void;
   onOpenEvolution: () => void;
+  onToggleViewMode: () => void;
   onLayDroneEgg: () => void;
   onRoar: () => void;
   onLeap: () => void;
@@ -28,6 +31,8 @@ interface GameHudProps {
 
 export const GameHud: React.FC<GameHudProps> = ({
   hud,
+  floatingTexts,
+  acousticCues,
   minimapRef,
   recentUnlock,
   onToggleMute,
@@ -35,6 +40,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onRestart,
   onOpenBestiary,
   onOpenEvolution,
+  onToggleViewMode,
   onLayDroneEgg,
   onRoar,
   onLeap,
@@ -54,9 +60,98 @@ export const GameHud: React.FC<GameHudProps> = ({
     : 0;
 
   return (
-    <div className="fixed inset-0 z-10 pointer-events-none p-4 md:p-5 flex flex-col justify-between">
+    <div className="fixed inset-0 z-10 pointer-events-none p-4 md:p-5 flex flex-col justify-between overflow-hidden">
+      {/* Screen-Edge Acoustic Sense Directional Indicators (360° sound radar including behind player) */}
+      <div className="fixed inset-0 pointer-events-none" aria-hidden="true">
+        {acousticCues.map((cue) => {
+          const sinA = Math.sin(cue.angleOffsetRad);
+          const cosA = Math.cos(cue.angleOffsetRad);
+          const edgeX = 50 + sinA * 46;
+          const edgeY = 50 - cosA * 44;
+          const deg = (cue.angleOffsetRad * 180) / Math.PI;
+          const stroke =
+            cue.kind === 'roar'
+              ? '#38bdf8'
+              : cue.kind === 'combat'
+                ? '#f87171'
+                : cue.kind === 'tree'
+                  ? '#4ade80'
+                  : '#94a3b8';
+          return (
+            <div
+              key={cue.id}
+              style={{
+                left: `${edgeX}%`,
+                top: `${edgeY}%`,
+                opacity: cue.intensity,
+                transform: `translate(-50%, -50%) rotate(${deg}deg)`,
+              }}
+              className="fixed w-8 h-8 flex items-center justify-center"
+            >
+              <svg viewBox="0 0 32 32" className="w-7 h-7 drop-shadow-[0_0_6px_rgba(0,0,0,0.85)]">
+                <path
+                  d="M6 20 Q16 6 26 20"
+                  fill="none"
+                  stroke={stroke}
+                  strokeWidth="3.2"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M11 24 Q16 14 21 24"
+                  fill="none"
+                  stroke={stroke}
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  opacity="0.7"
+                />
+              </svg>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Projected 3D Floating Damage Numbers & Combat Callouts */}
+      <div className="fixed inset-0 pointer-events-none" aria-hidden="true">
+        {floatingTexts.map((ft) => (
+          <div
+            key={ft.id}
+            style={{
+              left: `${ft.xPct}%`,
+              top: `${ft.yPct}%`,
+              color: ft.color,
+              opacity: ft.alpha,
+              transform: `translate(-50%, -50%) scale(${ft.scale})`,
+              textShadow: '0 2px 6px rgba(0,0,0,0.92), 0 0 2px rgba(0,0,0,0.95)',
+            }}
+            className="fixed font-display font-extrabold text-base tracking-tight whitespace-nowrap select-none"
+          >
+            {ft.icon ? `${ft.icon} ` : ''}
+            {ft.text}
+          </div>
+        ))}
+      </div>
+
+      {/* First-Person Crosshair & Pointer Lock Hint */}
+      {hud.viewMode === 'first' && (
+        <div className="fixed inset-0 flex items-center justify-center pointer-events-none">
+          <div className="relative w-6 h-6 flex items-center justify-center">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#67e8f9]/90 shadow-[0_0_6px_#22d3ee]" />
+            <span className="absolute top-0 w-0.5 h-1.5 bg-[#e2f5ea]/65" />
+            <span className="absolute bottom-0 w-0.5 h-1.5 bg-[#e2f5ea]/65" />
+            <span className="absolute left-0 h-0.5 w-1.5 bg-[#e2f5ea]/65" />
+            <span className="absolute right-0 h-0.5 w-1.5 bg-[#e2f5ea]/65" />
+          </div>
+        </div>
+      )}
+
+      {!hud.pointerLocked && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-md bg-[#09120e]/92 border border-[#67e8f9]/35 text-xs text-[#bae6fd] pointer-events-none whitespace-nowrap">
+          Click view to lock mouse look · Press V for 1st/3rd Person
+        </div>
+      )}
+
       {/* Top Row: Vitality/Resources (Left) & Progression/Utilities (Right) */}
-      <div className="flex items-start justify-between gap-4">
+      <div className="relative z-10 flex items-start justify-between gap-4">
         {/* Top-Left Cluster: HP, Hunger, Thermal, Active Form & Sanctuary Status */}
         <div className="w-[274px] flex flex-col gap-2">
           <div className="rounded-lg bg-[#09120e]/92 border border-[#86efac]/20 p-3 shadow-[0_8px_24px_rgba(0,0,0,0.45)] space-y-2.5">
@@ -312,12 +407,26 @@ export const GameHud: React.FC<GameHudProps> = ({
                 Bestiary {hud.bestiaryCount}/{hud.bestiaryTotal}
               </span>
             </div>
-            <div className="mt-2 flex justify-end pointer-events-auto">
+            <div className="mt-2 flex justify-end gap-2 pointer-events-auto">
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="hud-view-toggle-btn"
+                title="Toggle 1st / 3rd Person Camera [V]"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleViewMode();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#0f2229] hover:bg-[#163440] border border-[#38bdf8]/35 text-xs font-semibold text-[#bae6fd] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {hud.viewMode === 'first' ? '1st-Person [V]' : '3rd-Person [V]'}
+              </button>
+
               <button
                 type="button"
                 tabIndex={-1}
                 data-testid="hud-evolution-btn"
-                title="Evolution & Character Editor [V]"
+                title="Evolution & Character Editor [Tab / C]"
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onOpenEvolution();
@@ -327,7 +436,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 text-[#a3e635]" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                   <path d="M12 3v18M6 7c3 2 9 2 12 0M6 17c3-2 9-2 12 0M8 12h8" />
                 </svg>
-                Evolution [V]
+                Evolution [Tab]
               </button>
             </div>
           </div>
@@ -456,26 +565,33 @@ export const GameHud: React.FC<GameHudProps> = ({
         {/* Bottom-Left Ability Slots */}
         <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-[#09120e]/92 border border-[#86efac]/20 p-2 shadow-[0_8px_24px_rgba(0,0,0,0.45)] pointer-events-auto">
           <div className="px-2.5 py-1.5 rounded bg-[#11231b] border border-[#284a39]">
-            <div className="text-[11px] font-mono-tabular text-[#67e8f9]">LMB / Spc</div>
+            <div className="text-[11px] font-mono-tabular text-[#67e8f9]">LMB</div>
             <div className="text-xs font-semibold text-[#eef5f0]">Claw Slash</div>
           </div>
 
           <div className="px-2.5 py-1.5 rounded bg-[#11231b] border border-[#284a39]">
-            <div className="text-[11px] font-mono-tabular text-[#fb923c]">RMB / Shift</div>
+            <div className="text-[11px] font-mono-tabular text-[#fb923c]">RMB / T</div>
             <div className="text-xs font-semibold text-[#eef5f0]">Thermal Cone</div>
+          </div>
+
+          <div className="px-2.5 py-1.5 rounded bg-[#11231b] border border-[#284a39]">
+            <div className="text-[11px] font-mono-tabular text-[#a3e635]">Shift / Spc</div>
+            <div className="text-xs font-semibold text-[#eef5f0]">Climb / Jump</div>
           </div>
 
           <div
             className={`px-2.5 py-1.5 rounded border ${
-              hud.eggReady
-                ? 'bg-[#0e2a36] border-[#38bdf8]/50'
-                : 'bg-[#11231b]/70 border-[#284a39]/60 opacity-65'
+              hud.isLayingEgg
+                ? 'bg-[#123846] border-[#67e8f9]'
+                : hud.eggReady
+                  ? 'bg-[#0e2a36] border-[#38bdf8]/50'
+                  : 'bg-[#11231b]/70 border-[#284a39]/60 opacity-65'
             }`}
           >
             <div className="text-[11px] font-mono-tabular text-[#7dd3fc]">
-              E · -{EGG_HUNGER_COST} Food
+              {hud.isLayingEgg ? 'E · Laying...' : `E · -${EGG_HUNGER_COST} Food`}
             </div>
-            <div className="text-xs font-semibold text-[#eef5f0]">Brood Egg</div>
+            <div className="text-xs font-semibold text-[#eef5f0]">Drone Egg</div>
           </div>
 
           <button
@@ -487,13 +603,15 @@ export const GameHud: React.FC<GameHudProps> = ({
               onLayDroneEgg();
             }}
             className={`text-left px-2.5 py-1.5 rounded border cursor-pointer transition-colors ${
-              hud.droneEggReady
-                ? 'bg-[#142e2a] hover:bg-[#1a3e38] border-[#5eead4]/55'
-                : 'bg-[#11231b]/70 border-[#284a39]/60 opacity-65'
+              hud.isLayingEgg
+                ? 'bg-[#123846] border-[#67e8f9]'
+                : hud.droneEggReady
+                  ? 'bg-[#142e2a] hover:bg-[#1a3e38] border-[#5eead4]/55'
+                  : 'bg-[#11231b]/70 border-[#284a39]/60 opacity-65'
             }`}
           >
             <div className="text-[11px] font-mono-tabular text-[#5eead4]">
-              F · -{DRONE_EGG_HUNGER_COST} Food
+              {hud.isLayingEgg ? 'F · Laying...' : `F · -${DRONE_EGG_HUNGER_COST} Food`}
             </div>
             <div className="text-xs font-semibold text-[#eef5f0]">Drone Egg</div>
           </button>

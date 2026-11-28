@@ -11,8 +11,10 @@ import {
   getBiomeDisplayName,
   DRONE_EGG_HUNGER_COST,
   EGG_HUNGER_COST,
+  EGG_LAY_DURATION,
   ENEMY_LEASH_SECONDS,
   evaluateNestSite,
+  computeRearAbdomenEggPosition,
 } from './rules';
 import { WorldProp } from './types';
 
@@ -157,3 +159,36 @@ test('evaluateNestSite classifies rocky defense, dense-tree stealth, open ground
   const blockedRes = evaluateNestSite(0, 0, [makeProp(7, 'boulder', 20, 0)]);
   assert.equal(blockedRes.valid, false);
 });
+
+import { getTerrainHeight2D, getTerrainSlope2D, WORLD_SCALE } from './terrain3d';
+
+test('3D terrain heightmap is flat at spawn clearing and deterministic across seeds', () => {
+  assert.equal(WORLD_SCALE, 0.05);
+  assert.equal(getTerrainHeight2D(0, 0, 482917), 0);
+  assert.equal(getTerrainHeight2D(120, -90, 482917), 0);
+
+  const h1 = getTerrainHeight2D(920, -640, 482917);
+  const h2 = getTerrainHeight2D(920, -640, 482917);
+  assert.equal(h1, h2);
+  assert.ok(Number.isFinite(getTerrainSlope2D(920, -640, 482917)));
+});
+
+test('rear-abdomen egg laying spawns strictly behind character and respects torsoLength/posture/scale', () => {
+  assert.equal(EGG_LAY_DURATION, 1.2);
+
+  for (const angle of [0, Math.PI * 0.25, Math.PI * 0.75, -Math.PI * 0.6, Math.PI]) {
+    const pos = computeRearAbdomenEggPosition(120, -80, angle, 1.0, 0.0, 1.0);
+    const dx = pos.x - 120;
+    const dy = pos.y - (-80);
+    const dot = dx * Math.cos(angle) + dy * Math.sin(angle);
+    assert.ok(dot < -15, `expected egg strictly behind player for angle=${angle}, got dot=${dot}`);
+  }
+
+  const shortTorso = computeRearAbdomenEggPosition(0, 0, 0, 0.8, 0, 1.0);
+  const longTorso = computeRearAbdomenEggPosition(0, 0, 0, 1.5, 0, 1.0);
+  assert.ok(Math.abs(longTorso.x) > Math.abs(shortTorso.x), 'longer torso pushes rear egg socket further behind');
+
+  const scaled = computeRearAbdomenEggPosition(0, 0, 0, 1.0, 0, 1.35);
+  assert.ok(Math.abs(scaled.x) > Math.abs(shortTorso.x), 'larger scale increases rear egg offset');
+});
+
