@@ -3,6 +3,12 @@ import type { EvolvedForm } from './types';
 
 export type CrestStyle = 'swept' | 'crown' | 'razor' | 'spire';
 export type ClawStyle = 'triple' | 'scythe' | 'crusher';
+export type MawState = 'closed' | 'splayed' | 'open';
+export type BroodSacContents = 'empty' | 'egg_sac' | 'hatching';
+export type EggTextureStyle = 'smooth' | 'veined' | 'crystalline';
+export type ForelimbType = 'raptorial_2finger' | 'legacy';
+export type HindLegType = 'digitigrade' | 'plantigrade';
+export type NonSlipPadTexture = 'ridged' | 'hex' | 'suction';
 export type EvolutionCategory = 'Thermal/Offense' | 'Mobility/Stealth' | 'Brood/Armor';
 
 export type EvolutionUpgradeId =
@@ -28,6 +34,68 @@ export interface CharacterFeatures {
   mandibles: boolean;
 }
 
+export interface FaceAnatomicalConfig {
+  mawState: MawState;
+  mawOpenAmount: number; // 0 = closed, 0.5 = splayed, 1 = fully open
+  crestScale: number;
+  crestFeathering: number;
+  finScale: number;
+  finColor: string;
+  finAngle: number; // 0 = folded, 1 = flared wide
+  eyeSize: number;
+  eyeDepth: number;
+  pupilColor: string;
+}
+
+export interface MidBodyAnatomicalConfig {
+  enabled: boolean;
+  segmentLength: number;
+  shortArmsEnabled: boolean;
+  shortArmLength: number;
+  shortArmHandScale: number;
+  shortArmClawSharpness: number;
+}
+
+export interface TorsoAnatomicalConfig {
+  ribMembraneVisible: boolean;
+  ribMembraneColor: string;
+  dorsalSpikeDensity: number; // 2..10
+  dorsalSpikeLength: number;
+  dorsalSpikeCurve: number;
+  spiderLimbsCount: 4 | 6 | 8;
+  spiderLimbLength: number;
+  spiderLimbArticulation: number;
+}
+
+export interface AbdomenAnatomicalConfig {
+  abdomenLength: number;
+  broodSacScale: number;
+  broodSacWidth: number;
+  broodSacDepth: number;
+  broodSacSymmetry: number; // -0.5 (left bias) .. 0 (symmetric) .. +0.5 (right bias)
+  broodSacProximity: number; // -0.5 (rear/tailward) .. 0 (default) .. +0.5 (nearer torso)
+  broodContents: BroodSacContents;
+  eggColor: string;
+  eggTexture: EggTextureStyle;
+  rearScaleLength: number;
+  rearScaleSerration: number;
+}
+
+export interface TailAnatomicalConfig {
+  segmentCount: number; // 3..12
+  dramaticExtension: number; // 0..1 morph target
+  maceEnabled: boolean;
+  maceSize: number;
+  maceSpikeCount: number; // 4..16
+}
+
+export interface LimbsAnatomicalConfig {
+  forelimbType: ForelimbType;
+  hindLegType: HindLegType;
+  nonSlipPadVisible: boolean;
+  nonSlipPadTexture: NonSlipPadTexture;
+}
+
 export interface CharacterAppearance {
   bodyScale: number;
   tailScale: number;
@@ -39,6 +107,12 @@ export interface CharacterAppearance {
   accentColor: string;
   glowColor: string;
   features: CharacterFeatures;
+  face: FaceAnatomicalConfig;
+  midBody: MidBodyAnatomicalConfig;
+  torso: TorsoAnatomicalConfig;
+  abdomen: AbdomenAnatomicalConfig;
+  tail: TailAnatomicalConfig;
+  limbs: LimbsAnatomicalConfig;
 }
 
 export interface EvolutionState {
@@ -307,11 +381,75 @@ export function createDefaultAppearance(): CharacterAppearance {
       tailBarb: false,
       mandibles: false,
     },
+    face: {
+      mawState: 'splayed',
+      mawOpenAmount: 0.45,
+      crestScale: 1.05,
+      crestFeathering: 0.4,
+      finScale: 1.0,
+      finColor: '#38bdf8',
+      finAngle: 0.55,
+      eyeSize: 1.0,
+      eyeDepth: 0.35,
+      pupilColor: '#fde047',
+    },
+    midBody: {
+      enabled: true,
+      segmentLength: 1.0,
+      shortArmsEnabled: true,
+      shortArmLength: 1.0,
+      shortArmHandScale: 1.0,
+      shortArmClawSharpness: 1.0,
+    },
+    torso: {
+      ribMembraneVisible: true,
+      ribMembraneColor: '#9e2a3b',
+      dorsalSpikeDensity: 5,
+      dorsalSpikeLength: 1.0,
+      dorsalSpikeCurve: 0.32,
+      spiderLimbsCount: 4,
+      spiderLimbLength: 1.0,
+      spiderLimbArticulation: 0.8,
+    },
+    abdomen: {
+      abdomenLength: 1.35,
+      broodSacScale: 1.05,
+      broodSacWidth: 1.0,
+      broodSacDepth: 1.0,
+      broodSacSymmetry: 0.0,
+      broodSacProximity: 0.0,
+      broodContents: 'egg_sac',
+      eggColor: '#38bdf8',
+      eggTexture: 'veined',
+      rearScaleLength: 1.0,
+      rearScaleSerration: 0.45,
+    },
+    tail: {
+      segmentCount: 5,
+      dramaticExtension: 0.25,
+      maceEnabled: true,
+      maceSize: 1.0,
+      maceSpikeCount: 8,
+    },
+    limbs: {
+      forelimbType: 'raptorial_2finger',
+      hindLegType: 'digitigrade',
+      nonSlipPadVisible: true,
+      nonSlipPadTexture: 'ridged',
+    },
   };
 }
 
 function clampRange(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
+}
+
+function sanitizeHex(val: unknown, fallback: string): string {
+  return typeof val === 'string' && /^#[0-9a-fA-F]{6}$/.test(val) ? val : fallback;
+}
+
+function sanitizeNum(val: unknown, min: number, max: number, fallback: number): number {
+  return typeof val === 'number' && Number.isFinite(val) ? clampRange(val, min, max) : fallback;
 }
 
 export function sanitizeAppearance(raw: unknown): CharacterAppearance {
@@ -321,38 +459,42 @@ export function sanitizeAppearance(raw: unknown): CharacterAppearance {
 
   const validCrest: CrestStyle[] = ['swept', 'crown', 'razor', 'spire'];
   const validClaw: ClawStyle[] = ['triple', 'scythe', 'crusher'];
+  const validMaw: MawState[] = ['closed', 'splayed', 'open'];
+  const validContents: BroodSacContents[] = ['empty', 'egg_sac', 'hatching'];
+  const validEggTex: EggTextureStyle[] = ['smooth', 'veined', 'crystalline'];
+  const validForelimb: ForelimbType[] = ['raptorial_2finger', 'legacy'];
+  const validHindLeg: HindLegType[] = ['digitigrade', 'plantigrade'];
+  const validPadTex: NonSlipPadTexture[] = ['ridged', 'hex', 'suction'];
+
+  const rawFace = (obj.face ?? {}) as Partial<FaceAnatomicalConfig>;
+  const mawState = rawFace.mawState && validMaw.includes(rawFace.mawState) ? rawFace.mawState : def.face.mawState;
+  const defaultMawAmt = mawState === 'closed' ? 0 : mawState === 'open' ? 1 : 0.45;
+  const mawOpenAmount = sanitizeNum(rawFace.mawOpenAmount, 0, 1, defaultMawAmt);
+  const resolvedMawState: MawState =
+    mawOpenAmount <= 0.18 ? 'closed' : mawOpenAmount >= 0.78 ? 'open' : 'splayed';
+
+  const rawMid = (obj.midBody ?? {}) as Partial<MidBodyAnatomicalConfig>;
+  const rawTorso = (obj.torso ?? {}) as Partial<TorsoAnatomicalConfig>;
+  const rawAbdomen = (obj.abdomen ?? {}) as Partial<AbdomenAnatomicalConfig>;
+  const rawTail = (obj.tail ?? {}) as Partial<TailAnatomicalConfig>;
+  const rawLimbs = (obj.limbs ?? {}) as Partial<LimbsAnatomicalConfig>;
+
+  const rawSpiderCount = rawTorso.spiderLimbsCount;
+  const spiderLimbsCount: 4 | 6 | 8 =
+    rawSpiderCount === 4 || rawSpiderCount === 6 || rawSpiderCount === 8
+      ? rawSpiderCount
+      : def.torso.spiderLimbsCount;
 
   return {
-    bodyScale:
-      typeof obj.bodyScale === 'number' && Number.isFinite(obj.bodyScale)
-        ? clampRange(obj.bodyScale, 0.85, 1.45)
-        : def.bodyScale,
-    tailScale:
-      typeof obj.tailScale === 'number' && Number.isFinite(obj.tailScale)
-        ? clampRange(obj.tailScale, 0.8, 1.5)
-        : def.tailScale,
-    torsoLength:
-      typeof obj.torsoLength === 'number' && Number.isFinite(obj.torsoLength)
-        ? clampRange(obj.torsoLength, 0.75, 1.55)
-        : def.torsoLength,
-    abdomenPosture:
-      typeof obj.abdomenPosture === 'number' && Number.isFinite(obj.abdomenPosture)
-        ? clampRange(obj.abdomenPosture, -0.35, 0.35)
-        : def.abdomenPosture,
+    bodyScale: sanitizeNum(obj.bodyScale, 0.85, 1.45, def.bodyScale),
+    tailScale: sanitizeNum(obj.tailScale, 0.8, 1.8, def.tailScale),
+    torsoLength: sanitizeNum(obj.torsoLength, 0.75, 1.55, def.torsoLength),
+    abdomenPosture: sanitizeNum(obj.abdomenPosture, -0.35, 0.35, def.abdomenPosture),
     crestStyle: obj.crestStyle && validCrest.includes(obj.crestStyle) ? obj.crestStyle : def.crestStyle,
     clawStyle: obj.clawStyle && validClaw.includes(obj.clawStyle) ? obj.clawStyle : def.clawStyle,
-    carapaceColor:
-      typeof obj.carapaceColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(obj.carapaceColor)
-        ? obj.carapaceColor
-        : def.carapaceColor,
-    accentColor:
-      typeof obj.accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(obj.accentColor)
-        ? obj.accentColor
-        : def.accentColor,
-    glowColor:
-      typeof obj.glowColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(obj.glowColor)
-        ? obj.glowColor
-        : def.glowColor,
+    carapaceColor: sanitizeHex(obj.carapaceColor, def.carapaceColor),
+    accentColor: sanitizeHex(obj.accentColor, def.accentColor),
+    glowColor: sanitizeHex(obj.glowColor, def.glowColor),
     features: {
       dorsalSpines:
         typeof obj.features?.dorsalSpines === 'boolean'
@@ -382,6 +524,115 @@ export function sanitizeAppearance(raw: unknown): CharacterAppearance {
         typeof obj.features?.mandibles === 'boolean'
           ? obj.features.mandibles
           : def.features.mandibles,
+    },
+    face: {
+      mawState: resolvedMawState,
+      mawOpenAmount,
+      crestScale: sanitizeNum(rawFace.crestScale, 0.5, 1.8, def.face.crestScale),
+      crestFeathering: sanitizeNum(rawFace.crestFeathering, 0, 1, def.face.crestFeathering),
+      finScale: sanitizeNum(rawFace.finScale, 0.4, 1.8, def.face.finScale),
+      finColor: sanitizeHex(rawFace.finColor, def.face.finColor),
+      finAngle: sanitizeNum(rawFace.finAngle, 0, 1, def.face.finAngle),
+      eyeSize: sanitizeNum(rawFace.eyeSize, 0.5, 2.0, def.face.eyeSize),
+      eyeDepth: sanitizeNum(rawFace.eyeDepth, 0, 1, def.face.eyeDepth),
+      pupilColor: sanitizeHex(rawFace.pupilColor, def.face.pupilColor),
+    },
+    midBody: {
+      enabled: typeof rawMid.enabled === 'boolean' ? rawMid.enabled : def.midBody.enabled,
+      segmentLength: sanitizeNum(rawMid.segmentLength, 0.6, 1.6, def.midBody.segmentLength),
+      shortArmsEnabled:
+        typeof rawMid.shortArmsEnabled === 'boolean'
+          ? rawMid.shortArmsEnabled
+          : def.midBody.shortArmsEnabled,
+      shortArmLength: sanitizeNum(rawMid.shortArmLength, 0.5, 1.6, def.midBody.shortArmLength),
+      shortArmHandScale: sanitizeNum(rawMid.shortArmHandScale, 0.6, 1.7, def.midBody.shortArmHandScale),
+      shortArmClawSharpness: sanitizeNum(
+        rawMid.shortArmClawSharpness,
+        0.3,
+        1.8,
+        def.midBody.shortArmClawSharpness
+      ),
+    },
+    torso: {
+      ribMembraneVisible:
+        typeof rawTorso.ribMembraneVisible === 'boolean'
+          ? rawTorso.ribMembraneVisible
+          : def.torso.ribMembraneVisible,
+      ribMembraneColor: sanitizeHex(rawTorso.ribMembraneColor, def.torso.ribMembraneColor),
+      dorsalSpikeDensity: Math.round(
+        sanitizeNum(rawTorso.dorsalSpikeDensity, 2, 10, def.torso.dorsalSpikeDensity)
+      ),
+      dorsalSpikeLength: sanitizeNum(rawTorso.dorsalSpikeLength, 0.4, 1.8, def.torso.dorsalSpikeLength),
+      dorsalSpikeCurve: sanitizeNum(rawTorso.dorsalSpikeCurve, -0.5, 0.9, def.torso.dorsalSpikeCurve),
+      spiderLimbsCount,
+      spiderLimbLength: sanitizeNum(rawTorso.spiderLimbLength, 0.6, 1.7, def.torso.spiderLimbLength),
+      spiderLimbArticulation: sanitizeNum(
+        rawTorso.spiderLimbArticulation,
+        0.2,
+        1.4,
+        def.torso.spiderLimbArticulation
+      ),
+    },
+    abdomen: {
+      abdomenLength: sanitizeNum(rawAbdomen.abdomenLength, 0.8, 2.2, def.abdomen.abdomenLength),
+      broodSacScale: sanitizeNum(rawAbdomen.broodSacScale, 0.7, 1.6, def.abdomen.broodSacScale),
+      broodSacWidth: sanitizeNum(rawAbdomen.broodSacWidth, 0.55, 1.85, def.abdomen.broodSacWidth),
+      broodSacDepth: sanitizeNum(rawAbdomen.broodSacDepth, 0.55, 1.85, def.abdomen.broodSacDepth),
+      broodSacSymmetry: sanitizeNum(
+        rawAbdomen.broodSacSymmetry,
+        -0.5,
+        0.5,
+        def.abdomen.broodSacSymmetry
+      ),
+      broodSacProximity: sanitizeNum(
+        rawAbdomen.broodSacProximity,
+        -0.5,
+        0.5,
+        def.abdomen.broodSacProximity
+      ),
+      broodContents:
+        rawAbdomen.broodContents && validContents.includes(rawAbdomen.broodContents)
+          ? rawAbdomen.broodContents
+          : def.abdomen.broodContents,
+      eggColor: sanitizeHex(rawAbdomen.eggColor, def.abdomen.eggColor),
+      eggTexture:
+        rawAbdomen.eggTexture && validEggTex.includes(rawAbdomen.eggTexture)
+          ? rawAbdomen.eggTexture
+          : def.abdomen.eggTexture,
+      rearScaleLength: sanitizeNum(rawAbdomen.rearScaleLength, 0.5, 1.8, def.abdomen.rearScaleLength),
+      rearScaleSerration: sanitizeNum(
+        rawAbdomen.rearScaleSerration,
+        0,
+        1,
+        def.abdomen.rearScaleSerration
+      ),
+    },
+    tail: {
+      segmentCount: Math.round(sanitizeNum(rawTail.segmentCount, 3, 12, def.tail.segmentCount)),
+      dramaticExtension: sanitizeNum(rawTail.dramaticExtension, 0, 1, def.tail.dramaticExtension),
+      maceEnabled: typeof rawTail.maceEnabled === 'boolean' ? rawTail.maceEnabled : def.tail.maceEnabled,
+      maceSize: sanitizeNum(rawTail.maceSize, 0.5, 1.8, def.tail.maceSize),
+      maceSpikeCount: Math.round(
+        sanitizeNum(rawTail.maceSpikeCount, 4, 16, def.tail.maceSpikeCount)
+      ),
+    },
+    limbs: {
+      forelimbType:
+        rawLimbs.forelimbType && validForelimb.includes(rawLimbs.forelimbType)
+          ? rawLimbs.forelimbType
+          : def.limbs.forelimbType,
+      hindLegType:
+        rawLimbs.hindLegType && validHindLeg.includes(rawLimbs.hindLegType)
+          ? rawLimbs.hindLegType
+          : def.limbs.hindLegType,
+      nonSlipPadVisible:
+        typeof rawLimbs.nonSlipPadVisible === 'boolean'
+          ? rawLimbs.nonSlipPadVisible
+          : def.limbs.nonSlipPadVisible,
+      nonSlipPadTexture:
+        rawLimbs.nonSlipPadTexture && validPadTex.includes(rawLimbs.nonSlipPadTexture)
+          ? rawLimbs.nonSlipPadTexture
+          : def.limbs.nonSlipPadTexture,
     },
   };
 }

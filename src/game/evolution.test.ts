@@ -133,3 +133,96 @@ test('matriarch body growth and abdomen/torso appearance customization expand sc
   assert.equal(stats.slashDamageBonus, 18);
   assert.ok(stats.slashRangeTotal > 135);
 });
+
+test('model-sheet anatomical sub-configs validate choices and clamp morph targets', () => {
+  const custom = sanitizeAppearance({
+    face: {
+      mawOpenAmount: 1.5,
+      crestScale: 0.1,
+      crestFeathering: 0.75,
+      finScale: 2.5,
+      finColor: '#22c55e',
+      finAngle: -0.2,
+      eyeSize: 3.0,
+      eyeDepth: 0.8,
+      pupilColor: 'bad-hex',
+    },
+    midBody: {
+      enabled: false,
+      segmentLength: 2.1,
+      shortArmsEnabled: true,
+      shortArmLength: 0.2,
+      shortArmHandScale: 1.5,
+      shortArmClawSharpness: 1.6,
+    },
+    torso: {
+      ribMembraneVisible: false,
+      ribMembraneColor: '#b91c1c',
+      dorsalSpikeDensity: 14,
+      dorsalSpikeLength: 1.4,
+      dorsalSpikeCurve: 0.6,
+      spiderLimbsCount: 8,
+      spiderLimbLength: 1.3,
+      spiderLimbArticulation: 1.1,
+    },
+    abdomen: {
+      abdomenLength: 3.1,
+      broodSacScale: 1.4,
+      broodSacWidth: 2.5,
+      broodSacDepth: 0.2,
+      broodSacSymmetry: -0.9,
+      broodSacProximity: 1.2,
+      broodContents: 'hatching',
+      eggColor: '#a3e635',
+      eggTexture: 'crystalline',
+      rearScaleLength: 1.5,
+      rearScaleSerration: 0.9,
+    },
+    tail: {
+      segmentCount: 15,
+      dramaticExtension: 0.95,
+      maceEnabled: true,
+      maceSize: 1.6,
+      maceSpikeCount: 20,
+    },
+    limbs: {
+      forelimbType: 'raptorial_2finger',
+      hindLegType: 'digitigrade',
+      nonSlipPadVisible: true,
+      nonSlipPadTexture: 'suction',
+    },
+  });
+
+  assert.equal(custom.face.mawOpenAmount, 1);
+  assert.equal(custom.face.mawState, 'open');
+  assert.equal(custom.face.crestScale, 0.5);
+  assert.equal(custom.face.finScale, 1.8);
+  assert.equal(custom.face.finAngle, 0);
+  assert.equal(custom.face.eyeSize, 2.0);
+  assert.equal(custom.face.pupilColor, createDefaultAppearance().face.pupilColor);
+
+  assert.equal(custom.midBody.enabled, false);
+  assert.equal(custom.midBody.segmentLength, 1.6);
+  assert.equal(custom.midBody.shortArmLength, 0.5);
+
+  assert.equal(custom.torso.ribMembraneVisible, false);
+  assert.equal(custom.torso.dorsalSpikeDensity, 10);
+  assert.equal(custom.torso.spiderLimbsCount, 8);
+
+  assert.equal(custom.abdomen.abdomenLength, 2.2);
+  assert.equal(custom.abdomen.broodSacWidth, 1.85);
+  assert.equal(custom.abdomen.broodSacDepth, 0.55);
+  assert.equal(custom.abdomen.broodSacSymmetry, -0.5);
+  assert.equal(custom.abdomen.broodSacProximity, 0.5);
+  assert.equal(custom.abdomen.broodContents, 'hatching');
+  assert.equal(custom.abdomen.eggTexture, 'crystalline');
+
+  assert.equal(custom.tail.segmentCount, 12);
+  assert.equal(custom.tail.dramaticExtension, 0.95);
+  assert.equal(custom.tail.maceSpikeCount, 16);
+
+  assert.equal(custom.limbs.forelimbType, 'raptorial_2finger');
+  assert.equal(custom.limbs.hindLegType, 'digitigrade');
+  assert.equal(custom.limbs.nonSlipPadTexture, 'suction');
+});
+
