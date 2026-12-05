@@ -21,6 +21,8 @@ interface GameHudProps {
   onOpenBestiary: () => void;
   onOpenEvolution: () => void;
   onToggleViewMode: () => void;
+  onAcidSpit: () => void;
+  onLayBroodEgg: () => void;
   onLayDroneEgg: () => void;
   onRoar: () => void;
   onLeap: () => void;
@@ -41,6 +43,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   onOpenBestiary,
   onOpenEvolution,
   onToggleViewMode,
+  onAcidSpit,
+  onLayBroodEgg,
   onLayDroneEgg,
   onRoar,
   onLeap,
@@ -389,8 +393,9 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div className="mt-1 flex items-center justify-end gap-2 text-xs text-[#7dd3fc] font-mono-tabular">
               <span data-testid="hud-brood">
                 Brood {hud.hatchlingCount}
-                {hud.droneCount > 0 ? ` (${hud.droneCount} Drone)` : ''}
-                {hud.eggCount > 0 ? ` +${hud.eggCount} Egg` : ''} / {hud.maxBrood}
+                {hud.droneCount > 0 ? ` (${hud.droneCount} Flying Drone)` : ''}
+                {hud.eggCount > 0 ? ` +${hud.eggCount} Egg` : ''}{' '}
+                {hud.unlimitedBrood ? '· ∞' : `/ ${hud.maxBrood}`}
               </span>
               <span aria-hidden="true">·</span>
               <span className="text-[#a3e635]" data-testid="hud-biomass">
@@ -579,20 +584,47 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div className="text-xs font-semibold text-[#eef5f0]">Climb / Jump</div>
           </div>
 
-          <div
-            className={`px-2.5 py-1.5 rounded border ${
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="hud-acid-spit-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onAcidSpit();
+            }}
+            className={`text-left px-2.5 py-1.5 rounded border cursor-pointer transition-colors ${
+              hud.acidSpitReady
+                ? 'bg-[#1c2b10] hover:bg-[#273d16] border-[#a3e635]/60'
+                : 'bg-[#11231b]/70 border-[#284a39]/60 opacity-65'
+            }`}
+          >
+            <div className="text-[11px] font-mono-tabular text-[#a3e635]">
+              {hud.acidSpitReady ? 'X · Mouth' : `X · ${Math.round(hud.acidSpitCooldownRatio * 100)}%`}
+            </div>
+            <div className="text-xs font-semibold text-[#eef5f0]">Acid Spit</div>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="hud-brood-egg-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onLayBroodEgg();
+            }}
+            className={`text-left px-2.5 py-1.5 rounded border cursor-pointer transition-colors ${
               hud.isLayingEgg
                 ? 'bg-[#123846] border-[#67e8f9]'
                 : hud.eggReady
-                  ? 'bg-[#0e2a36] border-[#38bdf8]/50'
+                  ? 'bg-[#0e2a36] hover:bg-[#143b4c] border-[#38bdf8]/50'
                   : 'bg-[#11231b]/70 border-[#284a39]/60 opacity-65'
             }`}
           >
             <div className="text-[11px] font-mono-tabular text-[#7dd3fc]">
               {hud.isLayingEgg ? 'E · Laying...' : `E · -${EGG_HUNGER_COST} Food`}
             </div>
-            <div className="text-xs font-semibold text-[#eef5f0]">Drone Egg</div>
-          </div>
+            <div className="text-xs font-semibold text-[#eef5f0]">Brood Egg</div>
+          </button>
 
           <button
             type="button"
@@ -613,7 +645,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div className="text-[11px] font-mono-tabular text-[#5eead4]">
               {hud.isLayingEgg ? 'F · Laying...' : `F · -${DRONE_EGG_HUNGER_COST} Food`}
             </div>
-            <div className="text-xs font-semibold text-[#eef5f0]">Drone Egg</div>
+            <div className="text-xs font-semibold text-[#eef5f0]">Flying Drone</div>
           </button>
 
           <button

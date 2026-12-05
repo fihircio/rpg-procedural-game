@@ -515,6 +515,7 @@ export interface XenogorgonAnimateOpts {
   slashTimer: number;
   slashDir: number;
   isBreathing: boolean;
+  isSpittingAcid?: boolean;
   hitFlash: number;
   worldPos?: { x: number; y: number; z: number };
   headingAngle?: number;
@@ -781,8 +782,8 @@ function createCurvedClawGeo(
   const indices: number[] = [];
 
   for (let r = 0; r < rings; r++) {
-    const t = r / segsLen;
-    const rad = Math.max(0.001, rBase * Math.pow(1 - t, 0.85));
+    const t = Math.max(0, Math.min(1, r / segsLen));
+    const rad = Math.max(0.001, rBase * Math.pow(Math.max(0, 1 - t), 0.85));
     const theta = t * curveAngle;
     // Arc centerline in XY plane curving along -X as it rises in +Y
     const cx = -Math.sin(theta * 0.65) * (t * len * 0.48);
@@ -825,15 +826,17 @@ function createCarapaceScaleGeo(len: number, width: number, thickness: number, a
   const geo = new THREE.BoxGeometry(len, thickness, width, 4, 1, 4);
   const pos = geo.attributes.position;
   const colors = new Float32Array(pos.count * 3);
+  const safeLen = Math.max(1e-4, len);
+  const safeWidth = Math.max(1e-4, width);
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
-    const u = (x / len) + 0.5; // 0 = rear tip (-X), 1 = front root (+X)
-    const v = Math.abs(z) / (width * 0.5 + 1e-4); // 0 center, 1 edge
+    const u = Math.max(0, Math.min(1, x / safeLen + 0.5)); // 0 = rear tip (-X), 1 = front root (+X)
+    const v = Math.min(1, Math.abs(z) / (safeWidth * 0.5 + 1e-4)); // 0 center, 1 edge
     const taperW = 0.25 + 0.75 * Math.sin(Math.min(1, u * 0.85) * Math.PI * 0.5);
     const keel = (1 - v) * thickness * 0.75;
-    const drop = Math.pow(1 - u, 1.4) * arch - v * v * arch * 0.6;
+    const drop = Math.pow(Math.max(0, 1 - u), 1.4) * arch - v * v * arch * 0.6;
     pos.setXYZ(i, x, y * (1 - v * 0.5) + (y > 0 ? keel : 0) + drop, z * taperW);
 
     // Darken under-scale and root joint crease
@@ -843,6 +846,7 @@ function createCarapaceScaleGeo(len: number, width: number, thickness: number, a
     colors[i * 3 + 2] = ao;
   }
   geo.computeVertexNormals();
+  geo.computeBoundingSphere();
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return geo;
 }
@@ -988,7 +992,7 @@ function createKnifeBladeGeo(len: number, width: number, thickness: number): THR
     const wProfile =
       u < 0.22
         ? 0.55 + (u / 0.22) * 0.45
-        : Math.max(0.012, Math.pow(1 - (u - 0.22) / 0.78, 0.78));
+        : Math.max(0.012, Math.pow(Math.max(0, 1 - (u - 0.22) / 0.78), 0.78));
     const halfH = width * 0.5 * wProfile;
     const halfT = thickness * 0.5 * Math.max(0.04, 1 - u * 0.88);
     const serration = u > 0.15 && u < 0.72 ? Math.sin(u * Math.PI * 10) * width * 0.035 : 0;
@@ -1993,48 +1997,54 @@ export function buildXenogorgon3DMesh(
   }
 
   // =========================================================================
-  // 4. NECK + DEPLOYABLE FIN FRILLS + HEAD + DEMOGORGON 5-PETAL MAW + EYES
+  // 4. NECK (STANDARD / LONGER) + DEPLOYABLE FIN FRILLS + HEAD + CROWN + MAW
   // =========================================================================
+  const neckLenMult = faceCfg.longNeck ? 1.82 : 1.0;
   const neckPivot = new THREE.Group();
   neckPivot.position.set(midCfg.enabled ? midLen * 0.85 : 0.12, 0.07, 0);
   midBodyPivot.add(neckPivot);
 
   const neckFlesh = new THREE.Mesh(
-    createSculptedSegmentGeo(0.22, 0.145, 0.155, 14, 10, {
+    createSculptedSegmentGeo(0.22 * neckLenMult, 0.145, 0.155, 16, 10, {
       frontTaper: 0.78,
       rearTaper: 0.95,
       dorsalRidge: 0.06,
       ventralPinch: 0.12,
-      ribFreq: 4,
+      ribFreq: faceCfg.longNeck ? 6 : 4,
       ribDepth: 0.04,
     }),
     fleshMat
   );
-  neckFlesh.position.set(0.14, 0, 0);
+  neckFlesh.position.set(0.14 * neckLenMult, faceCfg.longNeck ? 0.025 : 0, 0);
+  neckFlesh.rotation.z = faceCfg.longNeck ? 0.14 : 0;
   neckFlesh.castShadow = true;
   neckFlesh.receiveShadow = true;
   neckPivot.add(neckFlesh);
 
   // Overlapping segmented chitin neck armor rings under the fin
-  for (let nr = 0; nr < 3; nr++) {
+  const neckRingCount = faceCfg.longNeck ? 5 : 3;
+  for (let nr = 0; nr < neckRingCount; nr++) {
+    const tRing = nr / Math.max(1, neckRingCount - 1);
+    const ringX = (0.05 + tRing * 0.18) * neckLenMult;
+    const ringY = (faceCfg.longNeck ? tRing * 0.045 : 0) + 0.01;
     const neckRing = new THREE.Mesh(
       applyCavityAO(
-        new THREE.TorusGeometry(0.145 - nr * 0.012, 0.025, 6, 12, Math.PI * 1.25),
+        new THREE.TorusGeometry(0.145 - tRing * 0.024, 0.025, 6, 12, Math.PI * 1.25),
         (_x, y) => 0.56 + 0.44 * Math.max(0, y / 0.14)
       ),
       chitinMat
     );
     neckRing.rotation.y = Math.PI * 0.5;
     neckRing.rotation.x = -Math.PI * 0.12;
-    neckRing.position.set(0.05 + nr * 0.085, 0.01, 0);
+    neckRing.position.set(ringX, ringY, 0);
     neckRing.castShadow = true;
     neckPivot.add(neckRing);
 
     const neckPlate = new THREE.Mesh(
-      createCarapaceScaleGeo(0.11, 0.24 - nr * 0.02, 0.032, 0.05),
+      createCarapaceScaleGeo(0.11, 0.24 - tRing * 0.04, 0.032, 0.05),
       accentArmorMat
     );
-    neckPlate.position.set(0.06 + nr * 0.085, 0.12 - nr * 0.01, 0);
+    neckPlate.position.set(ringX + 0.01, ringY + 0.11 - tRing * 0.015, 0);
     neckPlate.rotation.z = -0.18;
     neckPlate.castShadow = true;
     neckPivot.add(neckPlate);
@@ -2044,7 +2054,7 @@ export function buildXenogorgon3DMesh(
   const finPivots: Array<{ pivot: THREE.Group; side: number }> = [];
   for (const side of [-1, 1]) {
     const finPivot = new THREE.Group();
-    finPivot.position.set(0.14, 0.04, side * 0.13);
+    finPivot.position.set(0.14 * neckLenMult, 0.04 + (faceCfg.longNeck ? 0.025 : 0), side * 0.13);
     neckPivot.add(finPivot);
 
     const fScale = faceCfg.finScale;
@@ -2073,7 +2083,7 @@ export function buildXenogorgon3DMesh(
 
   // Head Group
   const headGroup = new THREE.Group();
-  headGroup.position.set(0.26, 0.05, 0);
+  headGroup.position.set(0.26 * neckLenMult, 0.05 + (faceCfg.longNeck ? 0.055 : 0), 0);
   neckPivot.add(headGroup);
 
   const cranium = new THREE.Mesh(
@@ -2281,6 +2291,53 @@ export function buildXenogorgon3DMesh(
       spine.castShadow = true;
       headGroup.add(spine);
     }
+  }
+
+  // Regal Armored Head Crown on Top of Cranium (Neck & Fin toggle)
+  if (faceCfg.headCrown) {
+    const crownGroup = new THREE.Group();
+    crownGroup.position.set(0.01, 0.215, 0);
+    headGroup.add(crownGroup);
+
+    const circlet = new THREE.Mesh(
+      applyCavityAO(
+        new THREE.TorusGeometry(0.145, 0.024, 6, 16),
+        (_x, y) => 0.65 + 0.35 * Math.max(0, y / 0.14)
+      ),
+      accentArmorMat
+    );
+    circlet.rotation.x = Math.PI * 0.5;
+    circlet.rotation.y = -0.14;
+    circlet.castShadow = true;
+    crownGroup.add(circlet);
+
+    // 7 Fanned Sovereign Crown Spires
+    for (let k = -3; k <= 3; k++) {
+      const absK = Math.abs(k);
+      const angle = k * 0.38;
+      const spireLen = (0.36 - absK * 0.045) * (0.9 + cScale * 0.2);
+      const px = Math.cos(angle) * 0.11;
+      const pz = Math.sin(angle) * 0.125;
+
+      const cBase = new THREE.Mesh(createSocketCollarGeo(0.032, 0.03), chitinMat);
+      cBase.position.set(px, 0.01, pz);
+      crownGroup.add(cBase);
+
+      const spire = new THREE.Mesh(
+        createCurvedClawGeo(spireLen, 0.034 - absK * 0.004, 0.26, 7, 5),
+        k === 0 ? boneMat : spikeMat
+      );
+      spire.position.set(px, 0.01, pz);
+      spire.rotation.z = -0.12 + absK * 0.05;
+      spire.rotation.x = k * 0.16;
+      spire.castShadow = true;
+      crownGroup.add(spire);
+    }
+
+    // Center Royal Crown Gem
+    const crownGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.042, 0), glowMat);
+    crownGem.position.set(0.14, 0.048, 0);
+    crownGroup.add(crownGem);
   }
 
   // =========================================================================
@@ -2532,8 +2589,15 @@ export function buildXenogorgon3DMesh(
   const legPairs: Array<{ left: THREE.Group; right: THREE.Group; phaseOffset: number }> = [];
   const ikLegs: LegIKJoint[] = [];
 
-  const legXs: number[] = [-0.32 * torsoLen - 0.14 * abdLen];
-  if (torsoLen > 1.25 || abdLen > 1.65) {
+  const legXs: number[] =
+    torsoLen >= 1.52
+      ? [
+          -0.16 * torsoLen - 0.08 * abdLen,
+          -0.44 * torsoLen - 0.16 * abdLen,
+          -0.72 * torsoLen - 0.24 * abdLen,
+        ]
+      : [-0.32 * torsoLen - 0.14 * abdLen];
+  if (torsoLen < 1.52 && (torsoLen > 1.25 || abdLen > 1.65)) {
     legXs.push(-0.62 * torsoLen - 0.24 * abdLen);
   }
 
@@ -2794,6 +2858,7 @@ export function buildXenogorgon3DMesh(
       slashTimer,
       slashDir,
       isBreathing,
+      isSpittingAcid = false,
       hitFlash,
       worldPos,
       headingAngle,
@@ -2936,19 +3001,29 @@ export function buildXenogorgon3DMesh(
       midBodyPivot.rotation.z = breathWave * 0.025 + archCurve * 0.08;
       neckPivot.rotation.y = -turnBend * 0.32;
       headGroup.rotation.y = Math.sin(time * 1.4) * 0.07 - turnBend * 0.55;
-      headGroup.rotation.z = archCurve * 0.14;
+      headGroup.rotation.z = archCurve * 0.14 + (isSpittingAcid ? 0.12 : 0);
 
       // Neck Fin Frill deployment angle morph + subtle flutter
-      const finDeploy = faceCfg.finAngle * 1.05 + (isBreathing || previewAnim === 'maw_bloom' ? 0.25 : 0);
+      const finDeploy = faceCfg.finAngle * 1.05 + (isBreathing || isSpittingAcid || previewAnim === 'maw_bloom' ? 0.28 : 0);
       for (const fp of finPivots) {
         fp.pivot.rotation.y = fp.side * -(0.18 + finDeploy * 0.92 + Math.sin(time * 3.1) * 0.05);
       }
 
       // Demogorgon 5-Petal Radial Maw Morph Target (0 = closed, 0.45 = splayed, 1 = fully open)
-      const effectiveMaw = isBreathing ? Math.max(0.88, mawOverride) : mawOverride;
+      const effectiveMaw = isSpittingAcid ? 1.0 : isBreathing ? Math.max(0.88, mawOverride) : mawOverride;
       const petalSpreadAngle = 0.06 + effectiveMaw * 1.12;
       for (let p = 0; p < mawPetalPivots.length; p++) {
         mawPetalPivots[p].rotation.z = -petalSpreadAngle + Math.sin(time * 3.4 + p) * 0.025;
+      }
+
+      if (isSpittingAcid) {
+        glowMat.color.set('#a3e635');
+        glowMat.emissive.set('#84cc16');
+        glowMat.emissiveIntensity = 2.4;
+      } else {
+        glowMat.color.set(glowHex);
+        glowMat.emissive.set(glowHex);
+        glowMat.emissiveIntensity = 1.15;
       }
 
       // Short Arms subtle grasping articulation on Added Mid-Body
@@ -3169,6 +3244,7 @@ export interface FirstPersonRig {
     slashTimer: number;
     slashDir: number;
     isBreathing: boolean;
+    isSpittingAcid?: boolean;
     eggLayProgress?: number;
   }) => void;
   dispose: () => void;
@@ -3337,6 +3413,7 @@ export function buildFirstPersonRig(
       slashTimer,
       slashDir,
       isBreathing,
+      isSpittingAcid = false,
       eggLayProgress = 0,
     }) => {
       const brace = eggLayProgress > 0 && eggLayProgress < 1 ? Math.sin(eggLayProgress * Math.PI) : 0;
@@ -3369,8 +3446,22 @@ export function buildFirstPersonRig(
         rightArm.rotation.set(climbPitch - idleSway, 0, 0);
       }
 
-      jawGroup.position.y = isBreathing ? -0.31 : -0.41;
-      jawGroup.rotation.x = isBreathing ? -0.28 + Math.sin(time * 24) * 0.04 : 0.15;
+      const mawOpen = isBreathing || isSpittingAcid;
+      jawGroup.position.y = mawOpen ? -0.3 : -0.41;
+      jawGroup.rotation.x = isSpittingAcid
+        ? -0.36 + Math.sin(time * 32) * 0.06
+        : isBreathing
+          ? -0.28 + Math.sin(time * 24) * 0.04
+          : 0.15;
+      if (isSpittingAcid) {
+        emberMat.color.set('#a3e635');
+        emberMat.emissive.set('#84cc16');
+        emberMat.emissiveIntensity = 2.4;
+      } else {
+        emberMat.color.set(glowHex);
+        emberMat.emissive.set(glowHex);
+        emberMat.emissiveIntensity = 1.35;
+      }
     },
     dispose: () => {
       disposeObject3D(root);
@@ -3735,7 +3826,7 @@ export interface Enemy3DRig {
   root: THREE.Group;
   body: THREE.Group;
   spotlight?: THREE.Mesh;
-  animate: (time: number, gaitPhase: number, aiState: string, hitFlash: number, burnTimer: number) => void;
+  animate: (time: number, gaitPhase: number, aiState: string, hitFlash: number, burnTimer: number, acidTimer?: number) => void;
   dispose: () => void;
 }
 
@@ -3872,12 +3963,15 @@ export function buildEnemy3D(kind: EnemyKind, radiusMeters: number, textures: Sh
     root,
     body,
     spotlight,
-    animate: (time, gaitPhase, aiState, hitFlash, burnTimer) => {
+    animate: (time, gaitPhase, aiState, hitFlash, burnTimer, acidTimer = 0) => {
       body.position.y = Math.abs(Math.sin(gaitPhase)) * 0.12;
       body.rotation.z = aiState === 'windup' ? 0.22 : Math.sin(time * 2) * 0.03;
       if (hitFlash > 0) {
         mainMat.emissive.set('#ffffff');
         mainMat.emissiveIntensity = 0.6;
+      } else if (acidTimer > 0) {
+        mainMat.emissive.set('#84cc16');
+        mainMat.emissiveIntensity = 0.55 + Math.sin(time * 16) * 0.2;
       } else if (burnTimer > 0) {
         mainMat.emissive.set('#f97316');
         mainMat.emissiveIntensity = 0.55;
@@ -3993,6 +4087,61 @@ export function buildAlly3D(
       leg.castShadow = true;
       group.add(leg);
     }
+  }
+
+  // Articulated Flying Drone Wings (chitin bone spars + glowing translucent wing membranes)
+  if (isDrone) {
+    const wingMembraneMat = new THREE.MeshStandardMaterial({
+      color: '#38bdf8',
+      emissive: '#0284c7',
+      emissiveIntensity: 0.55,
+      transparent: true,
+      opacity: 0.62,
+      roughness: 0.28,
+      metalness: 0.08,
+      side: THREE.DoubleSide,
+    });
+
+    const makeWing = (side: -1 | 1): THREE.Group => {
+      const wingPivot = new THREE.Group();
+      wingPivot.position.set(s * 0.12, s * 0.94, side * s * 0.22);
+
+      // Swept leading-edge bone spar
+      const spar = new THREE.Mesh(
+        createCurvedClawGeo(s * 1.45, s * 0.065, 0.42, 6, 4),
+        accMat
+      );
+      spar.rotation.x = side * Math.PI * 0.5;
+      spar.rotation.y = -0.35;
+      spar.castShadow = true;
+      wingPivot.add(spar);
+
+      // Primary aerodynamic wing membrane
+      const membrane = new THREE.Mesh(
+        createCarapaceScaleGeo(s * 0.9, s * 1.45, s * 0.025, 0.06),
+        wingMembraneMat
+      );
+      membrane.rotation.y = side * -0.18;
+      membrane.position.set(-s * 0.25, 0, side * s * 0.72);
+      wingPivot.add(membrane);
+
+      // Secondary trailing winglet
+      const secondary = new THREE.Mesh(
+        createCarapaceScaleGeo(s * 0.58, s * 0.95, s * 0.02, 0.04),
+        wingMembraneMat
+      );
+      secondary.rotation.y = side * -0.45;
+      secondary.position.set(-s * 0.46, -s * 0.02, side * s * 0.42);
+      wingPivot.add(secondary);
+
+      return wingPivot;
+    };
+
+    const leftWing = makeWing(-1);
+    const rightWing = makeWing(1);
+    group.add(leftWing, rightWing);
+    group.userData.leftWing = leftWing;
+    group.userData.rightWing = rightWing;
   }
 
   return group;

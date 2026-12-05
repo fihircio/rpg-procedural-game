@@ -282,11 +282,85 @@ export function createGroundDetailTexture(): THREE.CanvasTexture {
   return createGroundDetailTextures(4).map;
 }
 
+export interface AcidCrater {
+  x: number;
+  y: number;
+  radius: number;
+  depthMeters: number;
+}
+
+export function getCraterOffset2D(wx: number, wy: number, craters: readonly AcidCrater[]): number {
+  let offset = 0;
+  for (let i = 0; i < craters.length; i++) {
+    const c = craters[i];
+    const dist = Math.hypot(wx - c.x, wy - c.y);
+    if (dist < c.radius) {
+      const falloff = 1 - dist / c.radius;
+      offset += Math.pow(falloff, 1.35) * (c.depthMeters / WORLD_SCALE);
+    }
+  }
+  return offset;
+}
+
+export function deformTerrainAcidCrater(
+  mesh: THREE.Mesh,
+  wx: number,
+  wy: number,
+  radius2D: number,
+  depthMeters: number
+): boolean {
+  const geo = mesh.geometry;
+  const posAttr = geo.attributes.position as THREE.BufferAttribute | undefined;
+  const colorAttr = geo.attributes.color as THREE.BufferAttribute | undefined;
+  if (!posAttr) return false;
+
+  const centerX2D = mesh.position.x / WORLD_SCALE;
+  const centerY2D = mesh.position.z / WORLD_SCALE;
+  const halfSpan = CHUNK_SIZE * 0.5 + radius2D;
+  if (Math.abs(wx - centerX2D) > halfSpan || Math.abs(wy - centerY2D) > halfSpan) {
+    return false;
+  }
+
+  let modified = false;
+  for (let i = 0; i < posAttr.count; i++) {
+    const vx = centerX2D + posAttr.getX(i) / WORLD_SCALE;
+    const vz = centerY2D + posAttr.getZ(i) / WORLD_SCALE;
+    const dist = Math.hypot(vx - wx, vz - wy);
+    if (dist < radius2D) {
+      const falloff = 1 - dist / radius2D;
+      const drop = Math.pow(falloff, 1.35) * depthMeters;
+      posAttr.setY(i, posAttr.getY(i) - drop);
+      if (colorAttr) {
+        const meltMix = clamp(falloff * 0.85, 0, 0.88);
+        const r = colorAttr.getX(i);
+        const g = colorAttr.getY(i);
+        const b = colorAttr.getZ(i);
+        // Acid-scarred emerald/caustic crater tint
+        colorAttr.setXYZ(
+          i,
+          r * (1 - meltMix) + 0.16 * meltMix,
+          g * (1 - meltMix) + 0.34 * meltMix,
+          b * (1 - meltMix) + 0.05 * meltMix
+        );
+      }
+      modified = true;
+    }
+  }
+
+  if (modified) {
+    posAttr.needsUpdate = true;
+    if (colorAttr) colorAttr.needsUpdate = true;
+    geo.computeVertexNormals();
+  }
+  return modified;
+}
+
 export function buildTerrainChunkMesh(
   cx: number,
   cy: number,
   seed: number,
-  material: THREE.MeshStandardMaterial
+  material: THREE.MeshStandardMaterial,
+  craters: readonly AcidCrater[] = []
 ): THREE.Mesh {
   const segs = 22;
   const geo = new THREE.PlaneGeometry(CHUNK_METERS, CHUNK_METERS, segs, segs);
@@ -303,7 +377,8 @@ export function buildTerrainChunkMesh(
     const wx = centerX2D + localX / WORLD_SCALE;
     const wy = centerY2D + localZ / WORLD_SCALE;
 
-    const h2d = getTerrainHeight2D(wx, wy, seed);
+    const craterDrop2D = craters.length > 0 ? getCraterOffset2D(wx, wy, craters) : 0;
+    const h2d = getTerrainHeight2D(wx, wy, seed) - craterDrop2D;
     const slope = getTerrainSlope2D(wx, wy, seed);
     posAttr.setY(i, h2d * WORLD_SCALE);
 
@@ -321,6 +396,11 @@ export function buildTerrainChunkMesh(
     if (slope > 0.34) {
       const rockMix = clamp((slope - 0.34) * 2.2, 0, 0.88);
       _tmpColor.lerp(RIDGE_ROCK_COLOR, rockMix);
+    }
+
+    if (craterDrop2D > 0.5) {
+      const meltMix = clamp(craterDrop2D / 24, 0, 0.82);
+      _tmpColor.lerp(new THREE.Color('#2d5a12'), meltMix);
     }
 
     colors[i * 3] = _tmpColor.r;

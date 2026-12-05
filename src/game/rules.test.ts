@@ -9,10 +9,14 @@ import {
   pickBiomeWeather,
   getWeatherModifiers,
   getBiomeDisplayName,
+  ACID_MELT_DURATION,
+  ACID_SPIT_COOLDOWN,
+  ACID_SPIT_DIRECT_DAMAGE,
   DRONE_EGG_HUNGER_COST,
   EGG_HUNGER_COST,
   EGG_LAY_DURATION,
   ENEMY_LEASH_SECONDS,
+  MAX_BROOD_TOTAL,
   evaluateNestSite,
   computeRearAbdomenEggPosition,
 } from './rules';
@@ -66,13 +70,15 @@ test('isTargetInCone accurately detects hits inside arc and rejects targets behi
   assert.equal(isTargetInCone(0, 0, 0, 100, Math.PI / 3, 150, 0, 10), false);
 });
 
-test('brood and drone egg rules enforce hunger cost, cooldown, and brood cap', () => {
+test('unlimited brood allows swarming while hunger cost, cooldown, and explicit caps still validate', () => {
   assert.equal(canLayBroodEgg(EGG_HUNGER_COST + 10, 0, 0, 0), true);
+  assert.equal(canLayBroodEgg(80, 25, 40, 0), true);
   assert.equal(canLayBroodEgg(10, 0, 0, 0), false);
-  assert.equal(canLayBroodEgg(80, 2, 3, 0), false);
+  assert.equal(canLayBroodEgg(80, 2, 3, 0, MAX_BROOD_TOTAL), false);
   assert.equal(canLayBroodEgg(80, 0, 0, 0.4), false);
-  assert.equal(canLayBroodEgg(EGG_HUNGER_COST + 4, 0, 0, 0, 5, DRONE_EGG_HUNGER_COST), false);
-  assert.equal(canLayBroodEgg(DRONE_EGG_HUNGER_COST + 4, 0, 0, 0, 5, DRONE_EGG_HUNGER_COST), true);
+  assert.equal(canLayBroodEgg(EGG_HUNGER_COST + 4, 0, 0, 0, Infinity, DRONE_EGG_HUNGER_COST), false);
+  assert.equal(canLayBroodEgg(DRONE_EGG_HUNGER_COST + 4, 0, 0, 0, Infinity, DRONE_EGG_HUNGER_COST), true);
+  assert.ok(ACID_SPIT_COOLDOWN > 0 && ACID_SPIT_DIRECT_DAMAGE > 0 && ACID_MELT_DURATION > 0);
 });
 
 test('threat level scales with time, distance, and kills', () => {
@@ -160,9 +166,9 @@ test('evaluateNestSite classifies rocky defense, dense-tree stealth, open ground
   assert.equal(blockedRes.valid, false);
 });
 
-import { getTerrainHeight2D, getTerrainSlope2D, WORLD_SCALE } from './terrain3d';
+import { getCraterOffset2D, getTerrainHeight2D, getTerrainSlope2D, WORLD_SCALE } from './terrain3d';
 
-test('3D terrain heightmap is flat at spawn clearing and deterministic across seeds', () => {
+test('3D terrain heightmap is flat at spawn clearing, deterministic, and supports acid craters', () => {
   assert.equal(WORLD_SCALE, 0.05);
   assert.equal(getTerrainHeight2D(0, 0, 482917), 0);
   assert.equal(getTerrainHeight2D(120, -90, 482917), 0);
@@ -171,6 +177,10 @@ test('3D terrain heightmap is flat at spawn clearing and deterministic across se
   const h2 = getTerrainHeight2D(920, -640, 482917);
   assert.equal(h1, h2);
   assert.ok(Number.isFinite(getTerrainSlope2D(920, -640, 482917)));
+
+  const craterDepth = getCraterOffset2D(10, 10, [{ x: 10, y: 10, radius: 68, depthMeters: 0.42 }]);
+  assert.ok(craterDepth > 5, 'acid crater depresses terrain height inside radius');
+  assert.equal(getCraterOffset2D(300, 300, [{ x: 10, y: 10, radius: 68, depthMeters: 0.42 }]), 0);
 });
 
 test('rear-abdomen egg laying spawns strictly behind character and respects torsoLength/posture/scale', () => {

@@ -137,6 +137,7 @@ export interface WorldProp {
   charred?: boolean;
   fallProgress?: number;
   fallAngle?: number;
+  acidMelt?: number;
 }
 
 export interface PickupItem {
@@ -201,6 +202,8 @@ export interface PlayerState {
   eggLayDuration: number;
   eggLayMode: 'standard' | 'drone' | null;
   eggLaySpawned: boolean;
+  acidSpitCooldown: number;
+  acidSpitTimer: number;
 }
 
 export interface BroodEgg {
@@ -237,6 +240,9 @@ export interface Hatchling {
   soundTargetX: number | null;
   soundTargetY: number | null;
   soundTargetTimer: number;
+  elev?: number;
+  wingPhase?: number;
+  flightRoll?: number;
 }
 
 export interface Enemy {
@@ -277,19 +283,24 @@ export interface Enemy {
   stunTimer: number;
   spotlightAngle?: number;
   campTimer?: number;
+  acidTimer?: number;
+  acidTickTimer?: number;
 }
 
 export interface Projectile {
   id: number;
   x: number;
   y: number;
+  z?: number;
   vx: number;
   vy: number;
+  vz?: number;
+  gravity?: number;
   radius: number;
   damage: number;
   life: number;
   maxLife: number;
-  kind: 'spore' | 'thorn' | 'dart' | 'net' | 'mortar' | 'hatchling_acid';
+  kind: 'spore' | 'thorn' | 'dart' | 'net' | 'mortar' | 'hatchling_acid' | 'player_acid';
   fromEnemy: boolean;
 }
 
@@ -326,7 +337,7 @@ export interface FloatingText {
   maxLife: number;
   scale: number;
   icon?: string;
-  source?: 'claw' | 'thermal' | 'brood' | 'reflect' | 'pounce' | 'heal' | 'alert';
+  source?: 'claw' | 'thermal' | 'acid' | 'brood' | 'reflect' | 'pounce' | 'heal' | 'alert';
   elev?: number;
 }
 
@@ -454,6 +465,9 @@ export interface HudSnapshot {
   viewMode: ViewMode;
   pointerLocked: boolean;
   isLayingEgg: boolean;
+  unlimitedBrood: boolean;
+  acidSpitReady: boolean;
+  acidSpitCooldownRatio: number;
 }
 
 export interface RunSummary {

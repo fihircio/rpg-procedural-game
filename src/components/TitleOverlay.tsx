@@ -148,7 +148,9 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         <span className="text-[#4b755c]" aria-hidden="true">·</span>
         <span>Space Jump / Leap</span>
         <span className="text-[#4b755c]" aria-hidden="true">·</span>
-        <span>LMB Claw · RMB Thermal</span>
+        <span>LMB Claw · RMB Thermal · X Acid Spit</span>
+        <span className="text-[#4b755c]" aria-hidden="true">·</span>
+        <span>E/F Unlimited Brood &amp; Flying Drones</span>
         <span className="text-[#4b755c]" aria-hidden="true">·</span>
         <span>V 1st / 3rd View</span>
         <span className="text-[#4b755c]" aria-hidden="true">·</span>

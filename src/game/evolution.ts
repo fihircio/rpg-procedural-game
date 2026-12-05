@@ -45,6 +45,8 @@ export interface FaceAnatomicalConfig {
   eyeSize: number;
   eyeDepth: number;
   pupilColor: string;
+  headCrown: boolean;
+  longNeck: boolean;
 }
 
 export interface MidBodyAnatomicalConfig {
@@ -394,6 +396,8 @@ export function createDefaultAppearance(): CharacterAppearance {
       eyeSize: 1.0,
       eyeDepth: 0.35,
       pupilColor: '#fde047',
+      headCrown: false,
+      longNeck: false,
     },
     midBody: {
       enabled: true,
@@ -540,6 +544,8 @@ export function sanitizeAppearance(raw: unknown): CharacterAppearance {
       eyeSize: sanitizeNum(rawFace.eyeSize, 0.5, 2.0, def.face.eyeSize),
       eyeDepth: sanitizeNum(rawFace.eyeDepth, 0, 1, def.face.eyeDepth),
       pupilColor: sanitizeHex(rawFace.pupilColor, def.face.pupilColor),
+      headCrown: typeof rawFace.headCrown === 'boolean' ? rawFace.headCrown : def.face.headCrown,
+      longNeck: typeof rawFace.longNeck === 'boolean' ? rawFace.longNeck : def.face.longNeck,
     },
     midBody: {
       enabled: typeof rawMid.enabled === 'boolean' ? rawMid.enabled : def.midBody.enabled,

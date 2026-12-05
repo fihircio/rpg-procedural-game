@@ -939,7 +939,7 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                   <h3 className="text-xs font-bold uppercase tracking-wider text-[#67e8f9]">
                     2. Extended Neck Frills & Pigments
                   </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                     <label className="block">
                       <div className="flex justify-between text-xs mb-1">
                         <span className="font-semibold text-[#d2e7da]">Neck Fin Scale</span>
@@ -958,23 +958,56 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                       />
                     </label>
 
-                    <label className="block">
-                      <div className="flex justify-between text-xs mb-1">
-                        <span className="font-semibold text-[#d2e7da]">Fin Deployment Angle</span>
-                        <span className="font-mono-tabular text-[#67e8f9]">
-                          {Math.round(appearance.face.finAngle * 100)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={appearance.face.finAngle}
-                        onChange={(e) => updateFace({ finAngle: parseFloat(e.target.value) })}
-                        className="w-full accent-[#22d3ee] cursor-pointer"
-                      />
-                    </label>
+                    <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-2">
+                      <label className="flex-1 block">
+                        <div className="flex justify-between text-xs mb-1">
+                          <span className="font-semibold text-[#d2e7da]">Fin Deployment Angle</span>
+                          <span className="font-mono-tabular text-[#67e8f9]">
+                            {Math.round(appearance.face.finAngle * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={appearance.face.finAngle}
+                          onChange={(e) => updateFace({ finAngle: parseFloat(e.target.value) })}
+                          className="w-full accent-[#22d3ee] cursor-pointer"
+                        />
+                      </label>
+
+                      <button
+                        type="button"
+                        data-testid="toggle-long-neck"
+                        aria-pressed={appearance.face.longNeck}
+                        onClick={() => updateFace({ longNeck: !appearance.face.longNeck })}
+                        className={`px-3 py-1.5 rounded text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                          appearance.face.longNeck
+                            ? 'bg-[#123730] border-[#5eead4] text-[#99f6e4]'
+                            : 'bg-[#0b1712] border-[#203c2e] text-[#9ec2ad]'
+                        }`}
+                      >
+                        Longer Neck: {appearance.face.longNeck ? 'On' : 'Off'}
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="toggle-head-crown"
+                      aria-pressed={appearance.face.headCrown}
+                      onClick={() => updateFace({ headCrown: !appearance.face.headCrown })}
+                      className={`flex items-center justify-between gap-2 rounded border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                        appearance.face.headCrown
+                          ? 'bg-[#2a2210] border-[#facc15] text-[#fef08a]'
+                          : 'bg-[#0b1712] border-[#203c2e] text-[#d2e7da]'
+                      }`}
+                    >
+                      <span>Head Crown</span>
+                      <span className="font-mono-tabular">
+                        {appearance.face.headCrown ? 'Active' : 'Off'}
+                      </span>
+                    </button>
 
                     <label className="flex items-center justify-between gap-2 rounded bg-[#0b1712] border border-[#203c2e] px-3 py-1.5 text-xs text-[#d2e7da] cursor-pointer">
                       <span>Fin Membrane</span>
@@ -1215,7 +1248,18 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label className="block">
                       <div className="flex justify-between text-xs mb-1">
-                        <span className="font-semibold text-[#e2f5ea]">Torso Length</span>
+                        <span className="font-semibold text-[#e2f5ea]">
+                          Torso Length{' '}
+                          <span className="text-[10px] font-normal text-[#8bb59b]">
+                            (
+                            {appearance.torsoLength >= 1.52
+                              ? '3 leg pairs'
+                              : appearance.torsoLength > 1.25 || appearance.abdomen.abdomenLength > 1.65
+                                ? '2 leg pairs'
+                                : '1 leg pair'}
+                            )
+                          </span>
+                        </span>
                         <span className="font-mono-tabular text-[#67e8f9]" data-testid="editor-torso-value">
                           {appearance.torsoLength.toFixed(2)}x
                         </span>

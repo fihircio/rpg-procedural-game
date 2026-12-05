@@ -3,7 +3,7 @@ import { BiomeId, NestPreview, NestSuitability, WeatherKind, WorldProp } from '.
 export const CHUNK_SIZE = 720;
 export const SPAWN_SAFE_RADIUS = 240;
 export const MAX_BROOD_TOTAL = 5;
-export const EGG_HUNGER_COST = 22;
+export const EGG_HUNGER_COST = 14;
 export const EGG_HATCH_TIME = 3.2;
 export const SLASH_COOLDOWN = 0.34;
 export const SLASH_RANGE = 112;
@@ -151,8 +151,15 @@ export const LEAP_AOE_RADIUS = 135;
 export const LEAP_STUN_BASE = 1.2;
 export const NEST_RADIUS = NEST_BUILD_RADIUS;
 export const NEST_MAX_FOOD = 200;
-export const DRONE_EGG_HUNGER_COST = 26;
+export const DRONE_EGG_HUNGER_COST = 18;
 export const ROAR_COOLDOWN = 4.0;
+export const ACID_SPIT_COOLDOWN = 0.45;
+export const ACID_SPIT_SPEED = 620;
+export const ACID_SPIT_SPLASH_RADIUS = 72;
+export const ACID_SPIT_DIRECT_DAMAGE = 36;
+export const ACID_SPIT_SPLASH_DAMAGE = 22;
+export const ACID_MELT_DURATION = 4.5;
+export const ACID_MELT_TICK_DAMAGE = 12;
 
 /**
  * Evaluates terrain suitability for placing a player burrow nest at (wx, wy):
@@ -275,12 +282,12 @@ export function canLayBroodEgg(
   activeEggs: number,
   activeHatchlings: number,
   cooldown: number,
-  maxBrood = MAX_BROOD_TOTAL,
+  maxBrood = Infinity,
   cost = EGG_HUNGER_COST
 ): boolean {
   if (cooldown > 0) return false;
   if (hunger < cost + 4) return false; // prevent accidental suicide on egg lay
-  if (activeEggs + activeHatchlings >= maxBrood) return false;
+  if (Number.isFinite(maxBrood) && activeEggs + activeHatchlings >= maxBrood) return false;
   return true;
 }
 

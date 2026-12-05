@@ -44,6 +44,7 @@ const INITIAL_HUD: HudSnapshot = {
   droneCount: 0,
   eggCount: 0,
   maxBrood: 5,
+  unlimitedBrood: true,
   biomass: 0,
   wood: 0,
   evolution: INITIAL_EVOLUTION,
@@ -54,6 +55,8 @@ const INITIAL_HUD: HudSnapshot = {
   elapsedSec: 0,
   seed: 482917,
   slashReadyRatio: 1,
+  acidSpitReady: true,
+  acidSpitCooldownRatio: 1,
   eggReady: true,
   droneEggReady: true,
   eggCooldownRatio: 1,
@@ -268,8 +271,16 @@ export default function App() {
     engineRef.current?.resetAppearance();
   }, []);
 
+  const handleLayBroodEgg = useCallback(() => {
+    engineRef.current?.layBroodEgg();
+  }, []);
+
   const handleLayDroneEgg = useCallback(() => {
     engineRef.current?.layDroneEgg();
+  }, []);
+
+  const handleAcidSpit = useCallback(() => {
+    engineRef.current?.triggerAcidSpit();
   }, []);
 
   const handleRoar = useCallback(() => {
@@ -329,6 +340,8 @@ export default function App() {
           onOpenBestiary={handleOpenBestiary}
           onOpenEvolution={() => handleOpenEvolution('upgrades')}
           onToggleViewMode={handleToggleViewMode}
+          onAcidSpit={handleAcidSpit}
+          onLayBroodEgg={handleLayBroodEgg}
           onLayDroneEgg={handleLayDroneEgg}
           onRoar={handleRoar}
           onLeap={handleLeap}

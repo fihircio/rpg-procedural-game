@@ -143,6 +143,8 @@ test('model-sheet anatomical sub-configs validate choices and clamp morph target
       finScale: 2.5,
       finColor: '#22c55e',
       finAngle: -0.2,
+      headCrown: true,
+      longNeck: true,
       eyeSize: 3.0,
       eyeDepth: 0.8,
       pupilColor: 'bad-hex',
@@ -200,6 +202,10 @@ test('model-sheet anatomical sub-configs validate choices and clamp morph target
   assert.equal(custom.face.crestScale, 0.5);
   assert.equal(custom.face.finScale, 1.8);
   assert.equal(custom.face.finAngle, 0);
+  assert.equal(custom.face.headCrown, true);
+  assert.equal(custom.face.longNeck, true);
+  assert.equal(createDefaultAppearance().face.headCrown, false);
+  assert.equal(createDefaultAppearance().face.longNeck, false);
   assert.equal(custom.face.eyeSize, 2.0);
   assert.equal(custom.face.pupilColor, createDefaultAppearance().face.pupilColor);
 
@@ -229,4 +235,53 @@ test('model-sheet anatomical sub-configs validate choices and clamp morph target
   assert.equal(custom.limbs.hindLegType, 'digitigrade');
   assert.equal(custom.limbs.nonSlipPadTexture, 'suction');
 });
+
+test('3D rig shows 1 leg pair at default torsoLength, 2 pairs when extended, and 3 pairs at maximum', async () => {
+  const prevDoc = (globalThis as Record<string, unknown>).document;
+  const fakeCtx = new Proxy(
+    {},
+    {
+      get: (_t, prop) =>
+        prop === 'createImageData'
+          ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) })
+          : prop === 'createRadialGradient' || prop === 'createLinearGradient'
+            ? () => ({ addColorStop: () => {} })
+            : () => {},
+    }
+  );
+  (globalThis as Record<string, unknown>).document = {
+    createElement: () => ({ width: 256, height: 256, getContext: () => fakeCtx }),
+  };
+
+  try {
+    const { buildXenogorgon3DMesh, createSharedTextures } = await import('./models3d');
+    const textures = createSharedTextures(1);
+    const evo = createInitialEvolutionState();
+    const base = createDefaultAppearance();
+
+    const rigDefault = buildXenogorgon3DMesh({ ...base, torsoLength: 1.0 }, evo, textures);
+    assert.equal(rigDefault.legPairs.length, 1);
+
+    const rigExtended = buildXenogorgon3DMesh({ ...base, torsoLength: 1.35 }, evo, textures);
+    assert.equal(rigExtended.legPairs.length, 2);
+
+    const rigMax = buildXenogorgon3DMesh({ ...base, torsoLength: 1.55 }, evo, textures);
+    assert.equal(rigMax.legPairs.length, 3);
+
+    rigMax.root.traverse((obj) => {
+      const geo = (obj as { geometry?: { computeBoundingSphere: () => void; boundingSphere?: { radius: number } | null } }).geometry;
+      if (geo) {
+        geo.computeBoundingSphere();
+        assert.ok(Number.isFinite(geo.boundingSphere?.radius ?? NaN));
+      }
+    });
+  } finally {
+    if (prevDoc === undefined) {
+      delete (globalThis as Record<string, unknown>).document;
+    } else {
+      (globalThis as Record<string, unknown>).document = prevDoc;
+    }
+  }
+});
+
 

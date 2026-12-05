@@ -2777,6 +2777,8 @@ export function renderCharacterPreview(
     eggLayDuration: 1.2,
     eggLayMode: null,
     eggLaySpawned: false,
+    acidSpitCooldown: 0,
+    acidSpitTimer: 0,
   };
 
   const matStats = computeMatriarchStats(evolution, appearance);
