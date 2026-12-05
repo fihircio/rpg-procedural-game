@@ -47,6 +47,34 @@ import {
 } from './models3d';
 import { renderMinimap } from './renderer';
 import {
+  CAVERN_FLOOR_BASE_Y,
+  CavernShaderUniforms,
+  SINKHOLE_TRIGGER_RADIUS,
+  buildCavernChunkMeshes,
+  buildCavernClutter3D,
+  buildCavernExitRamp3D,
+  buildSinkholeSurface3D,
+  createCavernPBRMaterial,
+  generateCavernChunk,
+  getCavernBiomeAt,
+  getCavernFloorHeight2D,
+  getCavernFloorHeightMeters,
+  resolveCavernWallPush,
+  sampleCavernField,
+} from './cavern';
+import {
+  CloudBankController,
+  SkyChunkData,
+  buildCloudBankLayer3D,
+  buildSkyChunkGroup3D,
+  generateSkyChunk,
+  getHighAltitudeZone,
+  getSkyPlatformNestBounds,
+  isUnderSkyOverhang,
+  sampleSkySupportAt,
+  sampleSkyUpdraftAt,
+} from './sky';
+import {
   ACID_MELT_DURATION,
   ACID_MELT_TICK_DAMAGE,
   ACID_SPIT_COOLDOWN,
@@ -67,6 +95,8 @@ import {
   evaluateNestSite,
   getBiomeDisplayName,
   getNestSuitabilityName,
+  getSkyWeatherLabel,
+  getSubterraneanWeatherLabel,
   getWeatherModifiers,
   isTargetInCone,
   LEAP_AOE_RADIUS,
@@ -89,14 +119,17 @@ import {
 } from './rules';
 import {
   AcidCrater,
+  bakeTerrainThermalScorch,
   buildChunkClutter3D,
   buildTerrainChunkMesh,
   createGroundDetailTextures,
+  createTerrainPBRMaterial,
   deformTerrainAcidCrater,
   getCraterOffset2D,
   getTerrainHeight2D,
-  getTerrainHeightMeters,
   GroundDetailTextures,
+  TERRAIN_HOTSPOT_COUNT,
+  TerrainShaderUniforms,
   WORLD_SCALE,
 } from './terrain3d';
 import {
@@ -104,6 +137,7 @@ import {
   AcousticRipple,
   BiomeId,
   BroodEgg,
+  CaveEntrance,
   Enemy,
   EnemyKind,
   EvolvedForm,
@@ -114,6 +148,7 @@ import {
   NestPreview,
   NestWall,
   Particle,
+  PickupItem,
   PlayerNest,
   PlayerState,
   ProjectedFloatText,
@@ -123,8 +158,10 @@ import {
   ViewMode,
   WeatherKind,
   WorldChunk,
+  WorldLayer,
+  WorldProp,
 } from './types';
-import { generateChunk, getBiomeAt } from './worldGen';
+import { generateChunk, getBiomeAt, getCaveEntrances } from './worldGen';
 
 const PARTICLE_POOL_SIZE = 240;
 const FLOAT_TEXT_POOL_SIZE = 44;
@@ -141,10 +178,17 @@ const _scaleVec = new THREE.Vector3();
 const _upAxis = new THREE.Vector3(0, 1, 0);
 const _tmpColor = new THREE.Color();
 const _bgColor = new THREE.Color();
+const _surfHemiSky = new THREE.Color('#86efac');
+const _skyHemiSky = new THREE.Color('#bae6fd');
+const _cavernHemiSky = new THREE.Color('#224b5c');
+const _surfHemiGround = new THREE.Color('#142018');
+const _skyHemiGround = new THREE.Color('#284638');
+const _cavernHemiGround = new THREE.Color('#090d14');
 const _raycaster = new THREE.Raycaster();
 const _rayOrigin = new THREE.Vector3();
 const _rayDown = new THREE.Vector3(0, -1, 0);
 const _eggSocketWorld = new THREE.Vector3();
+const _decalNorm = new THREE.Vector3();
 
 export interface EngineCallbacks {
   onHudUpdate: (hud: HudSnapshot) => void;
@@ -184,11 +228,17 @@ export class GameEngine {
   private textures: SharedTextures;
   private groundTextures: GroundDetailTextures;
   private groundMat: THREE.MeshStandardMaterial;
+  private terrainUniforms: TerrainShaderUniforms;
+  private cavernFloorMat: THREE.MeshStandardMaterial;
+  private cavernCeilingMat: THREE.MeshStandardMaterial;
+  private cavernFloorUniforms: CavernShaderUniforms;
+  private cavernCeilingUniforms: CavernShaderUniforms;
 
-  // Player 3D Rigs
+  // Player 3D Rigs & Bioluminescent Cavern Light
   private thirdPersonRig!: XenogorgonRig;
   private fpRig!: FirstPersonRig;
   private fpHolder = new THREE.Group();
+  private playerCavernLight: THREE.PointLight;
   private viewMode: ViewMode = 'first';
   private pointerLocked = false;
   private contextLost = false;
@@ -196,8 +246,17 @@ export class GameEngine {
   // Dynamic 3D Entity Meshes
   private terrainMeshes = new Map<string, THREE.Mesh>();
   private clutterGroups = new Map<string, THREE.Group>();
+  private skyChunkGroups = new Map<string, THREE.Group>();
+  private cloudBank!: CloudBankController;
+  private cavernFloorMeshes = new Map<string, THREE.Mesh>();
+  private cavernCeilingMeshes = new Map<string, THREE.Mesh>();
+  private cavernClutterGroups = new Map<string, THREE.Group>();
+  private sinkholeMeshes: THREE.Group[] = [];
+  private cavernExitMeshes: THREE.Group[] = [];
   private propMeshes = new Map<number, PropVisualEntry>();
   private pickupMeshes = new Map<number, THREE.Group>();
+  private echoBeacons = new Map<number, THREE.Mesh>();
+  private echoBeaconGeo: THREE.RingGeometry;
   private enemyMeshes = new Map<number, Enemy3DRig>();
   private eggMeshes = new Map<number, THREE.Group>();
   private allyMeshes = new Map<number, { group: THREE.Group; matured: boolean; variant: string }>();
@@ -238,6 +297,7 @@ export class GameEngine {
   private hitstopTimer = 0;
   private trauma = 0;
   private spawnTimer = 2.5;
+  private skyEnemySpawnTimer = 5.5;
   private ambientTimer = 0.25;
   private hudSyncTimer = 0;
   private overlaySyncTimer = 0;
@@ -249,8 +309,27 @@ export class GameEngine {
   private ventHealTick = 0;
   private recentEggLayTimer = 0;
 
+  // Connected Surface <-> Subterranean Cavern & Sky Layer State
+  private currentLayer: WorldLayer = 'surface';
+  private caveBlend = 0;
+  private skyBlend = 0;
+  private windGustTimer = 0;
+  private windGustCooldown = 12;
+  private windGustActive = false;
+  private windGustDirX = 1;
+  private windGustDirY = 0;
+  private caveEntrances: CaveEntrance[] = [];
+  private tunnelTransition: { entrance: CaveEntrance; toLayer: WorldLayer; progress: number } | null = null;
+  private portalCooldown = 0;
+  private echoPulseTimer = 0;
+  private echoOriginMeters = new THREE.Vector3();
+
   private chunks = new Map<string, WorldChunk>();
   private activeChunks: WorldChunk[] = [];
+  private skyChunks = new Map<string, SkyChunkData>();
+  private activeSkyChunks: SkyChunkData[] = [];
+  private cavernChunks = new Map<string, { props: WorldProp[]; pickups: PickupItem[] }>();
+  private activeCavernChunks: Array<{ props: WorldProp[]; pickups: PickupItem[] }> = [];
   private nest: PlayerNest | null = null;
   private nestPreview: NestPreview | null = null;
   private nestBuildMode = false;
@@ -261,6 +340,7 @@ export class GameEngine {
   private projectiles: Projectile[] = [];
   private scorchDecals: ScorchDecal[] = [];
   private acidCraters: AcidCrater[] = [];
+  private cavernAcidCraters: AcidCrater[] = [];
   private slashAnimTimer = 0;
   private slashAnimDir = 1;
   private particles: Particle[] = [];
@@ -328,7 +408,7 @@ export class GameEngine {
     this.fog = new THREE.FogExp2('#132d22', 0.015);
     this.scene.fog = this.fog;
 
-    this.camera = new THREE.PerspectiveCamera(72, 16 / 9, 0.12, 160);
+    this.camera = new THREE.PerspectiveCamera(72, 16 / 9, 0.12, 220);
     this.camera.add(this.fpHolder);
     this.scene.add(this.camera);
 
@@ -374,15 +454,22 @@ export class GameEngine {
 
     this.textures = createSharedTextures(maxAniso);
     this.groundTextures = createGroundDetailTextures(maxAniso);
-    this.groundMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      map: this.groundTextures.map,
-      bumpMap: this.groundTextures.bumpMap,
-      bumpScale: 0.045,
-      roughnessMap: this.groundTextures.roughnessMap,
-      roughness: 0.92,
-      metalness: 0.03,
-    });
+    const terrainPbr = createTerrainPBRMaterial(this.groundTextures);
+    this.groundMat = terrainPbr.material;
+    this.terrainUniforms = terrainPbr.uniforms;
+
+    const cavFloorPbr = createCavernPBRMaterial(this.groundTextures, 'floor');
+    this.cavernFloorMat = cavFloorPbr.material;
+    this.cavernFloorUniforms = cavFloorPbr.uniforms;
+    const cavCeilPbr = createCavernPBRMaterial(this.groundTextures, 'ceiling');
+    this.cavernCeilingMat = cavCeilPbr.material;
+    this.cavernCeilingUniforms = cavCeilPbr.uniforms;
+
+    this.playerCavernLight = new THREE.PointLight('#22d3ee', 0, 26, 1.45);
+    this.scene.add(this.playerCavernLight);
+
+    this.echoBeaconGeo = new THREE.RingGeometry(0.45, 0.72, 18);
+    this.echoBeaconGeo.rotateX(-Math.PI * 0.5);
 
     // Instanced 3D particles (fire, acid, wood splinters, jungle leaves)
     const pGeo = new THREE.DodecahedronGeometry(0.16, 0);
@@ -448,6 +535,9 @@ export class GameEngine {
     this.slashArcMesh = new THREE.Mesh(slashGeo, this.slashArcMat);
     this.slashArcMesh.visible = false;
     this.scene.add(this.slashArcMesh);
+
+    this.cloudBank = buildCloudBankLayer3D();
+    this.scene.add(this.cloudBank.group);
 
     this.initPools();
     this.rebuildPlayer3DRigs();
@@ -670,7 +760,14 @@ export class GameEngine {
       y: preview.y,
       radius: preview.radius,
       suitability: preview.suitability,
-      hatchMultiplier: preview.suitability === 'open' ? 2.5 : 1.8,
+      hatchMultiplier:
+        this.currentLayer === 'cavern'
+          ? 2.4
+          : preview.highVantage
+            ? 2.1
+            : preview.suitability === 'open'
+              ? 2.5
+              : 1.8,
       reinforcementLevel: prevReinforce,
       entranceAngle,
       mound: { x: preview.x - 42, y: preview.y - 28, radius: 28 },
@@ -686,13 +783,28 @@ export class GameEngine {
       canopyAlpha: 0.9,
       playerInside: Math.hypot(this.player.x - preview.x, this.player.y - preview.y) <= preview.radius - 6,
       scentAlertOutside: 0,
+      layer: this.currentLayer,
+      sheltered: this.currentLayer === 'cavern',
+      highVantage: Boolean(preview.highVantage),
+      altZ2D: preview.altZ2D,
     };
 
     this.nestBuildMode = false;
     this.nestPreview = null;
     this.audio.playNestClaim();
     this.emitAcousticRipple(preview.x, preview.y, 260, 58, '#5eead4');
-    this.spawnFloatingText(preview.x, preview.y, `${getNestSuitabilityName(preview.suitability)} Nest Built!`, '#5eead4', 1.18, '🪺');
+    this.spawnFloatingText(
+      preview.x,
+      preview.y,
+      this.currentLayer === 'cavern'
+        ? 'Sheltered Cavern Nest Built!'
+        : preview.highVantage
+          ? 'High Vantage Sky Nest Built!'
+          : `${getNestSuitabilityName(preview.suitability)} Nest Built!`,
+      '#5eead4',
+      1.18,
+      '🪺'
+    );
     this.emitHud();
     return true;
   }
@@ -934,6 +1046,48 @@ export class GameEngine {
     });
     this.clutterGroups.clear();
 
+    this.skyChunkGroups.forEach((g) => {
+      this.scene.remove(g);
+      disposeObject3D(g);
+    });
+    this.skyChunkGroups.clear();
+
+    this.cavernFloorMeshes.forEach((m) => {
+      this.scene.remove(m);
+      m.geometry.dispose();
+    });
+    this.cavernFloorMeshes.clear();
+
+    this.cavernCeilingMeshes.forEach((m) => {
+      this.scene.remove(m);
+      m.geometry.dispose();
+    });
+    this.cavernCeilingMeshes.clear();
+
+    this.cavernClutterGroups.forEach((g) => {
+      this.scene.remove(g);
+      disposeObject3D(g);
+    });
+    this.cavernClutterGroups.clear();
+
+    for (const g of this.sinkholeMeshes) {
+      this.scene.remove(g);
+      disposeObject3D(g);
+    }
+    this.sinkholeMeshes = [];
+
+    for (const g of this.cavernExitMeshes) {
+      this.scene.remove(g);
+      disposeObject3D(g);
+    }
+    this.cavernExitMeshes = [];
+
+    this.echoBeacons.forEach((m) => {
+      this.scene.remove(m);
+      (m.material as THREE.Material).dispose();
+    });
+    this.echoBeacons.clear();
+
     this.propMeshes.forEach((v) => {
       this.scene.remove(v.group);
       if (v.treeHandle) v.treeHandle.dispose();
@@ -1005,13 +1159,28 @@ export class GameEngine {
     this.hitstopTimer = 0;
     this.trauma = 0;
     this.spawnTimer = 3.2;
+    this.skyEnemySpawnTimer = 5.0;
     this.alertLevel = 0;
     this.hunterSquadCooldown = 18;
     this.bossSpawnTimer = 85;
     this.slashAnimTimer = 0;
     this.recentEggLayTimer = 0;
+    this.currentLayer = 'surface';
+    this.caveBlend = 0;
+    this.skyBlend = 0;
+    this.windGustTimer = 0;
+    this.windGustCooldown = 12;
+    this.windGustActive = false;
+    this.tunnelTransition = null;
+    this.portalCooldown = 0;
+    this.echoPulseTimer = 0;
+    this.caveEntrances = getCaveEntrances(newSeed);
     this.chunks.clear();
     this.activeChunks = [];
+    this.skyChunks.clear();
+    this.activeSkyChunks = [];
+    this.cavernChunks.clear();
+    this.activeCavernChunks = [];
     this.nest = null;
     this.nestPreview = null;
     this.nestBuildMode = false;
@@ -1022,9 +1191,23 @@ export class GameEngine {
     this.projectiles = [];
     this.scorchDecals = [];
     this.acidCraters = [];
+    this.cavernAcidCraters = [];
 
     this.clearAllSceneEntities();
     this.rebuildPlayer3DRigs();
+
+    for (const entrance of this.caveEntrances) {
+      const surfY = getTerrainHeight2D(entrance.surfaceX, entrance.surfaceY, this.seed) * WORLD_SCALE;
+      const sinkholeGroup = buildSinkholeSurface3D(entrance, surfY, this.groundTextures);
+      this.scene.add(sinkholeGroup);
+      this.sinkholeMeshes.push(sinkholeGroup);
+
+      const cavY = getCavernFloorHeightMeters(entrance.cavernX, entrance.cavernY, this.seed, this.caveEntrances);
+      const exitGroup = buildCavernExitRamp3D(entrance, cavY, this.groundTextures);
+      exitGroup.visible = false;
+      this.scene.add(exitGroup);
+      this.cavernExitMeshes.push(exitGroup);
+    }
 
     for (let i = 0; i < this.particles.length; i++) this.particles[i].active = false;
     for (let i = 0; i < this.floatingTexts.length; i++) this.floatingTexts[i].active = false;
@@ -1093,6 +1276,11 @@ export class GameEngine {
       onGround: true,
       isSprinting: false,
       isClimbing: false,
+      altZ2D: getTerrainHeight2D(0, 0, newSeed),
+      isGliding: false,
+      inUpdraft: false,
+      inOverhang: false,
+      skyZone: 'surface',
     };
 
     this.ensureChunksAround(0, 0);
@@ -1235,6 +1423,14 @@ export class GameEngine {
     });
     this.groundTextures.dispose();
     this.groundMat.dispose();
+    this.cavernFloorMat.dispose();
+    this.cavernCeilingMat.dispose();
+    this.echoBeaconGeo.dispose();
+    if (this.cloudBank) {
+      this.scene.remove(this.cloudBank.group);
+      disposeObject3D(this.cloudBank.group);
+    }
+    this.scene.remove(this.playerCavernLight);
     this.textures.dispose();
     this.pmremEnvTex?.dispose();
     this.renderer.dispose();
@@ -1244,12 +1440,21 @@ export class GameEngine {
     this.audio.dispose();
   }
 
+  private getPlayerBiomeId(): BiomeId {
+    if (this.currentLayer === 'cavern') {
+      return getCavernBiomeAt(this.player.x, this.player.y, this.seed, this.caveEntrances);
+    }
+    if (this.player?.skyZone === 'sky_ledges') return 'sky_ledges';
+    if (this.player?.skyZone === 'high_canopy') return 'high_canopy';
+    return getBiomeAt(this.player.x, this.player.y, this.seed);
+  }
+
   private syncAmbient(dt: number): void {
-    const biomeId = getBiomeAt(this.player.x, this.player.y, this.seed);
+    const biomeId = this.getPlayerBiomeId();
     this.audio.updateAmbient(dt, {
       biomeId,
-      weatherKind: this.activeWeatherVisual,
-      weatherIntensity: this.weatherIntensity,
+      weatherKind: this.currentLayer === 'cavern' ? 'clear' : this.activeWeatherVisual,
+      weatherIntensity: this.currentLayer === 'cavern' ? 0 : this.weatherIntensity,
       phase: this.phase,
       modalFrozen: this.modalFrozen,
     });
@@ -1474,11 +1679,20 @@ export class GameEngine {
     canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
   }
 
+  private getActiveLayerChunks(): Array<{ props: WorldProp[]; pickups: PickupItem[] }> {
+    if (this.currentLayer === 'cavern') return this.activeCavernChunks;
+    return [...this.activeChunks, ...this.activeSkyChunks];
+  }
+
   private ensureChunksAround(wx: number, wy: number): void {
     const pcx = Math.floor(wx / CHUNK_SIZE);
     const pcy = Math.floor(wy / CHUNK_SIZE);
     const active: WorldChunk[] = [];
+    const activeSky: SkyChunkData[] = [];
+    const activeCavern: Array<{ props: WorldProp[]; pickups: PickupItem[] }> = [];
     const activeKeys = new Set<string>();
+    const showSurface = this.currentLayer === 'surface' || this.tunnelTransition !== null;
+    const showCavern = this.currentLayer === 'cavern' || this.tunnelTransition !== null;
 
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
@@ -1486,6 +1700,7 @@ export class GameEngine {
         const cy = pcy + dy;
         const key = `${cx},${cy}`;
         activeKeys.add(key);
+
         let chunk = this.chunks.get(key);
         if (!chunk) {
           chunk = generateChunk(cx, cy, this.seed, () => this.nextEntityId++);
@@ -1493,14 +1708,17 @@ export class GameEngine {
         }
         active.push(chunk);
 
-        if (!this.terrainMeshes.has(key)) {
-          const mesh = buildTerrainChunkMesh(cx, cy, this.seed, this.groundMat, this.acidCraters);
-          this.scene.add(mesh);
-          this.terrainMeshes.set(key, mesh);
+        let surfMesh = this.terrainMeshes.get(key);
+        if (!surfMesh) {
+          surfMesh = buildTerrainChunkMesh(cx, cy, this.seed, this.groundMat, this.acidCraters);
+          this.scene.add(surfMesh);
+          this.terrainMeshes.set(key, surfMesh);
         }
+        surfMesh.visible = showSurface;
 
-        if (!this.clutterGroups.has(key)) {
-          const clutter = buildChunkClutter3D(
+        let clutter = this.clutterGroups.get(key);
+        if (!clutter) {
+          clutter = buildChunkClutter3D(
             cx,
             cy,
             this.seed,
@@ -1512,13 +1730,93 @@ export class GameEngine {
             this.textures.barkBump,
             this.textures.rockBump,
             this.textures.rockRough,
-            this.isSoftwareGl
+            this.isSoftwareGl,
+            this.acidCraters
           );
           this.scene.add(clutter);
           this.clutterGroups.set(key, clutter);
         }
+        clutter.visible = showSurface;
+
+        let skyChunk = this.skyChunks.get(key);
+        if (!skyChunk) {
+          skyChunk = generateSkyChunk(cx, cy, this.seed, () => this.nextEntityId++);
+          this.skyChunks.set(key, skyChunk);
+        }
+        activeSky.push(skyChunk);
+
+        let skyGroup = this.skyChunkGroups.get(key);
+        if (!skyGroup) {
+          skyGroup = buildSkyChunkGroup3D(
+            skyChunk,
+            this.groundTextures,
+            this.textures.bark,
+            this.textures.barkBump,
+            this.textures.foliage,
+            this.textures.foliageRough,
+            this.seed,
+            this.isSoftwareGl
+          );
+          this.scene.add(skyGroup);
+          this.skyChunkGroups.set(key, skyGroup);
+        }
+        skyGroup.visible = showSurface;
+
+        let cavChunk = this.cavernChunks.get(key);
+        if (!cavChunk) {
+          cavChunk = generateCavernChunk(
+            cx,
+            cy,
+            this.seed,
+            () => this.nextEntityId++,
+            this.caveEntrances
+          );
+          this.cavernChunks.set(key, cavChunk);
+        }
+        activeCavern.push(cavChunk);
+
+        let cavFloor = this.cavernFloorMeshes.get(key);
+        let cavCeil = this.cavernCeilingMeshes.get(key);
+        if (!cavFloor || !cavCeil) {
+          const built = buildCavernChunkMeshes(
+            cx,
+            cy,
+            this.seed,
+            this.cavernFloorMat,
+            this.cavernCeilingMat,
+            this.caveEntrances,
+            this.cavernAcidCraters
+          );
+          cavFloor = built.floorMesh;
+          cavCeil = built.ceilingMesh;
+          this.scene.add(cavFloor);
+          this.scene.add(cavCeil);
+          this.cavernFloorMeshes.set(key, cavFloor);
+          this.cavernCeilingMeshes.set(key, cavCeil);
+        }
+        cavFloor.visible = showCavern;
+        cavCeil.visible = showCavern;
+
+        let cavClutter = this.cavernClutterGroups.get(key);
+        if (!cavClutter) {
+          cavClutter = buildCavernClutter3D(
+            cx,
+            cy,
+            this.seed,
+            this.groundTextures,
+            this.caveEntrances,
+            this.isSoftwareGl
+          );
+          this.scene.add(cavClutter);
+          this.cavernClutterGroups.set(key, cavClutter);
+        }
+        cavClutter.visible = showCavern;
       }
     }
+
+    for (const g of this.sinkholeMeshes) g.visible = showSurface;
+    for (const g of this.cavernExitMeshes) g.visible = showCavern;
+    if (this.cloudBank) this.cloudBank.group.visible = showSurface;
 
     // Remove far terrain chunk & clutter meshes to bound GPU memory
     for (const [key, mesh] of this.terrainMeshes.entries()) {
@@ -1535,27 +1833,92 @@ export class GameEngine {
         this.clutterGroups.delete(key);
       }
     }
+    for (const [key, skyG] of this.skyChunkGroups.entries()) {
+      if (!activeKeys.has(key)) {
+        this.scene.remove(skyG);
+        disposeObject3D(skyG);
+        this.skyChunkGroups.delete(key);
+      }
+    }
+    for (const [key, mesh] of this.cavernFloorMeshes.entries()) {
+      if (!activeKeys.has(key)) {
+        this.scene.remove(mesh);
+        mesh.geometry.dispose();
+        this.cavernFloorMeshes.delete(key);
+      }
+    }
+    for (const [key, mesh] of this.cavernCeilingMeshes.entries()) {
+      if (!activeKeys.has(key)) {
+        this.scene.remove(mesh);
+        mesh.geometry.dispose();
+        this.cavernCeilingMeshes.delete(key);
+      }
+    }
+    for (const [key, clutter] of this.cavernClutterGroups.entries()) {
+      if (!activeKeys.has(key)) {
+        this.scene.remove(clutter);
+        disposeObject3D(clutter);
+        this.cavernClutterGroups.delete(key);
+      }
+    }
 
     this.activeChunks = active;
+    this.activeSkyChunks = activeSky;
+    this.activeCavernChunks = activeCavern;
   }
 
-  private getGroundHeight2D(wx: number, wy: number): number {
+  private getLayerGroundHeight2D(wx: number, wy: number, layer: WorldLayer = this.currentLayer): number {
+    if (layer === 'cavern') {
+      const base = getCavernFloorHeight2D(wx, wy, this.seed, this.caveEntrances);
+      return this.cavernAcidCraters.length > 0 ? base - getCraterOffset2D(wx, wy, this.cavernAcidCraters) : base;
+    }
     const base = getTerrainHeight2D(wx, wy, this.seed);
     return this.acidCraters.length > 0 ? base - getCraterOffset2D(wx, wy, this.acidCraters) : base;
   }
 
-  private getGroundHeightMeters(wx: number, wy: number): number {
+  private getEffectiveSurfaceSupport2D(wx: number, wy: number, refFootZ2D: number): number {
+    const base = this.getLayerGroundHeight2D(wx, wy, 'surface');
+    const skySup = sampleSkySupportAt(wx, wy, refFootZ2D, this.activeSkyChunks, 26);
+    return skySup.supported ? Math.max(base, skySup.deckZ2D) : base;
+  }
+
+  private getGroundHeight2D(wx: number, wy: number): number {
+    if (this.tunnelTransition) {
+      const tr = this.tunnelTransition;
+      const s = tr.progress * tr.progress * (3 - 2 * tr.progress);
+      const t = tr.toLayer === 'cavern' ? s : 1 - s;
+      return lerp(this.getLayerGroundHeight2D(wx, wy, 'surface'), this.getLayerGroundHeight2D(wx, wy, 'cavern'), t);
+    }
+    return this.getLayerGroundHeight2D(wx, wy, this.currentLayer);
+  }
+
+  private getGroundHeightMeters(wx: number, wy: number, layer?: WorldLayer): number {
+    if (layer !== undefined) {
+      return this.getLayerGroundHeight2D(wx, wy, layer) * WORLD_SCALE;
+    }
     return this.getGroundHeight2D(wx, wy) * WORLD_SCALE;
   }
 
   private raycastTerrainHeightMeters = (wxM: number, wzM: number): number => {
     const wx2D = wxM / WORLD_SCALE;
     const wy2D = wzM / WORLD_SCALE;
+    if (this.tunnelTransition) {
+      return this.getGroundHeightMeters(wx2D, wy2D);
+    }
+    if (this.currentLayer === 'surface' && this.activeSkyChunks.length > 0) {
+      const refZ = this.player?.altZ2D ?? this.getLayerGroundHeight2D(wx2D, wy2D, 'surface');
+      const skySup = sampleSkySupportAt(wx2D, wy2D, refZ, this.activeSkyChunks, 26);
+      const surfZ = this.getLayerGroundHeight2D(wx2D, wy2D, 'surface');
+      if (skySup.supported && skySup.deckZ2D >= surfZ && Math.abs(refZ - skySup.deckZ2D) < 55) {
+        return skySup.deckZ2D * WORLD_SCALE;
+      }
+    }
     const cx = Math.floor(wx2D / CHUNK_SIZE);
     const cy = Math.floor(wy2D / CHUNK_SIZE);
-    const chunkMesh = this.terrainMeshes.get(`${cx},${cy}`);
+    const meshMap = this.currentLayer === 'cavern' ? this.cavernFloorMeshes : this.terrainMeshes;
+    const chunkMesh = meshMap.get(`${cx},${cy}`);
     if (chunkMesh) {
-      _rayOrigin.set(wxM, 60, wzM);
+      _rayOrigin.set(wxM, this.currentLayer === 'cavern' ? -15 : 60, wzM);
       _raycaster.set(_rayOrigin, _rayDown);
       const hits = _raycaster.intersectObject(chunkMesh, false);
       if (hits.length > 0) {
@@ -1564,6 +1927,35 @@ export class GameEngine {
     }
     return this.getGroundHeightMeters(wx2D, wy2D);
   };
+
+  private findNearbyCaveEntrance(): { entrance: CaveEntrance; dist: number } | null {
+    const p = this.player;
+    let best: { entrance: CaveEntrance; dist: number } | null = null;
+    for (const e of this.caveEntrances) {
+      const tx = this.currentLayer === 'surface' ? e.surfaceX : e.cavernX;
+      const ty = this.currentLayer === 'surface' ? e.surfaceY : e.cavernY;
+      const d = Math.hypot(p.x - tx, p.y - ty);
+      if (d <= SINKHOLE_TRIGGER_RADIUS && (!best || d < best.dist)) {
+        best = { entrance: e, dist: d };
+      }
+    }
+    return best;
+  }
+
+  public enterNearbyCaveTunnel(): boolean {
+    if (this.phase !== 'playing' || this.tunnelTransition || this.portalCooldown > 0) return false;
+    const nearby = this.findNearbyCaveEntrance();
+    if (!nearby) return false;
+
+    const toLayer: WorldLayer = this.currentLayer === 'surface' ? 'cavern' : 'surface';
+    this.tunnelTransition = { entrance: nearby.entrance, toLayer, progress: 0 };
+    this.nestBuildMode = false;
+    this.nestPreview = null;
+    this.player.isBreathing = false;
+    this.audio.playNestClaim();
+    this.emitHud();
+    return true;
+  }
 
   private update(dt: number): void {
     this.lastRenderDt = dt;
@@ -1593,13 +1985,24 @@ export class GameEngine {
     this.player.ghostHp = lerp(this.player.ghostHp, this.player.hp, Math.min(1, dt * 3.5));
     this.slashAnimTimer = Math.max(0, this.slashAnimTimer - dt);
 
-    for (const chunk of this.activeChunks) {
+    for (const chunk of this.getActiveLayerChunks()) {
       for (const prop of chunk.props) {
         if (prop.hitFlash > 0) prop.hitFlash = Math.max(0, prop.hitFlash - dt);
+        if (prop.echoHighlightTimer && prop.echoHighlightTimer > 0) {
+          prop.echoHighlightTimer = Math.max(0, prop.echoHighlightTimer - dt);
+        }
+      }
+      for (const pk of chunk.pickups) {
+        if (pk.echoHighlightTimer && pk.echoHighlightTimer > 0) {
+          pk.echoHighlightTimer = Math.max(0, pk.echoHighlightTimer - dt);
+        }
       }
     }
     for (const en of this.enemies) {
       if (en.hitFlash > 0) en.hitFlash = Math.max(0, en.hitFlash - dt);
+      if (en.echoHighlightTimer && en.echoHighlightTimer > 0) {
+        en.echoHighlightTimer = Math.max(0, en.echoHighlightTimer - dt);
+      }
     }
 
     this.updateParticles(dt);
@@ -1653,7 +2056,8 @@ export class GameEngine {
     loudness: number,
     color: string,
     isRoar = false,
-    dirAngle?: number
+    dirAngle?: number,
+    altZ2D?: number
   ): void {
     if (this.acousticRipples.length >= 28) {
       this.acousticRipples.shift();
@@ -1670,6 +2074,7 @@ export class GameEngine {
       color,
       isRoar,
       dirAngle,
+      altZ2D,
     });
   }
 
@@ -1691,12 +2096,42 @@ export class GameEngine {
     const reach = clamp(120 - p.pitch * 45, 75, 185);
     const tx = p.x + Math.cos(p.angle) * reach;
     const ty = p.y + Math.sin(p.angle) * reach;
-    const props = this.activeChunks.flatMap((c) => c.props);
-    this.nestPreview = evaluateNestSite(tx, ty, props, true);
+    const inCavern = this.currentLayer === 'cavern';
+    const refZ = p.altZ2D ?? this.getGroundHeight2D(tx, ty);
+    const targetZ = inCavern
+      ? this.getLayerGroundHeight2D(tx, ty, 'cavern')
+      : this.getEffectiveSurfaceSupport2D(tx, ty, refZ);
+    const surfZ = this.getLayerGroundHeight2D(tx, ty, 'surface');
+    const inSky = !inCavern && getHighAltitudeZone(targetZ - surfZ) !== 'surface';
+
+    const props: WorldProp[] = [];
+    for (const c of this.getActiveLayerChunks()) {
+      for (const prop of c.props) {
+        if (inCavern) {
+          props.push(prop);
+        } else {
+          const propZ = prop.altZ2D ?? this.getLayerGroundHeight2D(prop.x, prop.y, 'surface');
+          if (Math.abs(propZ - targetZ) < 110) {
+            props.push(prop);
+          }
+        }
+      }
+    }
+
+    const preview = evaluateNestSite(tx, ty, props, true, inCavern, inSky);
+    preview.altZ2D = targetZ;
+    if (inCavern && sampleCavernField(tx, ty, this.seed, this.caveEntrances).openness < 0.16) {
+      preview.valid = false;
+      preview.detail = 'Too Close to Cavern Rock Wall';
+    } else if (inSky && !getSkyPlatformNestBounds(tx, ty, targetZ, this.activeSkyChunks)) {
+      preview.valid = false;
+      preview.detail = 'Move onto Wide Sky Plateau / Ledge';
+    }
+    this.nestPreview = preview;
   }
 
   private updateProps(dt: number): void {
-    for (const chunk of this.activeChunks) {
+    for (const chunk of this.getActiveLayerChunks()) {
       for (let i = chunk.props.length - 1; i >= 0; i--) {
         const prop = chunk.props[i];
         if (prop.shakeTimer && prop.shakeTimer > 0) {
@@ -1758,11 +2193,20 @@ export class GameEngine {
       return;
     }
 
+    n.scentAlertOutside = Math.max(0, n.scentAlertOutside - dt);
+    if ((n.layer ?? 'surface') !== this.currentLayer) {
+      n.playerInside = false;
+      p.inNest = false;
+      n.canopyAlpha = lerp(n.canopyAlpha, 0.62, Math.min(1, dt * 6));
+      return;
+    }
+
+    const nZ = n.altZ2D ?? this.getGroundHeight2D(n.x, n.y);
+    const pZ = p.altZ2D ?? this.getGroundHeight2D(p.x, p.y);
     const dist = Math.hypot(p.x - n.x, p.y - n.y);
-    const inside = dist <= n.radius - 6;
+    const inside = dist <= n.radius - 6 && Math.abs(pZ - nZ) < 110;
     n.playerInside = inside;
     p.inNest = inside;
-    n.scentAlertOutside = Math.max(0, n.scentAlertOutside - dt);
 
     const targetAlpha = inside ? 0.12 : 0.62;
     n.canopyAlpha = lerp(n.canopyAlpha, targetAlpha, Math.min(1, dt * 6));
@@ -1802,16 +2246,86 @@ export class GameEngine {
     p.netSlowTimer = Math.max(0, p.netSlowTimer - dt);
     this.recentEggLayTimer = Math.max(0, this.recentEggLayTimer - dt);
     this.mouseLeftBuffered = Math.max(0, this.mouseLeftBuffered - dt);
+    this.portalCooldown = Math.max(0, this.portalCooldown - dt);
+    this.echoPulseTimer = Math.max(0, this.echoPulseTimer - dt);
 
-    // Check landmark zones around player
+    // Smooth continuous slope crawl between Surface sinkholes and Subterranean Cavern chambers
+    if (this.tunnelTransition) {
+      const tr = this.tunnelTransition;
+      tr.progress = Math.min(1, tr.progress + dt / 1.05);
+      const s = tr.progress * tr.progress * (3 - 2 * tr.progress);
+      const sx = tr.toLayer === 'cavern' ? tr.entrance.surfaceX : tr.entrance.cavernX;
+      const sy = tr.toLayer === 'cavern' ? tr.entrance.surfaceY : tr.entrance.cavernY;
+      const ex = tr.toLayer === 'cavern' ? tr.entrance.cavernX : tr.entrance.surfaceX;
+      const ey = tr.toLayer === 'cavern' ? tr.entrance.cavernY : tr.entrance.surfaceY;
+      p.x = lerp(sx, ex, s);
+      p.y = lerp(sy, ey, s);
+      p.vx = 0;
+      p.vy = 0;
+      p.elev = 0;
+      p.velZ = 0;
+      p.onGround = true;
+      p.isLeaping = false;
+      p.isBreathing = false;
+      p.isGliding = false;
+      p.inUpdraft = false;
+      p.inOverhang = false;
+      p.skyZone = 'surface';
+      p.altZ2D = this.getGroundHeight2D(p.x, p.y);
+      const travelAngle = Math.atan2(ey - sy, ex - sx);
+      p.angle = lerpAngle(p.angle, travelAngle, Math.min(1, dt * 8));
+      p.bodyAngle = p.angle;
+      p.pitch = lerp(p.pitch, tr.toLayer === 'cavern' ? -0.34 : 0.24, Math.min(1, dt * 5));
+      p.gaitPhase += dt * 11;
+      p.tailPhase += dt * 4;
+      this.caveBlend = tr.toLayer === 'cavern' ? s : 1 - s;
+
+      if (tr.progress >= 1) {
+        this.currentLayer = tr.toLayer;
+        this.portalCooldown = 1.8;
+        this.tunnelTransition = null;
+        this.caveBlend = this.currentLayer === 'cavern' ? 1 : 0;
+        p.altZ2D = this.getGroundHeight2D(p.x, p.y);
+        for (let i = 0; i < this.hatchlings.length; i++) {
+          const h = this.hatchlings[i];
+          h.layer = this.currentLayer;
+          const ha = p.angle + Math.PI + (i - this.hatchlings.length * 0.5) * 0.4;
+          h.x = p.x + Math.cos(ha) * 44;
+          h.y = p.y + Math.sin(ha) * 44;
+          h.altZ2D = p.altZ2D;
+        }
+        this.ensureChunksAround(p.x, p.y);
+        this.spawnFloatingText(
+          p.x,
+          p.y,
+          this.currentLayer === 'cavern' ? 'Entered Subterranean Cavern' : 'Emerged onto Surface',
+          '#22d3ee',
+          1.15,
+          '🕳️',
+          'alert'
+        );
+        this.emitHud();
+      }
+      return;
+    }
+
+    const curAltZ = p.altZ2D ?? this.getGroundHeight2D(p.x, p.y);
+    const curSurfZ = this.getLayerGroundHeight2D(p.x, p.y, this.currentLayer);
+
+    // Check landmark zones around player (on active layer + altitude match)
     p.inAltar = false;
     p.inAcid = false;
-    for (const chunk of this.activeChunks) {
+    let nearThermalVent = false;
+    for (const chunk of this.getActiveLayerChunks()) {
       for (const prop of chunk.props) {
+        const propZ = prop.altZ2D ?? this.getLayerGroundHeight2D(prop.x, prop.y, this.currentLayer);
+        if (Math.abs(propZ - curAltZ) > 105) continue;
         if (prop.kind === 'altar' && Math.hypot(p.x - prop.x, p.y - prop.y) <= prop.radius + 78) {
           p.inAltar = true;
         } else if (prop.kind === 'acid_pool' && Math.hypot(p.x - prop.x, p.y - prop.y) <= prop.radius + 10) {
           p.inAcid = true;
+        } else if (prop.kind === 'geothermal_vent' && Math.hypot(p.x - prop.x, p.y - prop.y) <= prop.radius + 78) {
+          nearThermalVent = true;
         }
       }
     }
@@ -1824,18 +2338,44 @@ export class GameEngine {
       }
     }
 
+    if (nearThermalVent && !p.isBreathing) {
+      p.thermal = clamp(p.thermal + 42 * dt, 0, p.maxThermal);
+      if (p.hp < p.maxHp) {
+        this.ventHealTick += dt;
+        if (this.ventHealTick >= 0.45) {
+          this.ventHealTick = 0;
+          p.hp = clamp(p.hp + 2, 0, p.maxHp);
+        }
+      }
+    }
+
+    if (this.portalCooldown <= 0 && curAltZ - curSurfZ < 85) {
+      const nearby = this.findNearbyCaveEntrance();
+      if (nearby && (nearby.dist <= nearby.entrance.radius * 0.72 || this.justPressed.has('KeyU'))) {
+        this.enterNearbyCaveTunnel();
+        return;
+      }
+    }
+
     // Active Glacier Leap movement
     if (p.isLeaping) {
       p.leapTimer -= dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       const leapProg = 1 - clamp(p.leapTimer / LEAP_DURATION, 0, 1);
+      const supZ =
+        this.currentLayer === 'surface'
+          ? this.getEffectiveSurfaceSupport2D(p.x, p.y, curAltZ)
+          : this.getLayerGroundHeight2D(p.x, p.y, 'cavern');
       p.elev = Math.sin(leapProg * Math.PI) * 58;
+      p.altZ2D = supZ + p.elev;
       p.onGround = false;
+      p.isGliding = false;
       p.gaitPhase += dt * 12;
       if (p.leapTimer <= 0) {
         p.isLeaping = false;
         p.elev = 0;
+        p.altZ2D = supZ;
         p.onGround = true;
         this.finishGlacierLeap(matStats);
       }
@@ -1878,28 +2418,52 @@ export class GameEngine {
     }
 
     p.isSprinting = isMoving && p.eggLayTimer <= 0 && (this.keysHeld.has('ShiftLeft') || this.keysHeld.has('ShiftRight'));
-    const weatherMods = getWeatherModifiers(this.activeWeatherVisual, this.weatherIntensity);
+    const weatherMods =
+      this.currentLayer === 'cavern'
+        ? { moveSpeedMultiplier: 1, rainTintAlpha: 0, visibilityFogAlpha: 0, label: 'Clear' }
+        : getWeatherModifiers(this.activeWeatherVisual, this.weatherIntensity);
     const sprintMult = p.isSprinting ? 1.38 : 1.0;
-    const baseSpeed = (p.isBreathing ? 210 : 275) * matStats.moveSpeedMultiplier * sprintMult;
+    const glideMult = p.isGliding ? 1.28 : 1.0;
+    const baseSpeed = (p.isBreathing ? 210 : 275) * matStats.moveSpeedMultiplier * sprintMult * glideMult;
     const netFactor = p.netSlowTimer > 0 ? 0.52 : 1.0;
     const layBraceFactor = p.eggLayTimer > 0 ? 0.35 : 1.0;
-    const moveSpeed = baseSpeed * weatherMods.moveSpeedMultiplier * netFactor * layBraceFactor;
+    const moveSpeed = baseSpeed * (p.inOverhang ? 1.0 : weatherMods.moveSpeedMultiplier) * netFactor * layBraceFactor;
 
     p.vx = lerp(p.vx, ix * moveSpeed, Math.min(1, dt * 14));
     p.vy = lerp(p.vy, iy * moveSpeed, Math.min(1, dt * 14));
 
     const prevX = p.x;
     const prevY = p.y;
-    const prevGround = this.getGroundHeight2D(prevX, prevY);
+    const prevFootZ = p.altZ2D ?? this.getGroundHeight2D(prevX, prevY);
+    const prevSupport =
+      this.currentLayer === 'surface'
+        ? this.getEffectiveSurfaceSupport2D(prevX, prevY, prevFootZ)
+        : this.getLayerGroundHeight2D(prevX, prevY, 'cavern');
 
     let nextX = p.x + p.vx * dt;
     let nextY = p.y + p.vy * dt;
-    const stepDist = Math.hypot(nextX - prevX, nextY - prevY);
-    const nextGround = this.getGroundHeight2D(nextX, nextY);
-    const upSlope = stepDist > 0.05 ? (nextGround - prevGround) / stepDist : 0;
 
-    // Steep rocky cliff climbing requires Shift (Sprint/Climb) or airborne jump!
-    if (upSlope > 0.48 && !p.isSprinting && p.elev <= 4) {
+    // Highland wind gusts nudge exposed climbers/gliders when not sheltered under a sky overhang
+    if (this.currentLayer === 'surface' && this.windGustActive && !p.inOverhang && (p.skyZone ?? 'surface') !== 'surface') {
+      const gustScale = p.onGround ? 22 : 52;
+      nextX += this.windGustDirX * gustScale * dt;
+      nextY += this.windGustDirY * gustScale * dt;
+    }
+
+    const stepDist = Math.hypot(nextX - prevX, nextY - prevY);
+    const nextSkySample =
+      this.currentLayer === 'surface'
+        ? sampleSkySupportAt(nextX, nextY, prevFootZ, this.activeSkyChunks, 26)
+        : { supported: false, deckZ2D: 0, kind: null, platform: null };
+    const nextSupport =
+      this.currentLayer === 'surface'
+        ? this.getEffectiveSurfaceSupport2D(nextX, nextY, prevFootZ)
+        : this.getLayerGroundHeight2D(nextX, nextY, 'cavern');
+    const upSlope = stepDist > 0.05 ? (nextSupport - prevSupport) / stepDist : 0;
+
+    // Steep rocky cliff climbing requires Shift (Sprint/Climb) or airborne jump; sky ramps remain walkable
+    const maxSlopeWalk = nextSkySample.kind === 'bridge' ? 1.25 : 0.48;
+    if (upSlope > maxSlopeWalk && !p.isSprinting && p.elev <= 4) {
       nextX = prevX;
       nextY = prevY;
       p.vx *= 0.25;
@@ -1912,31 +2476,107 @@ export class GameEngine {
     p.x = nextX;
     p.y = nextY;
 
-    // Vertical Jump & Gravity physics
+    // Vertical Jump, Thermal Updrafts, Canopy Glide & Gravity physics
+    let footZ = p.onGround ? nextSupport : prevFootZ;
+
     if (this.justPressed.has('Space')) {
       if (matStats.leapUnlocked && p.leapCooldown <= 0 && (p.isSprinting || isMoving) && this.keysHeld.has('ShiftLeft')) {
         this.tryPerformLeap();
       } else if (p.onGround) {
-        p.velZ = 190;
+        p.velZ = 205;
         p.onGround = false;
-        p.elev = Math.max(p.elev, 1);
+        footZ = Math.max(footZ, nextSupport + 1.5);
       }
     }
 
-    if (!p.onGround || p.elev > 0) {
-      p.velZ -= 490 * dt;
-      p.elev += p.velZ * dt;
-      if (p.elev <= 0) {
-        p.elev = 0;
+    const updraft =
+      this.currentLayer === 'surface' ? sampleSkyUpdraftAt(p.x, p.y, footZ, this.activeSkyChunks) : null;
+    p.inUpdraft = Boolean(updraft);
+    if (updraft) {
+      if (footZ < updraft.topZ2D - 14) {
+        p.velZ = Math.max(p.velZ, updraft.strength * 0.72);
+        p.velZ = lerp(p.velZ, updraft.strength, Math.min(1, dt * 6));
+      } else {
+        // Gentle buoyant hover near crest of updraft
+        p.velZ = lerp(p.velZ, 18, Math.min(1, dt * 6));
+      }
+      p.onGround = false;
+      p.isGliding = false;
+      p.thermal = clamp(p.thermal + 10 * dt, 0, p.maxThermal);
+      if (Math.random() < dt * 16) {
+        const a = Math.random() * Math.PI * 2;
+        this.spawnParticle({
+          x: p.x + Math.cos(a) * 18,
+          y: p.y + Math.sin(a) * 18,
+          z: Math.max(8, footZ - curSurfZ + 12),
+          vx: Math.cos(a + 1.2) * 32,
+          vy: Math.sin(a + 1.2) * 32,
+          vz: 140 + Math.random() * 90,
+          size: 3.4,
+          color: '#bae6fd',
+          alpha: 0.75,
+          maxLife: 0.48,
+          gravity: -15,
+          kind: 'circle',
+        });
+      }
+    }
+
+    const surfZAfter = this.getLayerGroundHeight2D(p.x, p.y, this.currentLayer);
+    const heightAboveSurf = footZ - surfZAfter;
+    const wantGlide =
+      !p.onGround &&
+      !p.inUpdraft &&
+      !p.isLeaping &&
+      this.keysHeld.has('Space') &&
+      p.velZ < 0 &&
+      heightAboveSurf > 35;
+    p.isGliding = wantGlide;
+
+    const supportZ =
+      this.currentLayer === 'surface'
+        ? this.getEffectiveSurfaceSupport2D(p.x, p.y, footZ)
+        : surfZAfter;
+
+    if (!p.onGround || footZ > supportZ + 0.5) {
+      if (!updraft) {
+        p.velZ -= (wantGlide ? 190 : 490) * dt;
+        if (wantGlide) {
+          p.velZ = Math.max(p.velZ, -85);
+        }
+      }
+      footZ += p.velZ * dt;
+      const postSupport =
+        this.currentLayer === 'surface'
+          ? this.getEffectiveSurfaceSupport2D(p.x, p.y, footZ)
+          : this.getLayerGroundHeight2D(p.x, p.y, 'cavern');
+      if (footZ <= postSupport && p.velZ <= 0) {
+        footZ = postSupport;
         p.velZ = 0;
         p.onGround = true;
+        p.isGliding = false;
+      } else {
+        p.onGround = false;
       }
+    } else {
+      footZ = supportZ;
+      p.velZ = 0;
+      p.onGround = true;
+      p.isGliding = false;
     }
 
-    // Obstacle & Nest wall collision resolution
-    for (const chunk of this.activeChunks) {
+    p.altZ2D = footZ;
+    p.elev = Math.max(0, footZ - supportZ);
+    p.skyZone = this.currentLayer === 'surface' ? getHighAltitudeZone(footZ - surfZAfter) : 'surface';
+    p.inOverhang =
+      this.currentLayer === 'surface' ? isUnderSkyOverhang(p.x, p.y, footZ, this.activeSkyChunks) : false;
+
+    // Obstacle, Cavern Rock Wall & Nest wall collision resolution (altitude-filtered)
+    for (const chunk of this.getActiveLayerChunks()) {
       for (const prop of chunk.props) {
         if (!prop.solid) continue;
+        const propZ = prop.altZ2D ?? this.getLayerGroundHeight2D(prop.x, prop.y, this.currentLayer);
+        if (this.currentLayer === 'surface' && Math.abs(propZ - footZ) > 105) continue;
         const res = resolveCircleObstaclePush(p.x, p.y, p.radius, prop.x, prop.y, prop.radius);
         if (res.collided) {
           p.x = res.x;
@@ -1944,12 +2584,22 @@ export class GameEngine {
         }
       }
     }
-    if (this.nest) {
-      for (const w of this.nest.walls) {
-        const res = resolveCircleObstaclePush(p.x, p.y, p.radius, w.x, w.y, w.radius);
-        if (res.collided) {
-          p.x = res.x;
-          p.y = res.y;
+    if (this.currentLayer === 'cavern') {
+      const cavPush = resolveCavernWallPush(p.x, p.y, p.radius, this.seed, this.caveEntrances);
+      if (cavPush.collided) {
+        p.x = cavPush.x;
+        p.y = cavPush.y;
+      }
+    }
+    if (this.nest && (this.nest.layer ?? 'surface') === this.currentLayer) {
+      const nestZ = this.nest.altZ2D ?? this.getGroundHeight2D(this.nest.x, this.nest.y);
+      if (Math.abs(nestZ - footZ) < 110) {
+        for (const w of this.nest.walls) {
+          const res = resolveCircleObstaclePush(p.x, p.y, p.radius, w.x, w.y, w.radius);
+          if (res.collided) {
+            p.x = res.x;
+            p.y = res.y;
+          }
         }
       }
     }
@@ -1965,7 +2615,7 @@ export class GameEngine {
         this.stepRippleTimer = p.isSprinting ? 0.28 : 0.44;
         const rad = (p.isSprinting ? 185 : 120) * matStats.noiseMultiplier;
         const loud = p.isSprinting ? 52 : 30;
-        this.emitAcousticRipple(p.x, p.y, rad, loud, p.isSprinting ? '#cbd5e1' : '#94a3b8');
+        this.emitAcousticRipple(p.x, p.y, rad, loud, p.isSprinting ? '#cbd5e1' : '#94a3b8', false, undefined, footZ);
       }
     }
 
@@ -2090,7 +2740,7 @@ export class GameEngine {
 
     const pounceDmg = Math.round(28 * matStats.leapDamageMultiplier);
     for (const en of this.enemies) {
-      if (en.aiState === 'ko') continue;
+      if (en.aiState === 'ko' || (en.layer ?? 'surface') !== this.currentLayer) continue;
       if (Math.hypot(en.x - p.x, en.y - p.y) <= LEAP_AOE_RADIUS + en.radius) {
         en.stunTimer = Math.max(en.stunTimer, matStats.leapStunSec);
         const ka = Math.atan2(en.y - p.y, en.x - p.x);
@@ -2106,23 +2756,63 @@ export class GameEngine {
     this.trauma = Math.min(1, this.trauma + 0.22);
     this.audio.playRoar();
 
-    this.emitAcousticRipple(p.x, p.y, 560, 100, '#38bdf8', true, p.angle);
-    this.spawnFloatingText(p.x, p.y, 'ROAR!', '#38bdf8', 1.25, '🔊', 'alert');
+    const inCavern = this.currentLayer === 'cavern';
+    const inSky = !inCavern && (p.skyZone ?? 'surface') !== 'surface';
+    const rippleRadius = inCavern ? 760 : inSky ? 860 : 560;
+    const rippleColor = inCavern ? '#22d3ee' : inSky ? '#7dd3fc' : '#38bdf8';
+    this.emitAcousticRipple(p.x, p.y, rippleRadius, 100, rippleColor, true, p.angle, p.altZ2D);
+
+    if (inCavern) {
+      this.audio.playEcholocationPing();
+      this.echoPulseTimer = 2.0;
+      this.echoOriginMeters.set(p.x * WORLD_SCALE, this.getGroundHeightMeters(p.x, p.y) + 1.0, p.y * WORLD_SCALE);
+      this.spawnFloatingText(p.x, p.y, 'SONAR ECHO PULSE', '#22d3ee', 1.25, '📡', 'alert');
+
+      for (const en of this.enemies) {
+        if (en.aiState === 'ko' || (en.layer ?? 'surface') !== 'cavern') continue;
+        if (Math.hypot(en.x - p.x, en.y - p.y) <= 950) {
+          en.echoHighlightTimer = 5.5;
+        }
+      }
+      for (const chunk of this.activeCavernChunks) {
+        for (const pk of chunk.pickups) {
+          if (Math.hypot(pk.x - p.x, pk.y - p.y) <= 950) {
+            pk.echoHighlightTimer = 5.5;
+          }
+        }
+        for (const prop of chunk.props) {
+          if (
+            (prop.kind === 'crystal_cluster' || prop.kind === 'geothermal_vent') &&
+            Math.hypot(prop.x - p.x, prop.y - p.y) <= 950
+          ) {
+            prop.echoHighlightTimer = 5.5;
+          }
+        }
+      }
+    } else if (inSky) {
+      this.spawnFloatingText(p.x, p.y, 'SKY ROAR!', '#7dd3fc', 1.25, '🔊', 'alert');
+    } else {
+      this.spawnFloatingText(p.x, p.y, 'ROAR!', '#38bdf8', 1.25, '🔊', 'alert');
+    }
 
     const summonX = p.x + Math.cos(p.angle) * 230;
     const summonY = p.y + Math.sin(p.angle) * 230;
+    const summonRange = inSky ? 920 : 680;
 
     for (const h of this.hatchlings) {
-      if (h.variant !== 'drone') continue;
-      if (Math.hypot(h.x - p.x, h.y - p.y) <= 680) {
+      if (h.variant !== 'drone' || (h.layer ?? 'surface') !== this.currentLayer) continue;
+      if (Math.hypot(h.x - p.x, h.y - p.y) <= summonRange) {
         h.soundTargetX = summonX;
         h.soundTargetY = summonY;
         h.soundTargetTimer = 5.5;
       }
     }
 
+    const pAlt = p.altZ2D ?? this.getGroundHeight2D(p.x, p.y);
     for (const en of this.enemies) {
-      if (en.aiState === 'ko') continue;
+      if (en.aiState === 'ko' || (en.layer ?? 'surface') !== this.currentLayer) continue;
+      const enAlt = en.altZ2D ?? this.getGroundHeight2D(en.x, en.y);
+      if (Math.abs(enAlt - pAlt) > 160) continue;
       if (isTargetInCone(p.x, p.y, p.angle, 210, 0.72, en.x, en.y, en.radius)) {
         en.stunTimer = Math.max(en.stunTimer, 0.65);
         en.vx += Math.cos(p.angle) * 140;
@@ -2146,17 +2836,20 @@ export class GameEngine {
 
     const matStats = computeMatriarchStats(this.evolution, this.appearance);
     const slashRange = matStats.slashRangeTotal;
+    const pAlt = p.altZ2D ?? this.getGroundHeight2D(p.x, p.y);
 
     this.audio.playSlash();
     if (!matStats.silentMovement) {
-      this.emitAcousticRipple(p.x, p.y, 240 * matStats.noiseMultiplier, 68, '#67e8f9');
+      this.emitAcousticRipple(p.x, p.y, 240 * matStats.noiseMultiplier, 68, '#67e8f9', false, undefined, pAlt);
     }
 
     let hitAny = false;
     let heavyHit = false;
 
     for (const en of this.enemies) {
-      if (en.aiState === 'ko') continue;
+      if (en.aiState === 'ko' || (en.layer ?? 'surface') !== this.currentLayer) continue;
+      const enAlt = en.altZ2D ?? this.getGroundHeight2D(en.x, en.y);
+      if (this.currentLayer === 'surface' && Math.abs(enAlt - pAlt) > 135) continue;
       if (isTargetInCone(p.x, p.y, p.angle, slashRange, SLASH_ARC_RAD * 0.5, en.x, en.y, en.radius)) {
         const dmg = Math.round((32 + matStats.slashDamageBonus) * (1 - en.armor * 0.55));
         this.damageEnemy(en, dmg, p.angle, 300, false, 'claw');
@@ -2165,10 +2858,12 @@ export class GameEngine {
       }
     }
 
-    for (const chunk of this.activeChunks) {
+    for (const chunk of this.getActiveLayerChunks()) {
       for (let i = chunk.props.length - 1; i >= 0; i--) {
         const prop = chunk.props[i];
         if (!prop.destructible) continue;
+        const propZ = prop.altZ2D ?? this.getLayerGroundHeight2D(prop.x, prop.y, this.currentLayer);
+        if (this.currentLayer === 'surface' && Math.abs(propZ - pAlt) > 115) continue;
         if (isTargetInCone(p.x, p.y, p.angle, slashRange, SLASH_ARC_RAD * 0.5, prop.x, prop.y, prop.radius)) {
           const woodDmg = matStats.instantWoodDestruction
             ? prop.hp + 10
@@ -2192,7 +2887,8 @@ export class GameEngine {
     const count = Math.min(3, Math.max(1, Math.round(dt * 80)));
     const ox = p.x + Math.cos(p.angle) * 20;
     const oy = p.y + Math.sin(p.angle) * 20;
-    const oz = 24 + p.elev;
+    const surf = this.getGroundHeight2D(p.x, p.y);
+    const oz = Math.max(24 + p.elev, (p.altZ2D ?? surf) - surf + 24);
     for (let i = 0; i < count; i++) {
       const a = p.angle + (Math.random() * 2 - 1) * halfAngle * 0.85;
       const pitchSpread = p.pitch + (Math.random() - 0.5) * 0.16;
@@ -2223,28 +2919,43 @@ export class GameEngine {
     const ox = p.x + Math.cos(p.angle) * 20;
     const oy = p.y + Math.sin(p.angle) * 20;
 
+    const pAlt = p.altZ2D ?? this.getGroundHeight2D(p.x, p.y);
+    const surfAtP = this.getLayerGroundHeight2D(p.x, p.y, this.currentLayer);
+
     if (Math.random() < 0.35) {
-      this.emitAcousticRipple(ox, oy, 220, 52, '#fb923c');
+      this.emitAcousticRipple(ox, oy, 220, 52, '#fb923c', false, undefined, pAlt);
     }
 
     if (this.scorchDecals.length < 40 && Math.random() < Math.max(0.55, matStats.puddleChance)) {
       const dist = 95 + Math.random() * (range * 0.55);
       const a = p.angle + (Math.random() - 0.5) * halfAngle;
+      const sx = ox + Math.cos(a) * dist;
+      const sy = oy + Math.sin(a) * dist;
+      const rad = 26 + Math.random() * 14 + (p.inAcid ? 8 : 0);
       this.scorchDecals.push({
         id: this.nextEntityId++,
-        x: ox + Math.cos(a) * dist,
-        y: oy + Math.sin(a) * dist,
-        radius: 26 + Math.random() * 14 + (p.inAcid ? 8 : 0),
+        x: sx,
+        y: sy,
+        radius: rad,
         life: 3.4,
         maxLife: 3.4,
         tickTimer: 0.15,
         kind: p.inAcid ? 'acid' : 'thermal',
+        layer: this.currentLayer,
+        altZ2D: pAlt,
       });
+      if (!p.inAcid && this.currentLayer === 'surface' && pAlt - surfAtP < 90) {
+        for (const mesh of this.terrainMeshes.values()) {
+          bakeTerrainThermalScorch(mesh, sx, sy, rad * 1.45, 0.72);
+        }
+      }
     }
 
     const thermalTickDmg = Math.round(9 * matStats.thermalDamageMultiplier * (p.inAcid ? 1.25 : 1));
     for (const en of this.enemies) {
-      if (en.aiState === 'ko') continue;
+      if (en.aiState === 'ko' || (en.layer ?? 'surface') !== this.currentLayer) continue;
+      const enAlt = en.altZ2D ?? this.getLayerGroundHeight2D(en.x, en.y, this.currentLayer);
+      if (this.currentLayer === 'surface' && Math.abs(enAlt - pAlt) > 135) continue;
       if (isTargetInCone(ox, oy, p.angle, range, halfAngle, en.x, en.y, en.radius)) {
         en.armor = Math.max(0, en.armor - 0.12);
         en.burnTimer = 2.6;
@@ -2252,10 +2963,12 @@ export class GameEngine {
       }
     }
 
-    for (const chunk of this.activeChunks) {
+    for (const chunk of this.getActiveLayerChunks()) {
       for (let i = chunk.props.length - 1; i >= 0; i--) {
         const prop = chunk.props[i];
         if (!prop.destructible) continue;
+        const propZ = prop.altZ2D ?? this.getLayerGroundHeight2D(prop.x, prop.y, this.currentLayer);
+        if (this.currentLayer === 'surface' && Math.abs(propZ - pAlt) > 135) continue;
         if (isTargetInCone(ox, oy, p.angle, range, halfAngle, prop.x, prop.y, prop.radius)) {
           if (prop.kind === 'tree' && !prop.isStump) {
             prop.burningTimer = 5.0;
@@ -2285,7 +2998,9 @@ export class GameEngine {
     const fwdY = Math.sin(p.angle);
     const mouthX = p.x + fwdX * 26;
     const mouthY = p.y + fwdY * 26;
-    const mouthZ = 24 + p.elev;
+    const surfAtP = this.getGroundHeight2D(p.x, p.y);
+    const playerAltZ = p.altZ2D ?? surfAtP;
+    const mouthZ = Math.max(24 + p.elev, playerAltZ - surfAtP + 24);
 
     this.projectiles.push({
       id: this.nextEntityId++,
@@ -2302,6 +3017,8 @@ export class GameEngine {
       maxLife: 1.5,
       kind: 'player_acid',
       fromEnemy: false,
+      layer: this.currentLayer,
+      altZ2D: playerAltZ,
     });
 
     for (let i = 0; i < 10; i++) {
@@ -2323,14 +3040,17 @@ export class GameEngine {
       });
     }
 
-    this.emitAcousticRipple(mouthX, mouthY, 210, 48, '#a3e635');
+    this.emitAcousticRipple(mouthX, mouthY, 210, 48, '#a3e635', false, undefined, playerAltZ);
     this.emitHud();
   }
 
-  private detonateAcidSpit(ax: number, ay: number, directEnemy?: Enemy): void {
+  private detonateAcidSpit(ax: number, ay: number, directEnemy?: Enemy, impactAltZ?: number): void {
     this.audio.playAcidMelt();
     this.trauma = Math.min(1, this.trauma + 0.24);
-    this.emitAcousticRipple(ax, ay, 240, 56, '#84cc16');
+    const surfHere = this.getLayerGroundHeight2D(ax, ay, this.currentLayer);
+    const effAltZ = impactAltZ ?? this.player.altZ2D ?? surfHere;
+    const elevOffset = Math.max(0, effAltZ - surfHere);
+    this.emitAcousticRipple(ax, ay, 240, 56, '#84cc16', false, undefined, effAltZ);
 
     // Bubbling caustic splash particles
     for (let i = 0; i < 20; i++) {
@@ -2339,7 +3059,7 @@ export class GameEngine {
       this.spawnParticle({
         x: ax,
         y: ay,
-        z: 10,
+        z: elevOffset + 10,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
         vz: 75 + Math.random() * 95,
@@ -2365,22 +3085,36 @@ export class GameEngine {
       maxLife: 4.8,
       tickTimer: 0.2,
       kind: 'acid',
+      layer: this.currentLayer,
+      altZ2D: effAltZ,
     });
 
-    // Physically crater and tint the 3D terrain mesh vertices
+    // Physically crater and tint the 3D terrain / cavern floor mesh vertices (skip when high in the sky)
     const craterRadius = 68;
     const craterDepthM = 0.42;
-    this.acidCraters.push({ x: ax, y: ay, radius: craterRadius, depthMeters: craterDepthM });
-    if (this.acidCraters.length > 56) {
-      this.acidCraters.shift();
-    }
-    for (const mesh of this.terrainMeshes.values()) {
-      deformTerrainAcidCrater(mesh, ax, ay, craterRadius, craterDepthM);
+    if (this.currentLayer === 'cavern') {
+      this.cavernAcidCraters.push({ x: ax, y: ay, radius: craterRadius, depthMeters: craterDepthM });
+      if (this.cavernAcidCraters.length > 56) {
+        this.cavernAcidCraters.shift();
+      }
+      for (const mesh of this.cavernFloorMeshes.values()) {
+        deformTerrainAcidCrater(mesh, ax, ay, craterRadius, craterDepthM);
+      }
+    } else if (elevOffset < 90) {
+      this.acidCraters.push({ x: ax, y: ay, radius: craterRadius, depthMeters: craterDepthM });
+      if (this.acidCraters.length > 56) {
+        this.acidCraters.shift();
+      }
+      for (const mesh of this.terrainMeshes.values()) {
+        deformTerrainAcidCrater(mesh, ax, ay, craterRadius, craterDepthM);
+      }
     }
 
     // Melt ANY type of enemy within splash or direct impact (ignores armor + strips armor + applies DoT)
     for (const en of this.enemies) {
-      if (en.aiState === 'ko') continue;
+      if (en.aiState === 'ko' || (en.layer ?? 'surface') !== this.currentLayer) continue;
+      const enAlt = en.altZ2D ?? this.getLayerGroundHeight2D(en.x, en.y, this.currentLayer);
+      if (this.currentLayer === 'surface' && Math.abs(enAlt - effAltZ) > 135 && directEnemy !== en) continue;
       const isDirect = directEnemy === en;
       const d = Math.hypot(en.x - ax, en.y - ay);
       if (isDirect || d <= ACID_SPIT_SPLASH_RADIUS + en.radius) {
@@ -2389,11 +3123,13 @@ export class GameEngine {
       }
     }
 
-    // Melt ANY world prop (trees, boulders, crates, barricades, outposts, altars, ice patches, ferns)
-    for (const chunk of this.activeChunks) {
+    // Melt world props on active layer
+    for (const chunk of this.getActiveLayerChunks()) {
       for (let i = chunk.props.length - 1; i >= 0; i--) {
         const prop = chunk.props[i];
-        if (prop.kind === 'acid_pool') continue;
+        if (prop.kind === 'acid_pool' || prop.kind === 'geothermal_vent') continue;
+        const propZ = prop.altZ2D ?? this.getLayerGroundHeight2D(prop.x, prop.y, this.currentLayer);
+        if (this.currentLayer === 'surface' && Math.abs(propZ - effAltZ) > 135) continue;
         const d = Math.hypot(prop.x - ax, prop.y - ay);
         if (d <= ACID_SPIT_SPLASH_RADIUS + prop.radius) {
           const proximity = d <= prop.radius + 26 ? 1.0 : 0.68;
@@ -2412,12 +3148,19 @@ export class GameEngine {
     this.damageEnemy(en, dmg, hitAngle, 95, false, 'acid');
   }
 
-  private meltWorldPropWithAcid(chunk: WorldChunk, propIndex: number, intensity = 1.0): void {
+  private meltWorldPropWithAcid(
+    chunk: { props: WorldProp[]; pickups: PickupItem[] },
+    propIndex: number,
+    intensity = 1.0
+  ): void {
     const prop = chunk.props[propIndex];
     if (!prop) return;
 
     prop.hitFlash = 0.12;
-    const meltStep = (prop.kind === 'boulder' || prop.kind === 'altar' ? 0.52 : 0.65) * intensity;
+    const meltStep =
+      (prop.kind === 'boulder' || prop.kind === 'altar' || prop.kind === 'stalagmite' || prop.kind === 'cave_pillar'
+        ? 0.52
+        : 0.65) * intensity;
     prop.acidMelt = clamp((prop.acidMelt ?? 0) + meltStep, 0, 1.05);
 
     if (prop.destructible && prop.hp > 0) {
@@ -2446,8 +3189,9 @@ export class GameEngine {
     const dissolved = (prop.acidMelt ?? 0) >= 1.0 || (prop.destructible && prop.hp <= 0);
     if (dissolved) {
       chunk.props.splice(propIndex, 1);
-      const pts = prop.kind === 'altar' || prop.kind === 'outpost' ? 40 : prop.kind === 'boulder' ? 25 : 18;
-      const bio = prop.kind === 'altar' || prop.kind === 'outpost' ? 10 : prop.kind === 'boulder' ? 6 : 4;
+      const isCrystal = prop.kind === 'crystal_cluster';
+      const pts = prop.kind === 'altar' || prop.kind === 'outpost' ? 40 : isCrystal ? 35 : prop.kind === 'boulder' ? 25 : 18;
+      const bio = prop.kind === 'altar' || prop.kind === 'outpost' ? 10 : isCrystal ? 12 : prop.kind === 'boulder' ? 6 : 4;
       this.score += pts;
       this.biomass += bio;
       if (this.score > this.bestScore) {
@@ -2457,10 +3201,26 @@ export class GameEngine {
       this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
       this.spawnFloatingText(prop.x, prop.y, `Melted +${bio} Bio`, '#a3e635', 1.02, '🧪', 'acid');
 
-      if (prop.kind !== 'fern' && Math.random() < 0.72) {
+      if (isCrystal) {
         chunk.pickups.push({
           id: this.nextEntityId++,
-          kind: prop.kind === 'tree' ? 'grub' : 'nutrient',
+          kind: 'crystal_shard',
+          x: prop.x,
+          y: prop.y,
+          radius: 13,
+          hungerRestore: 8,
+          hpRestore: 6,
+          scoreValue: 24,
+          biomassValue: 12,
+          woodValue: 2,
+          bobPhase: Math.random() * Math.PI * 2,
+          ttl: 50,
+          layer: this.currentLayer,
+        });
+      } else if (prop.kind !== 'fern' && Math.random() < 0.72) {
+        chunk.pickups.push({
+          id: this.nextEntityId++,
+          kind: prop.kind === 'tree' || prop.kind === 'fungal_cluster' ? 'grub' : 'nutrient',
           x: prop.x,
           y: prop.y,
           radius: 12,
@@ -2470,6 +3230,7 @@ export class GameEngine {
           biomassValue: 8,
           bobPhase: Math.random() * Math.PI * 2,
           ttl: 40,
+          layer: this.currentLayer,
         });
       }
       this.emitHud();
@@ -2552,6 +3313,8 @@ export class GameEngine {
         hatchTime: broodStats.eggHatchTime,
         pulsePhase: Math.random() * Math.PI * 2,
         variant,
+        layer: this.currentLayer,
+        altZ2D: p.altZ2D,
       });
 
       for (let i = 0; i < 10; i++) {
@@ -2560,7 +3323,7 @@ export class GameEngine {
         this.spawnParticle({
           x: ex,
           y: ey,
-          z: 6,
+          z: 6 + (p.altZ2D ? Math.max(0, p.altZ2D - this.getGroundHeight2D(ex, ey)) : 0),
           vx: Math.cos(a) * spd,
           vy: Math.sin(a) * spd,
           vz: 38,
@@ -2585,8 +3348,16 @@ export class GameEngine {
 
     for (let i = this.eggs.length - 1; i >= 0; i--) {
       const egg = this.eggs[i];
-      const inNest = n ? Math.hypot(egg.x - n.x, egg.y - n.y) <= n.radius : false;
-      egg.age += dt * (inNest && n ? n.hatchMultiplier : 1.0);
+      const eggLayer = egg.layer ?? 'surface';
+      const inNest =
+        n && (n.layer ?? 'surface') === eggLayer ? Math.hypot(egg.x - n.x, egg.y - n.y) <= n.radius : false;
+      const hatchMult =
+        inNest && n
+          ? n.sheltered && egg.variant === 'drone'
+            ? Math.max(n.hatchMultiplier, 2.4)
+            : n.hatchMultiplier
+          : 1.0;
+      egg.age += dt * hatchMult;
       if (egg.age >= egg.hatchTime) {
         this.eggs.splice(i, 1);
         this.hatchlingsHatched += 1;
@@ -2617,28 +3388,33 @@ export class GameEngine {
           elev: variant === 'drone' ? 42 : 0,
           wingPhase: Math.random() * Math.PI * 2,
           flightRoll: 0,
+          layer: eggLayer,
+          altZ2D: egg.altZ2D,
         });
         this.audio.playHatch();
-        this.spawnFloatingText(
-          egg.x,
-          egg.y,
-          variant === 'drone' ? 'Flying Drone Hatched!' : variant === 'spitter' ? 'Spitter Hatched!' : 'Hatched!',
-          variant === 'drone' ? '#cffafe' : '#67e8f9',
-          1.0
-        );
+        if (eggLayer === this.currentLayer) {
+          this.spawnFloatingText(
+            egg.x,
+            egg.y,
+            variant === 'drone' ? 'Flying Drone Hatched!' : variant === 'spitter' ? 'Spitter Hatched!' : 'Hatched!',
+            variant === 'drone' ? '#cffafe' : '#67e8f9',
+            1.0
+          );
+        }
         this.emitHud();
       }
     }
 
     for (let i = this.hatchlings.length - 1; i >= 0; i--) {
       const h = this.hatchlings[i];
+      const hLayer = h.layer ?? 'surface';
       h.life -= dt;
       h.attackCooldown = Math.max(0, h.attackCooldown - dt);
       h.spitCooldown = Math.max(0, h.spitCooldown - dt);
       h.hitFlash = Math.max(0, h.hitFlash - dt);
       h.soundTargetTimer = Math.max(0, h.soundTargetTimer - dt);
 
-      if (n && Math.hypot(h.x - n.x, h.y - n.y) <= n.radius) {
+      if (n && (n.layer ?? 'surface') === hLayer && Math.hypot(h.x - n.x, h.y - n.y) <= n.radius) {
         h.hp = clamp(h.hp + 8 * dt, 0, h.maxHp);
       }
 
@@ -2648,13 +3424,22 @@ export class GameEngine {
           h.matured = true;
           h.maxHp = Math.round(h.maxHp * 1.25);
           h.hp = h.maxHp;
-          this.spawnFloatingText(h.x, h.y, 'Flying Drone Matured!', '#a5f3fc', 0.95);
+          if (hLayer === this.currentLayer) {
+            this.spawnFloatingText(h.x, h.y, 'Flying Drone Matured!', '#a5f3fc', 0.95);
+          }
         }
       }
 
       if (h.hp <= 0 || h.life <= 0) {
         this.hatchlings.splice(i, 1);
         this.emitHud();
+        continue;
+      }
+
+      if (hLayer !== this.currentLayer) {
+        if (h.variant === 'drone') {
+          h.wingPhase = (h.wingPhase ?? 0) + dt * 12;
+        }
         continue;
       }
 
@@ -2686,7 +3471,7 @@ export class GameEngine {
 
           let bestD2 = 240 * 240;
           for (const en of this.enemies) {
-            if (en.aiState === 'ko') continue;
+            if (en.aiState === 'ko' || (en.layer ?? 'surface') !== hLayer) continue;
             const d2 = (en.x - h.x) ** 2 + (en.y - h.y) ** 2;
             if (d2 < bestD2) {
               bestD2 = d2;
@@ -2709,7 +3494,7 @@ export class GameEngine {
       } else {
         let bestDist = 420 * 420;
         for (const en of this.enemies) {
-          if (en.aiState === 'ko') continue;
+          if (en.aiState === 'ko' || (en.layer ?? 'surface') !== hLayer) continue;
           const d2 = (en.x - h.x) ** 2 + (en.y - h.y) ** 2;
           if (d2 < bestDist) {
             bestDist = d2;
@@ -2742,6 +3527,7 @@ export class GameEngine {
           maxLife: 1.1,
           kind: 'hatchling_acid',
           fromEnemy: false,
+          layer: hLayer,
         });
       }
 
@@ -2760,19 +3546,32 @@ export class GameEngine {
       h.gaitPhase += (Math.hypot(h.vx, h.vy) * dt) / 9;
 
       if (h.variant === 'drone') {
-        // Drones fly above ground obstacles & swoop down to strike enemies
+        // Drones fly above ground obstacles, climb effortlessly to sky ledges, & swoop down to strike enemies
+        const targetAlt = targetEnemy
+          ? (targetEnemy.altZ2D ?? this.getGroundHeight2D(targetEnemy.x, targetEnemy.y))
+          : (this.player.altZ2D ?? this.getGroundHeight2D(this.player.x, this.player.y));
         const diveElev = targetEnemy && d < 95 ? 20 : h.matured ? 54 : 38;
         const hoverBob = Math.sin(this.time * 3.2 + h.id) * 6;
-        h.elev = lerp(h.elev ?? 42, diveElev + hoverBob, Math.min(1, dt * 6));
+        const goalAltZ = targetAlt + diveElev + hoverBob;
+        const curAlt = h.altZ2D ?? this.getGroundHeight2D(h.x, h.y) + (h.elev ?? 42);
+        const nextAlt = lerp(curAlt, goalAltZ, Math.min(1, dt * 6));
+        h.altZ2D = nextAlt;
+        h.elev = Math.max(8, nextAlt - this.getGroundHeight2D(h.x, h.y));
         h.wingPhase = (h.wingPhase ?? 0) + dt * (targetEnemy ? 24 : 16);
         const turnDelta = normalizeAngle(h.angle - prevAngle);
         h.flightRoll = lerp(h.flightRoll ?? 0, clamp(-turnDelta * 6.5, -0.55, 0.55), Math.min(1, dt * 10));
-      } else if (n) {
-        for (const w of n.walls) {
-          const res = resolveCircleObstaclePush(h.x, h.y, h.radius, w.x, w.y, w.radius);
-          if (res.collided) {
-            h.x = res.x;
-            h.y = res.y;
+      } else {
+        h.altZ2D =
+          hLayer === 'surface'
+            ? this.getEffectiveSurfaceSupport2D(h.x, h.y, h.altZ2D ?? this.getGroundHeight2D(h.x, h.y))
+            : this.getGroundHeight2D(h.x, h.y);
+        if (n && (n.layer ?? 'surface') === hLayer) {
+          for (const w of n.walls) {
+            const res = resolveCircleObstaclePush(h.x, h.y, h.radius, w.x, w.y, w.radius);
+            if (res.collided) {
+              h.x = res.x;
+              h.y = res.y;
+            }
           }
         }
       }
@@ -2786,12 +3585,68 @@ export class GameEngine {
     }
   }
 
-  private damageProp(chunk: WorldChunk, propIndex: number, dmg: number, fromThermal = false): void {
+  private damageProp(
+    chunk: { props: WorldProp[]; pickups: PickupItem[] },
+    propIndex: number,
+    dmg: number,
+    fromThermal = false
+  ): void {
     const prop = chunk.props[propIndex];
     if (!prop.destructible || prop.isStump) return;
 
     prop.hp -= dmg;
     prop.hitFlash = 0.09;
+
+    if (prop.kind === 'crystal_cluster') {
+      if (!fromThermal) this.audio.playSplinter();
+      this.emitAcousticRipple(prop.x, prop.y, 300, 74, '#22d3ee');
+      for (let i = 0; i < 6; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = 65 + Math.random() * 110;
+        this.spawnParticle({
+          x: prop.x,
+          y: prop.y,
+          z: 16,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          vz: 65 + Math.random() * 55,
+          size: 4 + Math.random() * 2.5,
+          color: i % 2 === 0 ? '#22d3ee' : '#a5f3fc',
+          alpha: 0.95,
+          maxLife: 0.48,
+          gravity: 220,
+          kind: 'spark',
+        });
+      }
+      if (prop.hp <= 0) {
+        chunk.props.splice(propIndex, 1);
+        this.score += 35;
+        this.biomass += 12;
+        this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
+        this.spawnFloatingText(prop.x, prop.y, '+35 · Crystal Shards', '#67e8f9', 1.05, '💎');
+        const shardCount = 1 + (Math.random() < 0.5 ? 1 : 0);
+        for (let s = 0; s < shardCount; s++) {
+          const sa = Math.random() * Math.PI * 2;
+          chunk.pickups.push({
+            id: this.nextEntityId++,
+            kind: 'crystal_shard',
+            x: prop.x + Math.cos(sa) * (10 + s * 14),
+            y: prop.y + Math.sin(sa) * (10 + s * 14),
+            radius: 13,
+            hungerRestore: 8,
+            hpRestore: 6,
+            scoreValue: 24,
+            biomassValue: 12,
+            woodValue: 2,
+            bobPhase: Math.random() * Math.PI * 2,
+            ttl: -1,
+            layer: this.currentLayer,
+          });
+        }
+        this.emitHud();
+      }
+      return;
+    }
 
     if (prop.kind === 'tree') {
       prop.shakeTimer = 0.25;
@@ -3051,8 +3906,38 @@ export class GameEngine {
       this.bestiary = recordFaunaKill(this.bestiary, en.kind, this.elapsedSec);
       this.saveBestiary(this.bestiary);
       this.callbacks.onBestiaryChange?.(this.bestiary);
-      const pts = en.kind === 'boss' ? 400 : en.kind === 'hunter' ? 140 : en.kind === 'brute' ? 120 : en.kind === 'spitter' ? 75 : 50;
-      const killBio = en.kind === 'boss' ? 35 : en.kind === 'hunter' ? 14 : en.kind === 'brute' ? 10 : en.kind === 'spitter' ? 6 : 4;
+      const pts =
+        en.kind === 'boss'
+          ? 400
+          : en.kind === 'hunter'
+            ? 140
+            : en.kind === 'brute'
+              ? 120
+              : en.kind === 'crystal_beetle'
+                ? 110
+                : en.kind === 'crag_raptor'
+                  ? 95
+                  : en.kind === 'sky_skimmer'
+                    ? 80
+                    : en.kind === 'spitter'
+                      ? 75
+                      : en.kind === 'cave_stalker'
+                        ? 70
+                        : 50;
+      const killBio =
+        en.kind === 'boss'
+          ? 35
+          : en.kind === 'hunter' || en.kind === 'crystal_beetle'
+            ? 14
+            : en.kind === 'crag_raptor'
+              ? 12
+              : en.kind === 'brute' || en.kind === 'sky_skimmer'
+                ? 10
+                : en.kind === 'cave_stalker'
+                  ? 8
+                  : en.kind === 'spitter'
+                    ? 6
+                    : 4;
       this.score += pts;
       this.biomass += killBio;
       this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
@@ -3062,9 +3947,13 @@ export class GameEngine {
       }
       this.spawnFloatingText(en.x, en.y, `+${pts} · +${killBio} Bio`, '#34d399', 1.15, undefined, undefined, en.radius * 2.4);
 
+      const enLayer = en.layer ?? 'surface';
       const pcx = Math.floor(en.x / CHUNK_SIZE);
       const pcy = Math.floor(en.y / CHUNK_SIZE);
-      const ch = this.chunks.get(`${pcx},${pcy}`) || this.activeChunks[0];
+      const ch =
+        (enLayer === 'cavern'
+          ? this.cavernChunks.get(`${pcx},${pcy}`) || this.activeCavernChunks[0]
+          : this.chunks.get(`${pcx},${pcy}`) || this.activeChunks[0]);
       if (ch) {
         if (en.kind === 'boss') {
           ch.pickups.push({
@@ -3079,20 +3968,57 @@ export class GameEngine {
             biomassValue: 75,
             bobPhase: 0,
             ttl: 60,
+            layer: enLayer,
+            altZ2D: en.altZ2D,
+          });
+        } else if (en.kind === 'crystal_beetle') {
+          ch.pickups.push({
+            id: this.nextEntityId++,
+            kind: 'crystal_shard',
+            x: en.x,
+            y: en.y,
+            radius: 13,
+            hungerRestore: 10,
+            hpRestore: 8,
+            scoreValue: 26,
+            biomassValue: 14,
+            woodValue: 2,
+            bobPhase: Math.random() * Math.PI * 2,
+            ttl: 45,
+            layer: enLayer,
+            altZ2D: en.altZ2D,
+          });
+        } else if (en.kind === 'crag_raptor' || en.kind === 'sky_skimmer') {
+          ch.pickups.push({
+            id: this.nextEntityId++,
+            kind: en.kind === 'crag_raptor' ? 'nesting_pod' : 'sky_berry',
+            x: en.x,
+            y: en.y,
+            radius: 13,
+            hungerRestore: en.kind === 'crag_raptor' ? 30 : 24,
+            hpRestore: en.kind === 'crag_raptor' ? 16 : 12,
+            scoreValue: 28,
+            biomassValue: en.kind === 'crag_raptor' ? 14 : 10,
+            bobPhase: Math.random() * Math.PI * 2,
+            ttl: 40,
+            layer: enLayer,
+            altZ2D: en.altZ2D,
           });
         } else {
           ch.pickups.push({
             id: this.nextEntityId++,
-            kind: 'nutrient',
+            kind: en.kind === 'cave_stalker' ? 'grub' : 'nutrient',
             x: en.x,
             y: en.y,
             radius: 13,
-            hungerRestore: en.kind === 'brute' ? 32 : 20,
-            hpRestore: en.kind === 'brute' ? 16 : 9,
+            hungerRestore: en.kind === 'brute' ? 32 : 22,
+            hpRestore: en.kind === 'brute' ? 16 : 10,
             scoreValue: 25,
             biomassValue: en.kind === 'brute' || en.kind === 'hunter' ? 18 : 10,
             bobPhase: Math.random() * Math.PI * 2,
             ttl: 30,
+            layer: enLayer,
+            altZ2D: en.altZ2D,
           });
         }
       }
@@ -3170,17 +4096,26 @@ export class GameEngine {
         continue;
       }
 
+      if ((en.layer ?? 'surface') !== this.currentLayer) {
+        continue;
+      }
+
       const distToPlayer = Math.hypot(p.x - en.x, p.y - en.y);
       if (en.kind !== 'boss' && distToPlayer > 1450) {
         this.enemies.splice(i, 1);
         continue;
       }
 
-      if (distToPlayer <= 440 && !this.bestiary[en.kind].discovered) {
+      const pAlt = p.altZ2D ?? this.getLayerGroundHeight2D(p.x, p.y, this.currentLayer);
+      const enAlt = en.altZ2D ?? this.getLayerGroundHeight2D(en.x, en.y, this.currentLayer);
+      const sameAltBand = this.currentLayer === 'cavern' || Math.abs(enAlt - pAlt) <= 165;
+
+      if (distToPlayer <= 440 && sameAltBand && !this.bestiary[en.kind].discovered) {
         this.tryUnlockBestiary(en.kind);
       }
 
       en.disengageCooldown = Math.max(0, en.disengageCooldown - dt);
+      en.alertedByNoiseTimer = Math.max(0, (en.alertedByNoiseTimer ?? 0) - dt);
 
       if (en.burnTimer > 0) {
         en.burnTimer -= dt;
@@ -3230,7 +4165,7 @@ export class GameEngine {
 
       let onIce = false;
       let inAcid = false;
-      for (const chunk of this.activeChunks) {
+      for (const chunk of this.getActiveLayerChunks()) {
         for (const prop of chunk.props) {
           if (prop.kind === 'ice_patch' && Math.hypot(en.x - prop.x, en.y - prop.y) <= prop.radius) {
             onIce = true;
@@ -3285,7 +4220,14 @@ export class GameEngine {
         en.gaitPhase += (Math.hypot(en.vx, en.vy) * dt) / 12;
         this.pushEnemyOutOfObstacles(en);
 
-        if (en.disengageCooldown <= 0) {
+        if (en.kind === 'sky_skimmer') {
+          const hoverZ = (en.homeAltZ ?? enAlt) + Math.sin(this.time * 2.6 + en.id) * 14;
+          en.altZ2D = lerp(enAlt, hoverZ, Math.min(1, dt * 4));
+        } else if (en.kind === 'crag_raptor' && this.currentLayer === 'surface') {
+          en.altZ2D = this.getEffectiveSurfaceSupport2D(en.x, en.y, en.homeAltZ ?? enAlt);
+        }
+
+        if (en.disengageCooldown <= 0 && sameAltBand) {
           let sightRadius = en.aggroSightRadius * (matStats.silentMovement ? 0.75 : 1.0);
           if (inStealthNest) sightRadius *= 0.32;
           if (inDefenseNest && (n?.scentAlertOutside ?? 0) <= 0) sightRadius *= 0.55;
@@ -3294,10 +4236,18 @@ export class GameEngine {
           if (!spotted && en.kind === 'hunter' && !inStealthNest) {
             spotted = isTargetInCone(en.x, en.y, en.spotlightAngle ?? en.angle, en.aggroSightRadius + 85, 0.42, p.x, p.y, p.radius);
           }
+          if (!spotted && en.kind === 'cave_stalker' && p.isBreathing && !inStealthNest && distToPlayer <= 390) {
+            spotted = true;
+            en.alertedByNoiseTimer = 2.0;
+          }
           if (!spotted && en.kind !== 'vine' && !inStealthNest) {
+            const acousticThreshold = en.kind === 'cave_stalker' ? 26 : 58;
+            const rangeMult = en.kind === 'cave_stalker' ? 1.15 : 0.82;
             for (const rp of this.acousticRipples) {
-              if (rp.loudness >= 58 && Math.hypot(rp.x - en.x, rp.y - en.y) <= rp.maxRadius * 0.82) {
+              if (rp.altZ2D !== undefined && Math.abs(rp.altZ2D - enAlt) > 175) continue;
+              if (rp.loudness >= acousticThreshold && Math.hypot(rp.x - en.x, rp.y - en.y) <= rp.maxRadius * rangeMult) {
                 spotted = true;
+                en.alertedByNoiseTimer = 2.0;
                 break;
               }
             }
@@ -3306,7 +4256,12 @@ export class GameEngine {
           if (spotted) {
             en.aggroState = 'combat';
             en.leashTimer = 0;
-            en.aiState = en.kind === 'spitter' || en.kind === 'hunter' ? 'kite' : en.kind === 'vine' ? 'patrol' : 'approach';
+            en.aiState =
+              en.kind === 'spitter' || en.kind === 'hunter' || en.kind === 'sky_skimmer'
+                ? 'kite'
+                : en.kind === 'vine'
+                  ? 'patrol'
+                  : 'approach';
             en.stateTimer = 0.45;
           }
         }
@@ -3654,6 +4609,222 @@ export class GameEngine {
           en.aiState = 'approach';
           en.stateTimer = 1.1;
         }
+      } else if (en.kind === 'cave_stalker') {
+        if (en.aiState === 'approach' || en.aiState === 'orbit') {
+          en.angle = lerpAngle(en.angle, angleToPlayer, Math.min(1, dt * 9));
+          let desiredVx = 0;
+          let desiredVy = 0;
+          if (distToPlayer > 170) {
+            desiredVx = Math.cos(angleToPlayer) * en.speed * speedMod;
+            desiredVy = Math.sin(angleToPlayer) * en.speed * speedMod;
+            en.aiState = 'approach';
+          } else {
+            en.aiState = 'orbit';
+            const tang = angleToPlayer + Math.PI * 0.45 * en.orbitDir;
+            desiredVx = Math.cos(tang) * en.speed * 0.94 * speedMod;
+            desiredVy = Math.sin(tang) * en.speed * 0.94 * speedMod;
+            if (en.stateTimer <= 0 && activeAttackers < MAX_CONCURRENT_ATTACKERS) {
+              en.aiState = 'windup';
+              en.stateTimer = 0.34;
+              en.hasToken = true;
+              activeAttackers++;
+              en.telegraphX = en.x + Math.cos(angleToPlayer) * 210;
+              en.telegraphY = en.y + Math.sin(angleToPlayer) * 210;
+              this.audio.playTelegraph();
+            }
+          }
+          en.vx = lerp(en.vx, desiredVx, Math.min(1, dt * 8));
+          en.vy = lerp(en.vy, desiredVy, Math.min(1, dt * 8));
+        } else if (en.aiState === 'windup') {
+          en.vx *= 0.8;
+          en.vy *= 0.8;
+          if (en.stateTimer <= 0) {
+            en.aiState = 'lunge';
+            en.stateTimer = 0.3;
+            const lungeA = Math.atan2(en.telegraphY - en.y, en.telegraphX - en.x);
+            en.angle = lungeA;
+            en.vx = Math.cos(lungeA) * 560;
+            en.vy = Math.sin(lungeA) * 560;
+            this.emitAcousticRipple(en.x, en.y, 210, 62, '#c084fc');
+          }
+        } else if (en.aiState === 'lunge') {
+          if (distToPlayer <= p.radius + en.radius + 7) {
+            this.damagePlayer(en.damage, 'Blind Cave Stalker', en.angle, 240, en);
+            en.aiState = 'recover';
+            en.stateTimer = 0.85;
+            en.hasToken = false;
+          } else if (en.stateTimer <= 0) {
+            en.aiState = 'recover';
+            en.stateTimer = 0.75;
+            en.hasToken = false;
+          }
+        } else if (en.aiState === 'recover') {
+          en.vx *= 0.88;
+          en.vy *= 0.88;
+          if (en.stateTimer <= 0) {
+            en.aiState = 'orbit';
+            en.stateTimer = 0.95 + Math.random() * 0.8;
+          }
+        }
+      } else if (en.kind === 'crystal_beetle') {
+        if (en.aiState === 'approach') {
+          en.angle = lerpAngle(en.angle, angleToPlayer, Math.min(1, dt * 4.5));
+          en.vx = lerp(en.vx, Math.cos(angleToPlayer) * en.speed * speedMod, Math.min(1, dt * 5));
+          en.vy = lerp(en.vy, Math.sin(angleToPlayer) * en.speed * speedMod, Math.min(1, dt * 5));
+          if (distToPlayer < 110 && en.stateTimer <= 0 && activeAttackers < MAX_CONCURRENT_ATTACKERS) {
+            en.aiState = 'windup';
+            en.stateTimer = 0.58;
+            en.hasToken = true;
+            activeAttackers++;
+            en.telegraphX = p.x;
+            en.telegraphY = p.y;
+            this.audio.playTelegraph();
+          }
+        } else if (en.aiState === 'windup') {
+          en.vx *= 0.82;
+          en.vy *= 0.82;
+          if (en.stateTimer <= 0) {
+            en.aiState = 'lunge';
+            en.stateTimer = 0.34;
+            const ramA = Math.atan2(en.telegraphY - en.y, en.telegraphX - en.x);
+            en.angle = ramA;
+            en.vx = Math.cos(ramA) * 390;
+            en.vy = Math.sin(ramA) * 390;
+          }
+        } else if (en.aiState === 'lunge') {
+          if (distToPlayer <= p.radius + en.radius + 10) {
+            this.damagePlayer(en.damage, 'Crystal Beetle', en.angle, 330, en);
+            this.trauma = Math.min(1, this.trauma + 0.22);
+            this.emitAcousticRipple(en.x, en.y, 290, 76, '#22d3ee');
+            en.aiState = 'recover';
+            en.stateTimer = 1.15;
+            en.hasToken = false;
+          } else if (en.stateTimer <= 0) {
+            en.aiState = 'recover';
+            en.stateTimer = 1.0;
+            en.hasToken = false;
+          }
+        } else if (en.aiState === 'recover') {
+          en.vx *= 0.86;
+          en.vy *= 0.86;
+          if (en.stateTimer <= 0) {
+            en.aiState = 'approach';
+            en.stateTimer = 0.85;
+          }
+        }
+      } else if (en.kind === 'sky_skimmer') {
+        const hoverTargetZ = pAlt + 18 + Math.sin(this.time * 3.4 + en.id) * 10;
+        en.altZ2D = lerp(enAlt, hoverTargetZ, Math.min(1, dt * 4.5));
+        if (en.aiState === 'kite' || en.aiState === 'approach') {
+          en.angle = lerpAngle(en.angle, angleToPlayer, Math.min(1, dt * 9));
+          const orbitTang = angleToPlayer + Math.PI * 0.48 * en.orbitDir;
+          let moveVx = Math.cos(orbitTang) * en.speed * 0.9;
+          let moveVy = Math.sin(orbitTang) * en.speed * 0.9;
+          if (distToPlayer > 235) {
+            moveVx = Math.cos(angleToPlayer) * en.speed;
+            moveVy = Math.sin(angleToPlayer) * en.speed;
+          } else if (distToPlayer < 115) {
+            moveVx = -Math.cos(angleToPlayer) * en.speed * 0.8;
+            moveVy = -Math.sin(angleToPlayer) * en.speed * 0.8;
+          }
+          en.vx = lerp(en.vx, moveVx * speedMod, Math.min(1, dt * 7));
+          en.vy = lerp(en.vy, moveVy * speedMod, Math.min(1, dt * 7));
+          if (distToPlayer < 310 && en.stateTimer <= 0 && activeAttackers < MAX_CONCURRENT_ATTACKERS) {
+            en.aiState = 'windup';
+            en.stateTimer = 0.42;
+            en.hasToken = true;
+            activeAttackers++;
+            en.telegraphX = p.x;
+            en.telegraphY = p.y;
+            this.audio.playTelegraph();
+          }
+        } else if (en.aiState === 'windup') {
+          en.vx *= 0.82;
+          en.vy *= 0.82;
+          if (en.stateTimer <= 0) {
+            en.aiState = 'lunge';
+            en.stateTimer = 0.34;
+            const swoopA = Math.atan2(en.telegraphY - en.y, en.telegraphX - en.x);
+            en.angle = swoopA;
+            en.vx = Math.cos(swoopA) * 490;
+            en.vy = Math.sin(swoopA) * 490;
+          }
+        } else if (en.aiState === 'lunge') {
+          if (distToPlayer <= p.radius + en.radius + 8 && Math.abs(enAlt - pAlt) < 95) {
+            this.damagePlayer(en.damage, 'Sky Skimmer', en.angle, 210, en);
+            en.aiState = 'recover';
+            en.stateTimer = 0.95;
+            en.hasToken = false;
+          } else if (en.stateTimer <= 0) {
+            en.aiState = 'recover';
+            en.stateTimer = 0.8;
+            en.hasToken = false;
+          }
+        } else if (en.aiState === 'recover') {
+          en.vx *= 0.88;
+          en.vy *= 0.88;
+          if (en.stateTimer <= 0) {
+            en.aiState = 'kite';
+            en.stateTimer = 1.0 + Math.random() * 0.7;
+          }
+        }
+      } else if (en.kind === 'crag_raptor') {
+        const ledgeTargetZ = this.getEffectiveSurfaceSupport2D(en.x, en.y, pAlt);
+        en.altZ2D = lerp(enAlt, ledgeTargetZ, Math.min(1, dt * 8));
+        if (en.aiState === 'approach' || en.aiState === 'orbit') {
+          en.angle = lerpAngle(en.angle, angleToPlayer, Math.min(1, dt * 8));
+          let desiredVx = Math.cos(angleToPlayer) * en.speed * speedMod;
+          let desiredVy = Math.sin(angleToPlayer) * en.speed * speedMod;
+          if (distToPlayer <= 165) {
+            en.aiState = 'orbit';
+            const tang = angleToPlayer + Math.PI * 0.42 * en.orbitDir;
+            desiredVx = Math.cos(tang) * en.speed * 0.9;
+            desiredVy = Math.sin(tang) * en.speed * 0.9;
+            if (en.stateTimer <= 0 && activeAttackers < MAX_CONCURRENT_ATTACKERS) {
+              en.aiState = 'windup';
+              en.stateTimer = 0.38;
+              en.hasToken = true;
+              activeAttackers++;
+              en.telegraphX = en.x + Math.cos(angleToPlayer) * 215;
+              en.telegraphY = en.y + Math.sin(angleToPlayer) * 215;
+              this.audio.playTelegraph();
+            }
+          } else {
+            en.aiState = 'approach';
+          }
+          en.vx = lerp(en.vx, desiredVx, Math.min(1, dt * 8));
+          en.vy = lerp(en.vy, desiredVy, Math.min(1, dt * 8));
+        } else if (en.aiState === 'windup') {
+          en.vx *= 0.8;
+          en.vy *= 0.8;
+          if (en.stateTimer <= 0) {
+            en.aiState = 'lunge';
+            en.stateTimer = 0.3;
+            const lungeA = Math.atan2(en.telegraphY - en.y, en.telegraphX - en.x);
+            en.angle = lungeA;
+            en.vx = Math.cos(lungeA) * 530;
+            en.vy = Math.sin(lungeA) * 530;
+            this.emitAcousticRipple(en.x, en.y, 220, 62, '#38bdf8', false, undefined, enAlt);
+          }
+        } else if (en.aiState === 'lunge') {
+          if (distToPlayer <= p.radius + en.radius + 8 && Math.abs(enAlt - pAlt) < 95) {
+            this.damagePlayer(en.damage, 'Crag Raptor', en.angle, 260, en);
+            en.aiState = 'recover';
+            en.stateTimer = 0.85;
+            en.hasToken = false;
+          } else if (en.stateTimer <= 0) {
+            en.aiState = 'recover';
+            en.stateTimer = 0.8;
+            en.hasToken = false;
+          }
+        } else if (en.aiState === 'recover') {
+          en.vx *= 0.88;
+          en.vy *= 0.88;
+          if (en.stateTimer <= 0) {
+            en.aiState = 'orbit';
+            en.stateTimer = 0.95 + Math.random() * 0.7;
+          }
+        }
       }
 
       en.x += en.vx * dt;
@@ -3664,9 +4835,14 @@ export class GameEngine {
   }
 
   private pushEnemyOutOfObstacles(en: Enemy): void {
-    for (const chunk of this.activeChunks) {
+    const enLayer = en.layer ?? 'surface';
+    const enAlt = en.altZ2D ?? this.getLayerGroundHeight2D(en.x, en.y, enLayer);
+    const chunks = enLayer === 'cavern' ? this.activeCavernChunks : [...this.activeChunks, ...this.activeSkyChunks];
+    for (const chunk of chunks) {
       for (const prop of chunk.props) {
         if (!prop.solid) continue;
+        const propZ = prop.altZ2D ?? this.getLayerGroundHeight2D(prop.x, prop.y, enLayer);
+        if (enLayer === 'surface' && Math.abs(propZ - enAlt) > 105) continue;
         const res = resolveCircleObstaclePush(en.x, en.y, en.radius, prop.x, prop.y, prop.radius);
         if (res.collided) {
           en.x = res.x;
@@ -3674,9 +4850,18 @@ export class GameEngine {
         }
       }
     }
+    if (enLayer === 'cavern') {
+      const cavPush = resolveCavernWallPush(en.x, en.y, en.radius, this.seed, this.caveEntrances);
+      if (cavPush.collided) {
+        en.x = cavPush.x;
+        en.y = cavPush.y;
+      }
+    }
 
     const n = this.nest;
-    if (!n) return;
+    if (!n || (n.layer ?? 'surface') !== enLayer) return;
+    const nestZ = n.altZ2D ?? this.getLayerGroundHeight2D(n.x, n.y, enLayer);
+    if (enLayer === 'surface' && Math.abs(nestZ - enAlt) > 120) return;
     for (const w of n.walls) {
       const res = resolveCircleObstaclePush(en.x, en.y, en.radius, w.x, w.y, w.radius);
       if (res.collided) {
@@ -3709,6 +4894,7 @@ export class GameEngine {
     const p = this.player;
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
+      const prLayer = pr.layer ?? 'surface';
       pr.life -= dt;
       pr.x += pr.vx * dt;
       pr.y += pr.vy * dt;
@@ -3734,9 +4920,12 @@ export class GameEngine {
         }
       }
 
+      const prSurf = this.getLayerGroundHeight2D(pr.x, pr.y, prLayer);
+      const prAlt = pr.z !== undefined ? prSurf + pr.z : pr.altZ2D ?? prSurf;
+
       if (pr.life <= 0) {
         if (pr.kind === 'player_acid') {
-          this.detonateAcidSpit(pr.x, pr.y);
+          this.detonateAcidSpit(pr.x, pr.y, undefined, prAlt);
         }
         this.projectiles.splice(i, 1);
         continue;
@@ -3745,7 +4934,9 @@ export class GameEngine {
       if (!pr.fromEnemy) {
         let hitEnemy: Enemy | undefined;
         for (const en of this.enemies) {
-          if (en.aiState === 'ko') continue;
+          if (en.aiState === 'ko' || (en.layer ?? 'surface') !== prLayer) continue;
+          const enAlt = en.altZ2D ?? this.getLayerGroundHeight2D(en.x, en.y, prLayer);
+          if (prLayer === 'surface' && Math.abs(enAlt - prAlt) > 120) continue;
           if (Math.hypot(pr.x - en.x, pr.y - en.y) <= pr.radius + en.radius) {
             hitEnemy = en;
             break;
@@ -3753,14 +4944,19 @@ export class GameEngine {
         }
         if (hitEnemy) {
           if (pr.kind === 'player_acid') {
-            this.detonateAcidSpit(pr.x, pr.y, hitEnemy);
+            this.detonateAcidSpit(pr.x, pr.y, hitEnemy, hitEnemy.altZ2D ?? prAlt);
           } else {
             this.damageEnemy(hitEnemy, pr.damage, Math.atan2(pr.vy, pr.vx), 60, true, 'brood');
           }
           this.projectiles.splice(i, 1);
           continue;
         }
-      } else if (Math.hypot(pr.x - p.x, pr.y - p.y) <= pr.radius + p.radius && p.elev < 28) {
+      } else if (
+        prLayer === this.currentLayer &&
+        Math.hypot(pr.x - p.x, pr.y - p.y) <= pr.radius + p.radius &&
+        p.elev < 28 &&
+        (prLayer !== 'surface' || Math.abs((p.altZ2D ?? prSurf) - prAlt) < 120)
+      ) {
         const srcName =
           pr.kind === 'mortar'
             ? 'Apex Dreadgorgon'
@@ -3784,6 +4980,8 @@ export class GameEngine {
             maxLife: 2.5,
             tickTimer: 0.25,
             kind: 'acid',
+            layer: prLayer,
+            altZ2D: prAlt,
           });
         }
         this.projectiles.splice(i, 1);
@@ -3792,9 +4990,12 @@ export class GameEngine {
 
       // World prop impact check
       let hitProp = false;
-      for (const chunk of this.activeChunks) {
+      const chunks = prLayer === 'cavern' ? this.activeCavernChunks : [...this.activeChunks, ...this.activeSkyChunks];
+      for (const chunk of chunks) {
         for (const prop of chunk.props) {
           const checkHit = pr.kind === 'player_acid' ? prop.kind !== 'acid_pool' : prop.solid;
+          const propZ = prop.altZ2D ?? this.getLayerGroundHeight2D(prop.x, prop.y, prLayer);
+          if (prLayer === 'surface' && Math.abs(propZ - prAlt) > 120) continue;
           if (checkHit && Math.hypot(pr.x - prop.x, pr.y - prop.y) <= prop.radius + pr.radius) {
             hitProp = true;
             break;
@@ -3804,17 +5005,21 @@ export class GameEngine {
       }
       if (hitProp) {
         if (pr.kind === 'player_acid') {
-          this.detonateAcidSpit(pr.x, pr.y);
+          this.detonateAcidSpit(pr.x, pr.y, undefined, prAlt);
         }
         this.projectiles.splice(i, 1);
         continue;
       }
 
-      // Ground terrain impact check for 3D arcing acid spit
+      // Ground / Sky deck terrain impact check for 3D arcing acid spit
       if (pr.kind === 'player_acid' && pr.z !== undefined) {
-        const groundZ = 0; // pr.z is relative height above ground in 2D sim units
+        const effSup =
+          prLayer === 'surface'
+            ? this.getEffectiveSurfaceSupport2D(pr.x, pr.y, prAlt)
+            : prSurf;
+        const groundZ = Math.max(0, effSup - prSurf);
         if (pr.z <= groundZ) {
-          this.detonateAcidSpit(pr.x, pr.y);
+          this.detonateAcidSpit(pr.x, pr.y, undefined, effSup);
           this.projectiles.splice(i, 1);
         }
       }
@@ -3832,8 +5037,12 @@ export class GameEngine {
       }
       if (d.tickTimer <= 0) {
         d.tickTimer = 0.4;
+        const dLayer = d.layer ?? 'surface';
+        const dAlt = d.altZ2D ?? this.getLayerGroundHeight2D(d.x, d.y, dLayer);
         for (const en of this.enemies) {
-          if (en.aiState === 'ko') continue;
+          if (en.aiState === 'ko' || (en.layer ?? 'surface') !== dLayer) continue;
+          const enAlt = en.altZ2D ?? this.getLayerGroundHeight2D(en.x, en.y, dLayer);
+          if (dLayer === 'surface' && Math.abs(enAlt - dAlt) > 120) continue;
           if (Math.hypot(en.x - d.x, en.y - d.y) <= d.radius + en.radius * 0.6) {
             if (d.kind === 'acid') {
               en.armor = Math.max(0, en.armor - 0.06);
@@ -3850,7 +5059,8 @@ export class GameEngine {
 
   private updatePickups(dt: number): void {
     const p = this.player;
-    for (const chunk of this.activeChunks) {
+    const pAlt = p.altZ2D ?? this.getGroundHeight2D(p.x, p.y);
+    for (const chunk of this.getActiveLayerChunks()) {
       for (let i = chunk.pickups.length - 1; i >= 0; i--) {
         const pk = chunk.pickups[i];
         if (pk.ttl > 0) {
@@ -3860,6 +5070,8 @@ export class GameEngine {
             continue;
           }
         }
+        const pkAlt = pk.altZ2D ?? this.getLayerGroundHeight2D(pk.x, pk.y, this.currentLayer);
+        if (this.currentLayer === 'surface' && Math.abs(pkAlt - pAlt) > 120) continue;
         const d = Math.hypot(p.x - pk.x, p.y - pk.y);
         if (d < 72 && d > 1) {
           pk.x += ((p.x - pk.x) / d) * 155 * dt;
@@ -3876,6 +5088,21 @@ export class GameEngine {
             }
             this.audio.playEat();
             this.spawnFloatingText(pk.x, pk.y, `+${woodGain} Wood`, '#fde68a', 0.95);
+          } else if (pk.kind === 'crystal_shard') {
+            const woodGain = pk.woodValue ?? 2;
+            const bioGain = pk.biomassValue ?? 12;
+            this.wood += woodGain;
+            this.biomass += bioGain;
+            p.hunger = clamp(p.hunger + pk.hungerRestore, 0, p.maxHunger);
+            p.hp = clamp(p.hp + pk.hpRestore, 0, p.maxHp);
+            this.score += pk.scoreValue;
+            this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
+            if (this.score > this.bestScore) {
+              this.bestScore = this.score;
+              this.saveBestScore(this.bestScore);
+            }
+            this.audio.playEat();
+            this.spawnFloatingText(pk.x, pk.y, `+${bioGain} Bio · +${woodGain} Wood`, '#22d3ee', 1.05, '💎');
           } else {
             const bioGain =
               pk.biomassValue ??
@@ -3885,11 +5112,13 @@ export class GameEngine {
                   ? 10
                   : pk.kind === 'fruit'
                     ? 9
-                    : pk.kind === 'grub'
-                      ? 7
-                      : pk.kind === 'tuber'
-                        ? 6
-                        : 4);
+                    : pk.kind === 'root_bulb'
+                      ? 8
+                      : pk.kind === 'grub'
+                        ? 7
+                        : pk.kind === 'tuber'
+                          ? 6
+                          : 4);
             p.hunger = clamp(p.hunger + pk.hungerRestore, 0, p.maxHunger);
             p.hp = clamp(p.hp + pk.hpRestore, 0, p.maxHp);
             this.score += pk.scoreValue;
@@ -3920,22 +5149,54 @@ export class GameEngine {
     this.bossSpawnTimer -= dt;
 
     const inNest = Boolean(this.nest?.playerInside);
+    const sheltered = Boolean(this.nest?.sheltered);
+    const highVantage = Boolean(this.nest?.highVantage);
+    const playerInSky = this.currentLayer === 'surface' && (this.player.skyZone ?? 'surface') !== 'surface';
 
-    if (this.alertLevel >= 75 && this.hunterSquadCooldown <= 0 && !inNest) {
-      this.alertLevel = 30;
-      this.hunterSquadCooldown = 28;
-      this.spawnEnemyAtRing(440, 'hunter');
-      this.spawnEnemyAtRing(470, 'hunter');
-      this.spawnEnemyAtRing(420, 'stalker');
-      this.spawnFloatingText(this.player.x, this.player.y, 'Hunter Patrol Nearby!', '#fbbf24', 1.15, '🔦', 'alert');
-    }
+    if (this.currentLayer === 'surface') {
+      if (this.alertLevel >= 75 && this.hunterSquadCooldown <= 0 && !inNest && !sheltered && !highVantage && !playerInSky) {
+        this.alertLevel = 30;
+        this.hunterSquadCooldown = 28;
+        this.spawnEnemyAtRing(440, 'hunter');
+        this.spawnEnemyAtRing(470, 'hunter');
+        this.spawnEnemyAtRing(420, 'stalker');
+        this.spawnFloatingText(this.player.x, this.player.y, 'Hunter Patrol Nearby!', '#fbbf24', 1.15, '🔦', 'alert');
+      }
 
-    const hasBoss = this.enemies.some((e) => e.kind === 'boss' && e.aiState !== 'ko');
-    if (this.bossSpawnTimer <= 0 && !hasBoss && !inNest) {
-      this.bossSpawnTimer = 115;
-      this.audio.playBossAlert();
-      this.spawnEnemyAtRing(480, 'boss');
-      this.spawnFloatingText(this.player.x, this.player.y, 'APEX DREADGORGON NEARBY!', '#f97316', 1.3, '☠️', 'alert');
+      const hasBoss = this.enemies.some((e) => e.kind === 'boss' && e.aiState !== 'ko');
+      if (this.bossSpawnTimer <= 0 && !hasBoss && !inNest && !sheltered && !highVantage && !playerInSky) {
+        this.bossSpawnTimer = 115;
+        this.audio.playBossAlert();
+        this.spawnEnemyAtRing(480, 'boss');
+        this.spawnFloatingText(this.player.x, this.player.y, 'APEX DREADGORGON NEARBY!', '#f97316', 1.3, '☠️', 'alert');
+      }
+
+      // High-altitude patrolling Sky Skimmers & Crag Raptors on nearby canopy plateaus / sky ledges
+      this.skyEnemySpawnTimer -= dt;
+      if (this.skyEnemySpawnTimer <= 0) {
+        const threatNow = calculateThreatLevel(this.elapsedSec, Math.hypot(this.player.x, this.player.y), this.kills);
+        this.skyEnemySpawnTimer = Math.max(2.6, 5.4 - threatNow * 0.25);
+        const skyCount = this.enemies.filter((e) => e.kind === 'sky_skimmer' || e.kind === 'crag_raptor').length;
+        const maxSky = Math.min(6, 3 + threatNow);
+        if (skyCount < maxSky) {
+          const candidates: Array<{ x: number; y: number; deckZ2D: number }> = [];
+          for (const sc of this.activeSkyChunks) {
+            for (const plat of sc.platforms) {
+              const d = Math.hypot(plat.x - this.player.x, plat.y - this.player.y);
+              if (d >= 200 && d <= 920) {
+                candidates.push({ x: plat.x, y: plat.y, deckZ2D: plat.deckZ2D });
+              }
+            }
+          }
+          if (candidates.length > 0) {
+            const pick = candidates[Math.floor(Math.random() * candidates.length)];
+            const skyKind: EnemyKind = Math.random() < 0.56 ? 'sky_skimmer' : 'crag_raptor';
+            const sx = pick.x + (Math.random() - 0.5) * 60;
+            const sy = pick.y + (Math.random() - 0.5) * 60;
+            this.spawnEnemyAtRing(0, skyKind, sx, sy, pick.deckZ2D + (skyKind === 'sky_skimmer' ? 24 : 2));
+          }
+        }
+      }
     }
 
     this.spawnTimer -= dt;
@@ -3943,10 +5204,26 @@ export class GameEngine {
 
     const dist = Math.hypot(this.player.x, this.player.y);
     const threat = calculateThreatLevel(this.elapsedSec, dist, this.kills);
+
+    if (this.currentLayer === 'cavern') {
+      const cavernCount = this.enemies.filter((e) => (e.layer ?? 'surface') === 'cavern').length;
+      const maxCavern = Math.min(12, 5 + threat);
+      this.spawnTimer = Math.max(2.0, 4.4 - threat * 0.2);
+      if (cavernCount >= maxCavern) return;
+      const kind: EnemyKind = Math.random() < 0.62 ? 'cave_stalker' : 'crystal_beetle';
+      this.spawnEnemyAtRing(340 + Math.random() * 180, kind);
+      return;
+    }
+
+    if (playerInSky) return;
+
+    const surfCount = this.enemies.filter(
+      (e) => (e.layer ?? 'surface') === 'surface' && e.kind !== 'sky_skimmer' && e.kind !== 'crag_raptor'
+    ).length;
     const maxEnemies = Math.min(18, 4 + threat * 2);
     this.spawnTimer = Math.max(1.4, 4.2 - threat * 0.25);
 
-    if (this.enemies.length >= maxEnemies) return;
+    if (surfCount >= maxEnemies) return;
 
     const r = Math.random();
     let kind: EnemyKind = 'stalker';
@@ -3957,15 +5234,38 @@ export class GameEngine {
     this.spawnEnemyAtRing(400 + Math.random() * 210, kind);
   }
 
-  private spawnEnemyAtRing(ringRadius: number, kind: EnemyKind): void {
-    const a = Math.random() * Math.PI * 2;
-    let x = this.player.x + Math.cos(a) * ringRadius;
-    let y = this.player.y + Math.sin(a) * ringRadius;
-    if (this.nest) {
-      const dN = Math.hypot(x - this.nest.x, y - this.nest.y);
-      if (dN < this.nest.radius + 95) {
-        x = this.nest.x + Math.cos(a) * (this.nest.radius + 125);
-        y = this.nest.y + Math.sin(a) * (this.nest.radius + 125);
+  private spawnEnemyAtRing(
+    ringRadius: number,
+    kind: EnemyKind,
+    overrideX?: number,
+    overrideY?: number,
+    overrideAltZ?: number
+  ): void {
+    let a = Math.random() * Math.PI * 2;
+    let x = overrideX !== undefined ? overrideX : this.player.x + Math.cos(a) * ringRadius;
+    let y = overrideY !== undefined ? overrideY : this.player.y + Math.sin(a) * ringRadius;
+    if (this.currentLayer === 'cavern' && overrideX === undefined) {
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const candA = a + attempt * 0.63;
+        const cx = this.player.x + Math.cos(candA) * ringRadius;
+        const cy = this.player.y + Math.sin(candA) * ringRadius;
+        if (sampleCavernField(cx, cy, this.seed, this.caveEntrances).openness > 0.22) {
+          x = cx;
+          y = cy;
+          a = candA;
+          break;
+        }
+      }
+    }
+    if (this.nest && (this.nest.layer ?? 'surface') === this.currentLayer) {
+      const nestZ = this.nest.altZ2D ?? this.getLayerGroundHeight2D(this.nest.x, this.nest.y, this.currentLayer);
+      const spZ = overrideAltZ ?? this.getLayerGroundHeight2D(x, y, this.currentLayer);
+      if (Math.abs(nestZ - spZ) < 120) {
+        const dN = Math.hypot(x - this.nest.x, y - this.nest.y);
+        if (dN < this.nest.radius + 95) {
+          x = this.nest.x + Math.cos(a) * (this.nest.radius + 125);
+          y = this.nest.y + Math.sin(a) * (this.nest.radius + 125);
+        }
       }
     }
 
@@ -4011,6 +5311,32 @@ export class GameEngine {
       damage = 11;
       radius = 20;
       aiState = 'patrol';
+    } else if (kind === 'cave_stalker') {
+      hp = 64 * scale;
+      speed = 215 + Math.min(45, threat * 4);
+      damage = 15;
+      radius = 17;
+      aiState = 'approach';
+    } else if (kind === 'crystal_beetle') {
+      hp = 125 * scale;
+      speed = 122 + Math.min(28, threat * 3);
+      damage = 22;
+      radius = 23;
+      armor = 0.52;
+      aiState = 'approach';
+    } else if (kind === 'sky_skimmer') {
+      hp = 58 * scale;
+      speed = 245 + Math.min(38, threat * 4);
+      damage = 14;
+      radius = 17;
+      aiState = 'kite';
+    } else if (kind === 'crag_raptor') {
+      hp = 82 * scale;
+      speed = 218 + Math.min(35, threat * 4);
+      damage = 18;
+      radius = 19;
+      armor = 0.15;
+      aiState = 'approach';
     }
 
     const patrolA = Math.random() * Math.PI * 2;
@@ -4037,7 +5363,20 @@ export class GameEngine {
       patrolTargetX: x + Math.cos(patrolA) * patrolD,
       patrolTargetY: y + Math.sin(patrolA) * patrolD,
       territoryRadius: kind === 'boss' ? 580 : 450,
-      aggroSightRadius: kind === 'boss' ? 320 : kind === 'hunter' ? 280 : kind === 'spitter' ? 255 : 220,
+      aggroSightRadius:
+        kind === 'boss'
+          ? 320
+          : kind === 'hunter'
+            ? 280
+            : kind === 'crag_raptor'
+              ? 260
+              : kind === 'sky_skimmer'
+                ? 245
+                : kind === 'spitter'
+                  ? 255
+                  : kind === 'cave_stalker'
+                    ? 115
+                    : 220,
       leashTimer: 0,
       disengageCooldown: 0,
       aiState,
@@ -4054,6 +5393,9 @@ export class GameEngine {
       telegraphY: y,
       stunTimer: 0,
       spotlightAngle: patrolAngle,
+      layer: this.currentLayer,
+      altZ2D: overrideAltZ,
+      homeAltZ: overrideAltZ,
     });
   }
 
@@ -4063,11 +5405,62 @@ export class GameEngine {
     this.ambientTimer = 0.16;
     const x = this.player.x + (Math.random() - 0.5) * 620;
     const y = this.player.y + (Math.random() - 0.5) * 620;
+    if (this.currentLayer === 'cavern') {
+      const biome = this.getPlayerBiomeId();
+      const isThermal = biome === 'thermal_abyss';
+      this.spawnParticle({
+        x,
+        y,
+        z: 10 + Math.random() * 90,
+        vx: (Math.random() - 0.5) * 24,
+        vy: (Math.random() - 0.5) * 24,
+        vz: isThermal ? 32 + Math.random() * 28 : 12 + Math.random() * 14,
+        size: isThermal ? 2.8 : 3.2,
+        color: isThermal
+          ? Math.random() < 0.5
+            ? '#fb923c'
+            : '#fde047'
+          : Math.random() < 0.5
+            ? '#22d3ee'
+            : '#5eead4',
+        alpha: 0.65,
+        maxLife: 2.2,
+        gravity: 0,
+        kind: 'circle',
+      });
+      return;
+    }
+
+    const pAlt = this.player.altZ2D ?? this.getGroundHeight2D(this.player.x, this.player.y);
+    const pSurf = this.getLayerGroundHeight2D(this.player.x, this.player.y, 'surface');
+    const elevBase = Math.max(0, pAlt - pSurf);
+    const inSky = (this.player.skyZone ?? 'surface') !== 'surface';
+
+    if (inSky && Math.random() < 0.72) {
+      const windVx = this.windGustActive ? this.windGustDirX * 260 : 125 + Math.random() * 95;
+      const windVy = this.windGustActive ? this.windGustDirY * 260 : 35 + Math.random() * 55;
+      this.spawnParticle({
+        x,
+        y,
+        z: elevBase + 15 + Math.random() * 95,
+        vx: windVx,
+        vy: windVy,
+        vz: (Math.random() - 0.5) * 18,
+        size: this.windGustActive ? 3.2 : 2.6,
+        color: this.activeWeatherVisual === 'acid_rain' ? '#bef264' : '#e0f2fe',
+        alpha: 0.62,
+        maxLife: 0.9,
+        gravity: 0,
+        kind: 'circle',
+      });
+      return;
+    }
+
     const isRain = this.activeWeatherVisual === 'acid_rain' && Math.random() < 0.7;
     this.spawnParticle({
       x,
       y,
-      z: isRain ? 180 : 85,
+      z: elevBase + (isRain ? 180 : 85),
       vx: isRain ? -40 : 18 + Math.random() * 20,
       vy: isRain ? 12 : 14 + Math.random() * 14,
       vz: isRain ? -320 : -14,
@@ -4200,6 +5593,27 @@ export class GameEngine {
         this.emitHud();
       }
     }
+
+    if (this.currentLayer === 'surface' && (this.player.skyZone ?? 'surface') !== 'surface') {
+      if (this.windGustActive) {
+        this.windGustTimer -= dt;
+        if (this.windGustTimer <= 0) {
+          this.windGustActive = false;
+          this.windGustCooldown = 9 + Math.random() * 7;
+        }
+      } else {
+        this.windGustCooldown -= dt;
+        if (this.windGustCooldown <= 0) {
+          this.windGustActive = true;
+          this.windGustTimer = 4.2 + Math.random() * 2.5;
+          const ga = Math.random() * Math.PI * 2;
+          this.windGustDirX = Math.cos(ga);
+          this.windGustDirY = Math.sin(ga);
+        }
+      }
+    } else {
+      this.windGustActive = false;
+    }
   }
 
   private triggerGameOver(): void {
@@ -4208,7 +5622,7 @@ export class GameEngine {
       this.bestScore = this.score;
       this.saveBestScore(this.bestScore);
     }
-    const biomeId = getBiomeAt(this.player.x, this.player.y, this.seed);
+    const biomeId = this.getPlayerBiomeId();
     const summary: RunSummary = {
       score: Math.round(this.score),
       bestScore: Math.round(this.bestScore),
@@ -4230,7 +5644,7 @@ export class GameEngine {
     for (let i = 0; i < this.floatingTexts.length; i++) {
       const ft = this.floatingTexts[i];
       if (!ft.active) continue;
-      const gh = getTerrainHeight2D(ft.x, ft.y, this.seed);
+      const gh = this.getGroundHeight2D(ft.x, ft.y);
       _vec3.set(ft.x * WORLD_SCALE, (gh + (ft.elev ?? 36)) * WORLD_SCALE, ft.y * WORLD_SCALE);
       _vec3.project(this.camera);
       if (_vec3.z > 1 || _vec3.z < -1) continue;
@@ -4275,12 +5689,17 @@ export class GameEngine {
   private emitHud(): void {
     const p = this.player;
     const dist = Math.hypot(p.x, p.y);
-    const biomeId = getBiomeAt(p.x, p.y, this.seed);
+    const biomeId = this.getPlayerBiomeId();
     const weatherMods = getWeatherModifiers(this.activeWeatherVisual, this.weatherIntensity);
     const broodStats = computeBroodStats(this.evolution);
     const matStats = computeMatriarchStats(this.evolution, this.appearance);
     const bossEnemy = this.enemies.find((e) => e.kind === 'boss' && e.aiState !== 'ko');
     const droneCount = this.hatchlings.filter((h) => h.variant === 'drone').length;
+    const nearby = this.findNearbyCaveEntrance();
+    const inCavern = this.currentLayer === 'cavern';
+    const skyZone = inCavern ? 'surface' : (p.skyZone ?? 'surface');
+    const surfZ = this.getLayerGroundHeight2D(p.x, p.y, this.currentLayer);
+    const altitudeMeters = Math.max(0, Math.round(((p.altZ2D ?? surfZ) - surfZ) * WORLD_SCALE));
 
     this.callbacks.onHudUpdate({
       phase: this.phase,
@@ -4296,8 +5715,19 @@ export class GameEngine {
       day: calculateDayNumber(this.elapsedSec),
       biomeId,
       biomeName: getBiomeDisplayName(biomeId),
-      weatherKind: this.weatherIntensity > 0.08 ? this.activeWeatherVisual : 'clear',
-      weatherLabel: this.weatherIntensity > 0.08 ? weatherMods.label : 'Clear',
+      weatherKind: inCavern ? 'clear' : this.weatherIntensity > 0.08 ? this.activeWeatherVisual : 'clear',
+      weatherLabel: inCavern
+        ? getSubterraneanWeatherLabel(biomeId)
+        : skyZone !== 'surface'
+          ? getSkyWeatherLabel(
+              this.activeWeatherVisual,
+              this.weatherIntensity,
+              this.windGustActive,
+              Boolean(p.inOverhang)
+            )
+          : this.weatherIntensity > 0.08
+            ? weatherMods.label
+            : 'Clear',
       threatLevel: calculateThreatLevel(this.elapsedSec, dist, this.kills),
       hatchlingCount: this.hatchlings.length,
       droneCount,
@@ -4344,6 +5774,10 @@ export class GameEngine {
             maxFood: this.nest.larder.maxFood,
             radius: this.nest.radius,
             reinforcementLevel: this.nest.reinforcementLevel,
+            layer: this.nest.layer,
+            sheltered: this.nest.sheltered,
+            highVantage: this.nest.highVantage,
+            altZ2D: this.nest.altZ2D,
           }
         : null,
       boss: bossEnemy
@@ -4357,13 +5791,28 @@ export class GameEngine {
       muted: this.audio.isMuted(),
       viewMode: this.viewMode,
       pointerLocked: this.pointerLocked,
+      layer: this.currentLayer,
+      shelteredNest: Boolean(this.nest?.sheltered),
+      highVantageNest: Boolean(this.nest?.highVantage),
+      nearbySinkholeName: nearby ? nearby.entrance.name : null,
+      nearbySinkholeDist: nearby ? Math.round(nearby.dist) : null,
+      inTunnel: this.tunnelTransition !== null,
+      echoPulseActive: this.echoPulseTimer > 0,
+      altitudeMeters,
+      skyZone,
+      inUpdraft: Boolean(p.inUpdraft),
+      inOverhang: Boolean(p.inOverhang),
+      isGliding: Boolean(p.isGliding),
     });
   }
 
   private sync3DSceneEntities(): void {
-    // 1. Props (Trees, Boulders, Crates, Altars, Outposts, Ice, Acid)
+    const activeChunks = this.getActiveLayerChunks();
+    const seenEchoTargets = new Set<number>();
+
+    // 1. Props (Surface Biome Props & Subterranean Formations)
     const seenProps = new Set<number>();
-    for (const chunk of this.activeChunks) {
+    for (const chunk of activeChunks) {
       for (const prop of chunk.props) {
         seenProps.add(prop.id);
         let entry = this.propMeshes.get(prop.id);
@@ -4377,16 +5826,18 @@ export class GameEngine {
             const group = buildProp3D(prop.kind, rM, hM, prop.variant, this.textures);
             entry = { kind: prop.kind, group };
           }
+          const propYm = prop.altZ2D !== undefined ? prop.altZ2D * WORLD_SCALE : this.getGroundHeightMeters(prop.x, prop.y);
           entry.group.position.set(
             prop.x * WORLD_SCALE,
-            this.getGroundHeightMeters(prop.x, prop.y),
+            propYm,
             prop.y * WORLD_SCALE
           );
           entry.group.rotation.y = prop.rotation;
           this.scene.add(entry.group);
           this.propMeshes.set(prop.id, entry);
         } else {
-          entry.group.position.y = this.getGroundHeightMeters(prop.x, prop.y);
+          entry.group.position.y =
+            prop.altZ2D !== undefined ? prop.altZ2D * WORLD_SCALE : this.getGroundHeightMeters(prop.x, prop.y);
         }
 
         const melt = clamp(prop.acidMelt ?? 0, 0, 1);
@@ -4401,6 +5852,15 @@ export class GameEngine {
               }
             });
           }
+        } else if ((prop.echoHighlightTimer ?? 0) > 0 && !entry.treeHandle) {
+          const pulse = 0.45 + 0.35 * Math.sin(this.time * 7);
+          entry.group.traverse((child) => {
+            const mat = (child as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+            if (mat && mat.emissive) {
+              mat.emissive.set('#22d3ee');
+              mat.emissiveIntensity = pulse;
+            }
+          });
         }
 
         if (entry.treeHandle) {
@@ -4448,9 +5908,9 @@ export class GameEngine {
       }
     }
 
-    // 2. Pickups
+    // 2. Pickups (active layer) + Echo Sonar Beacons
     const seenPickups = new Set<number>();
-    for (const chunk of this.activeChunks) {
+    for (const chunk of activeChunks) {
       for (const pk of chunk.pickups) {
         seenPickups.add(pk.id);
         let mesh = this.pickupMeshes.get(pk.id);
@@ -4459,9 +5919,28 @@ export class GameEngine {
           this.scene.add(mesh);
           this.pickupMeshes.set(pk.id, mesh);
         }
-        const bob = pk.kind === 'wood' ? 0 : Math.sin(this.time * 3 + pk.bobPhase) * 0.12;
-        mesh.position.set(pk.x * WORLD_SCALE, getTerrainHeightMeters(pk.x, pk.y, this.seed) + bob, pk.y * WORLD_SCALE);
+        const bob = pk.kind === 'wood' ? 0.05 : 0.08 + Math.sin(this.time * 3 + pk.bobPhase) * 0.12;
+        const py = pk.altZ2D !== undefined ? pk.altZ2D * WORLD_SCALE : this.getGroundHeightMeters(pk.x, pk.y);
+        mesh.position.set(pk.x * WORLD_SCALE, py + bob, pk.y * WORLD_SCALE);
         if (pk.kind !== 'wood') mesh.rotation.y = this.time * 1.3 + pk.bobPhase;
+
+        if ((pk.echoHighlightTimer ?? 0) > 0) {
+          const beaconKey = 100000 + pk.id;
+          seenEchoTargets.add(beaconKey);
+          let b = this.echoBeacons.get(beaconKey);
+          if (!b) {
+            b = new THREE.Mesh(
+              this.echoBeaconGeo,
+              new THREE.MeshBasicMaterial({ color: '#22d3ee', transparent: true, opacity: 0.75, side: THREE.DoubleSide })
+            );
+            this.scene.add(b);
+            this.echoBeacons.set(beaconKey, b);
+          }
+          const pulse = 1 + 0.35 * Math.sin(this.time * 8 + pk.id);
+          b.scale.setScalar(pulse);
+          b.position.set(pk.x * WORLD_SCALE, py + 0.18, pk.y * WORLD_SCALE);
+          (b.material as THREE.MeshBasicMaterial).opacity = clamp((pk.echoHighlightTimer ?? 0) / 1.5, 0.25, 0.85);
+        }
       }
     }
     for (const [id, g] of this.pickupMeshes.entries()) {
@@ -4472,8 +5951,9 @@ export class GameEngine {
       }
     }
 
-    // 3. Burrow Nest & Preview Ring
-    if (this.nest) {
+    // 3. Burrow Nest & Preview Ring (filtered by active layer)
+    const nestOnLayer = this.nest && (this.nest.layer ?? 'surface') === this.currentLayer;
+    if (nestOnLayer && this.nest) {
       if (
         !this.nestVisual ||
         Math.abs(this.nestVisual.x - this.nest.x) > 1 ||
@@ -4491,9 +5971,13 @@ export class GameEngine {
           this.nest.reinforcementLevel,
           this.textures
         );
+        const nestYm =
+          this.nest.altZ2D !== undefined
+            ? this.nest.altZ2D * WORLD_SCALE
+            : this.getGroundHeightMeters(this.nest.x, this.nest.y);
         handle.root.position.set(
           this.nest.x * WORLD_SCALE,
-          getTerrainHeightMeters(this.nest.x, this.nest.y, this.seed),
+          nestYm,
           this.nest.y * WORLD_SCALE
         );
         this.scene.add(handle.root);
@@ -4518,9 +6002,13 @@ export class GameEngine {
         this.scene.add(this.nestPreviewVisual.root);
       }
       this.nestPreviewVisual.root.visible = true;
+      const prevYm =
+        this.nestPreview.altZ2D !== undefined
+          ? this.nestPreview.altZ2D * WORLD_SCALE
+          : this.getGroundHeightMeters(this.nestPreview.x, this.nestPreview.y);
       this.nestPreviewVisual.root.position.set(
         this.nestPreview.x * WORLD_SCALE,
-        getTerrainHeightMeters(this.nestPreview.x, this.nestPreview.y, this.seed),
+        prevYm,
         this.nestPreview.y * WORLD_SCALE
       );
       this.nestPreviewVisual.updateColor(this.nestPreview.suitability, this.nestPreview.valid, this.time);
@@ -4528,9 +6016,10 @@ export class GameEngine {
       this.nestPreviewVisual.root.visible = false;
     }
 
-    // 4. Eggs & Allies (Hatchlings & Eyeless Drones)
+    // 4. Eggs & Allies (active layer)
     const seenEggs = new Set<number>();
     for (const egg of this.eggs) {
+      if ((egg.layer ?? 'surface') !== this.currentLayer) continue;
       seenEggs.add(egg.id);
       let g = this.eggMeshes.get(egg.id);
       if (!g) {
@@ -4540,7 +6029,11 @@ export class GameEngine {
       }
       const pulse = 1 + Math.sin(this.time * 6 + egg.pulsePhase) * 0.08;
       g.scale.set(pulse, 2 - pulse, pulse);
-      g.position.set(egg.x * WORLD_SCALE, this.raycastTerrainHeightMeters(egg.x * WORLD_SCALE, egg.y * WORLD_SCALE), egg.y * WORLD_SCALE);
+      const eggYm =
+        egg.altZ2D !== undefined
+          ? egg.altZ2D * WORLD_SCALE
+          : this.raycastTerrainHeightMeters(egg.x * WORLD_SCALE, egg.y * WORLD_SCALE);
+      g.position.set(egg.x * WORLD_SCALE, eggYm, egg.y * WORLD_SCALE);
     }
     for (const [id, g] of this.eggMeshes.entries()) {
       if (!seenEggs.has(id)) {
@@ -4552,6 +6045,7 @@ export class GameEngine {
 
     const seenAllies = new Set<number>();
     for (const h of this.hatchlings) {
+      if ((h.layer ?? 'surface') !== this.currentLayer) continue;
       seenAllies.add(h.id);
       let entry = this.allyMeshes.get(h.id);
       if (!entry || entry.matured !== h.matured || entry.variant !== h.variant) {
@@ -4564,12 +6058,14 @@ export class GameEngine {
         entry = { group, matured: h.matured, variant: h.variant };
         this.allyMeshes.set(h.id, entry);
       }
-      const groundH = this.getGroundHeightMeters(h.x, h.y);
-      const elevOffset =
-        h.variant === 'drone'
-          ? (h.elev ?? 42) * WORLD_SCALE
-          : Math.abs(Math.sin(h.gaitPhase)) * 0.08;
-      entry.group.position.set(h.x * WORLD_SCALE, groundH + elevOffset, h.y * WORLD_SCALE);
+      if (h.variant === 'drone') {
+        const groundH = this.getGroundHeightMeters(h.x, h.y);
+        const elevOffset = (h.elev ?? 42) * WORLD_SCALE;
+        entry.group.position.set(h.x * WORLD_SCALE, groundH + elevOffset, h.y * WORLD_SCALE);
+      } else {
+        const allyY = h.altZ2D !== undefined ? h.altZ2D * WORLD_SCALE : this.getGroundHeightMeters(h.x, h.y);
+        entry.group.position.set(h.x * WORLD_SCALE, allyY + Math.abs(Math.sin(h.gaitPhase)) * 0.08, h.y * WORLD_SCALE);
+      }
       entry.group.rotation.y = -h.angle;
       if (h.variant === 'drone') {
         entry.group.rotation.x = h.flightRoll ?? 0;
@@ -4589,9 +6085,10 @@ export class GameEngine {
       }
     }
 
-    // 5. Enemies
+    // 5. Enemies (active layer) + Echo Beacons
     const seenEnemies = new Set<number>();
     for (const en of this.enemies) {
+      if ((en.layer ?? 'surface') !== this.currentLayer) continue;
       seenEnemies.add(en.id);
       let rig = this.enemyMeshes.get(en.id);
       if (!rig) {
@@ -4599,7 +6096,8 @@ export class GameEngine {
         this.scene.add(rig.root);
         this.enemyMeshes.set(en.id, rig);
       }
-      rig.root.position.set(en.x * WORLD_SCALE, this.getGroundHeightMeters(en.x, en.y), en.y * WORLD_SCALE);
+      const ey = en.altZ2D !== undefined ? en.altZ2D * WORLD_SCALE : this.getGroundHeightMeters(en.x, en.y);
+      rig.root.position.set(en.x * WORLD_SCALE, ey, en.y * WORLD_SCALE);
       rig.root.rotation.y = -en.angle;
       if (en.aiState === 'ko') {
         const koRatio = clamp(en.koTimer / Math.max(0.01, en.koDuration), 0, 1);
@@ -4611,6 +6109,23 @@ export class GameEngine {
         rig.spotlight.rotation.y = -(en.spotlightAngle - en.angle);
       }
       rig.animate(this.time, en.gaitPhase, en.aiState, en.hitFlash, en.burnTimer, en.acidTimer ?? 0);
+
+      if ((en.echoHighlightTimer ?? 0) > 0 && en.aiState !== 'ko') {
+        const beaconKey = 200000 + en.id;
+        seenEchoTargets.add(beaconKey);
+        let b = this.echoBeacons.get(beaconKey);
+        if (!b) {
+          b = new THREE.Mesh(
+            this.echoBeaconGeo,
+            new THREE.MeshBasicMaterial({ color: '#f43f5e', transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+          );
+          this.scene.add(b);
+          this.echoBeacons.set(beaconKey, b);
+        }
+        b.scale.setScalar(1.3 + 0.35 * Math.sin(this.time * 9 + en.id));
+        b.position.set(en.x * WORLD_SCALE, ey + 0.18, en.y * WORLD_SCALE);
+        (b.material as THREE.MeshBasicMaterial).opacity = clamp((en.echoHighlightTimer ?? 0) / 1.5, 0.3, 0.9);
+      }
     }
     for (const [id, rig] of this.enemyMeshes.entries()) {
       if (!seenEnemies.has(id)) {
@@ -4620,9 +6135,40 @@ export class GameEngine {
       }
     }
 
-    // 6. Projectiles
+    if (this.currentLayer === 'cavern' && this.echoPulseTimer > 0) {
+      for (let ei = 0; ei < this.caveEntrances.length; ei++) {
+        const ent = this.caveEntrances[ei];
+        if (Math.hypot(ent.cavernX - this.player.x, ent.cavernY - this.player.y) <= 1150) {
+          const beaconKey = 300000 + ei;
+          seenEchoTargets.add(beaconKey);
+          let b = this.echoBeacons.get(beaconKey);
+          if (!b) {
+            b = new THREE.Mesh(
+              this.echoBeaconGeo,
+              new THREE.MeshBasicMaterial({ color: '#67e8f9', transparent: true, opacity: 0.9, side: THREE.DoubleSide })
+            );
+            this.scene.add(b);
+            this.echoBeacons.set(beaconKey, b);
+          }
+          const ey = this.getGroundHeightMeters(ent.cavernX, ent.cavernY, 'cavern');
+          b.scale.setScalar(2.6 + 0.4 * Math.sin(this.time * 7 + ei));
+          b.position.set(ent.cavernX * WORLD_SCALE, ey + 0.22, ent.cavernY * WORLD_SCALE);
+          (b.material as THREE.MeshBasicMaterial).opacity = clamp(this.echoPulseTimer / 1.2, 0.35, 0.9);
+        }
+      }
+    }
+    for (const [key, m] of this.echoBeacons.entries()) {
+      if (!seenEchoTargets.has(key)) {
+        this.scene.remove(m);
+        (m.material as THREE.Material).dispose();
+        this.echoBeacons.delete(key);
+      }
+    }
+
+    // 6. Projectiles (active layer)
     const seenProj = new Set<number>();
     for (const pr of this.projectiles) {
+      if ((pr.layer ?? 'surface') !== this.currentLayer) continue;
       seenProj.add(pr.id);
       let m = this.projectileMeshes.get(pr.id);
       if (!m) {
@@ -4647,7 +6193,7 @@ export class GameEngine {
       const pyM =
         pr.z !== undefined
           ? this.getGroundHeightMeters(pr.x, pr.y) + pr.z * WORLD_SCALE
-          : this.getGroundHeightMeters(pr.x, pr.y) + 0.9;
+          : (pr.altZ2D !== undefined ? pr.altZ2D * WORLD_SCALE : this.getGroundHeightMeters(pr.x, pr.y)) + 0.9;
       m.position.set(pr.x * WORLD_SCALE, pyM, pr.y * WORLD_SCALE);
     }
     for (const [id, m] of this.projectileMeshes.entries()) {
@@ -4659,26 +6205,48 @@ export class GameEngine {
       }
     }
 
-    // 7. Scorch / Acid Decals
+    // 7. Scorch / Acid Surface Decals (active layer, aligned to terrain/cavern slope or plateau deck)
     const seenDecals = new Set<number>();
     for (const d of this.scorchDecals) {
+      if ((d.layer ?? 'surface') !== this.currentLayer) continue;
       seenDecals.add(d.id);
       let m = this.decalMeshes.get(d.id);
       if (!m) {
-        const geo = new THREE.CircleGeometry(d.radius * WORLD_SCALE, 16);
+        const sizeM = d.radius * WORLD_SCALE * 2.3;
+        const geo = new THREE.PlaneGeometry(sizeM, sizeM);
         geo.rotateX(-Math.PI * 0.5);
         const mat = new THREE.MeshBasicMaterial({
-          color: d.kind === 'acid' ? '#84cc16' : '#f97316',
+          color: d.kind === 'acid' ? '#a3e635' : '#fb923c',
+          map: this.textures.glowSprite,
           transparent: true,
-          opacity: 0.52,
+          opacity: 0.55,
           depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
         });
         m = new THREE.Mesh(geo, mat);
-        m.position.set(d.x * WORLD_SCALE, this.getGroundHeightMeters(d.x, d.y) + 0.08, d.y * WORLD_SCALE);
+        const dSurfM = this.getGroundHeightMeters(d.x, d.y);
+        const decalY = d.altZ2D !== undefined && d.altZ2D * WORLD_SCALE > dSurfM + 1.5
+          ? d.altZ2D * WORLD_SCALE + 0.05
+          : dSurfM + 0.04;
+        if (d.altZ2D !== undefined && d.altZ2D * WORLD_SCALE > dSurfM + 1.5) {
+          m.quaternion.identity();
+        } else {
+          const eps = 10;
+          const hL = this.getGroundHeightMeters(d.x - eps, d.y);
+          const hR = this.getGroundHeightMeters(d.x + eps, d.y);
+          const hU = this.getGroundHeightMeters(d.x, d.y - eps);
+          const hD = this.getGroundHeightMeters(d.x, d.y + eps);
+          _decalNorm.set(hL - hR, 2 * eps * WORLD_SCALE, hU - hD).normalize();
+          m.quaternion.setFromUnitVectors(_upAxis, _decalNorm);
+        }
+        m.position.set(d.x * WORLD_SCALE, decalY, d.y * WORLD_SCALE);
         this.scene.add(m);
         this.decalMeshes.set(d.id, m);
       }
-      (m.material as THREE.MeshBasicMaterial).opacity = 0.52 * clamp(d.life / d.maxLife, 0, 1);
+      (m.material as THREE.MeshBasicMaterial).opacity = 0.55 * clamp(d.life / d.maxLife, 0, 1);
     }
     for (const [id, m] of this.decalMeshes.entries()) {
       if (!seenDecals.has(id)) {
@@ -4689,7 +6257,7 @@ export class GameEngine {
       }
     }
 
-    // 8. Expanding Ground 3D Acoustic Ripple Rings
+    // 8. Expanding Ground / Sky 3D Acoustic Ripple Rings
     for (let i = 0; i < this.ripplePool.length; i++) {
       const slot = this.ripplePool[i];
       const rp = this.acousticRipples[i];
@@ -4700,7 +6268,8 @@ export class GameEngine {
       slot.mesh.visible = true;
       const rM = rp.radius * WORLD_SCALE;
       slot.mesh.scale.set(rM, 1, rM);
-      slot.mesh.position.set(rp.x * WORLD_SCALE, getTerrainHeightMeters(rp.x, rp.y, this.seed) + 0.14, rp.y * WORLD_SCALE);
+      const rpY = rp.altZ2D !== undefined ? rp.altZ2D * WORLD_SCALE : this.getGroundHeightMeters(rp.x, rp.y);
+      slot.mesh.position.set(rp.x * WORLD_SCALE, rpY + 0.14, rp.y * WORLD_SCALE);
       slot.mat.color.set(rp.color);
       slot.mat.opacity = clamp((rp.life / Math.max(0.01, rp.maxLife)) * 0.72, 0, 0.78);
     }
@@ -4710,7 +6279,7 @@ export class GameEngine {
     for (let i = 0; i < this.particles.length; i++) {
       const pt = this.particles[i];
       if (!pt.active) continue;
-      const gh = getTerrainHeightMeters(pt.x, pt.y, this.seed);
+      const gh = this.getGroundHeightMeters(pt.x, pt.y);
       const s = (pt.size * WORLD_SCALE) * clamp(pt.life / Math.max(0.01, pt.maxLife) + 0.25, 0.2, 1.2);
       _vec3.set(pt.x * WORLD_SCALE, gh + pt.z * WORLD_SCALE, pt.y * WORLD_SCALE);
       _quat.setFromAxisAngle(_upAxis, pt.rot);
@@ -4732,7 +6301,7 @@ export class GameEngine {
       this.slashArcMesh.visible = true;
       const prog = 1 - this.slashAnimTimer / 0.18;
       this.slashArcMat.opacity = (1 - prog) * 0.75;
-      const pGround = getTerrainHeightMeters(this.player.x, this.player.y, this.seed);
+      const pGround = this.raycastTerrainHeightMeters(this.player.x * WORLD_SCALE, this.player.y * WORLD_SCALE);
       this.slashArcMesh.position.set(
         this.player.x * WORLD_SCALE,
         pGround + this.player.elev * WORLD_SCALE + 1.05,
@@ -4755,39 +6324,111 @@ export class GameEngine {
     const speed = Math.hypot(p.vx, p.vy);
     const speedRatio = clamp(speed / 280, 0, 1.3);
 
-    // Update sky/fog per biome + weather
-    const biome: BiomeId = getBiomeAt(p.x, p.y, this.seed);
+    if (!this.tunnelTransition) {
+      this.caveBlend = lerp(this.caveBlend, this.currentLayer === 'cavern' ? 1 : 0, Math.min(1, this.lastRenderDt * 6));
+    }
+
+    const pSurfZ2D = this.getLayerGroundHeight2D(p.x, p.y, this.currentLayer);
+    const pRelAlt2D = this.currentLayer === 'surface' ? Math.max(0, (p.altZ2D ?? pSurfZ2D) - pSurfZ2D) : 0;
+    const targetSkyBlend = clamp((pRelAlt2D - 45) / 230, 0, 1);
+    this.skyBlend = lerp(this.skyBlend, targetSkyBlend, Math.min(1, this.lastRenderDt * 4.5));
+
+    // Update sky/fog per biome + surface/cavern/sky transition
+    const biome: BiomeId = this.getPlayerBiomeId();
     const targetBg =
-      biome === 'glacier'
-        ? '#122936'
-        : biome === 'caldera'
-          ? '#241414'
-          : biome === 'ruins'
-            ? '#16241f'
-            : '#0f231a';
+      biome === 'thermal_abyss'
+        ? '#150809'
+        : biome === 'cavern'
+          ? '#050911'
+          : biome === 'sky_ledges'
+            ? '#4f8ec2'
+            : biome === 'high_canopy'
+              ? '#2d6385'
+              : biome === 'glacier'
+                ? '#122936'
+                : biome === 'caldera'
+                  ? '#241414'
+                  : biome === 'ruins'
+                    ? '#16241f'
+                    : '#0f231a';
     _bgColor.set(targetBg);
-    (this.scene.background as THREE.Color).lerp(_bgColor, 0.05);
+    (this.scene.background as THREE.Color).lerp(_bgColor, 0.08);
     this.fog.color.copy(this.scene.background as THREE.Color);
-    const baseDensity = biome === 'glacier' ? 0.015 : 0.013;
+    const baseDensity =
+      this.currentLayer === 'cavern'
+        ? biome === 'thermal_abyss'
+          ? 0.024
+          : 0.027
+        : biome === 'sky_ledges'
+          ? 0.0068
+          : biome === 'high_canopy'
+            ? 0.0085
+            : biome === 'glacier'
+              ? 0.015
+              : 0.013;
     const weatherFogBoost =
-      this.activeWeatherVisual === 'dense_fog'
-        ? 0.022 * this.weatherIntensity
-        : this.activeWeatherVisual === 'acid_rain'
-          ? 0.008 * this.weatherIntensity
-          : 0;
+      this.currentLayer === 'cavern'
+        ? 0
+        : this.activeWeatherVisual === 'dense_fog'
+          ? 0.022 * this.weatherIntensity
+          : this.activeWeatherVisual === 'acid_rain'
+            ? 0.008 * this.weatherIntensity
+            : 0;
     this.fog.density = baseDensity + weatherFogBoost;
 
-    // Update drifting atmospheric spores / embers around player
+    // Brighten high-altitude sunlight, dim underground & shift ambient bounce
+    const surfaceSun = lerp(1.9, 2.55, this.skyBlend);
+    this.sunLight.intensity = lerp(surfaceSun, 0.04, this.caveBlend);
+    this.sunLight.castShadow = !this.isSoftwareGl && this.caveBlend < 0.5;
+    const surfaceHemi = lerp(0.85, 1.18, this.skyBlend);
+    this.hemiLight.intensity = lerp(surfaceHemi, 0.24, this.caveBlend);
+    this.hemiLight.color.lerpColors(_surfHemiSky, _skyHemiSky, this.skyBlend);
+    this.hemiLight.color.lerp(_cavernHemiSky, this.caveBlend);
+    this.hemiLight.groundColor.lerpColors(_surfHemiGround, _skyHemiGround, this.skyBlend);
+    this.hemiLight.groundColor.lerp(_cavernHemiGround, this.caveBlend);
+    this.rimLight.intensity = lerp(lerp(0.72, 0.96, this.skyBlend), 0.22, this.caveBlend);
+
+    // Update drifting high-altitude 3D cloud banks & animate sky thermal updraft rings
+    if (this.cloudBank && this.currentLayer === 'surface') {
+      const stormFactor =
+        this.activeWeatherVisual === 'acid_rain' || this.activeWeatherVisual === 'dense_fog'
+          ? this.weatherIntensity
+          : 0;
+      this.cloudBank.update(pxM, pzM, this.time, this.skyBlend, stormFactor);
+    }
+    if (this.currentLayer === 'surface') {
+      for (const skyG of this.skyChunkGroups.values()) {
+        const rings = skyG.userData.updraftRings as THREE.Mesh[] | undefined;
+        if (!rings) continue;
+        for (let ri = 0; ri < rings.length; ri++) {
+          const ring = rings[ri];
+          const baseY = (ring.userData.baseY as number) ?? 0;
+          const riseH = (ring.userData.riseH as number) ?? 10;
+          const phase = (ring.userData.phase as number) ?? 0;
+          const tLoop = ((this.time * 0.48 + phase) % 1 + 1) % 1;
+          ring.position.y = baseY + tLoop * riseH;
+          ring.rotation.z = this.time * 1.6 + phase * 6;
+          const s = 0.85 + Math.sin(tLoop * Math.PI) * 0.35;
+          ring.scale.setScalar(s);
+        }
+      }
+    }
+
+    // Update drifting atmospheric spores / embers / sky motes around player
     const sporeTargetColor =
-      biome === 'caldera'
-        ? '#fb923c'
-        : biome === 'glacier'
-          ? '#bae6fd'
-          : biome === 'ruins'
-            ? '#6ee7b7'
-            : '#d9f99d';
+      biome === 'sky_ledges' || biome === 'high_canopy'
+        ? '#e0f2fe'
+        : biome === 'caldera' || biome === 'thermal_abyss'
+          ? '#fb923c'
+          : biome === 'cavern'
+            ? '#22d3ee'
+            : biome === 'glacier'
+              ? '#bae6fd'
+              : biome === 'ruins'
+                ? '#6ee7b7'
+                : '#d9f99d';
     _tmpColor.set(sporeTargetColor);
-    this.sporeMat.color.lerp(_tmpColor, 0.04);
+    this.sporeMat.color.lerp(_tmpColor, 0.06);
     const posAttr = this.sporePoints.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < SPORE_COUNT; i++) {
       const sx = this.sporeSeeds[i * 3];
@@ -4795,11 +6436,110 @@ export class GameEngine {
       const sz = this.sporeSeeds[i * 3 + 2];
       const driftX = pxM + sx + Math.sin(this.time * 0.45 + i * 0.7) * 1.6;
       const driftZ = pzM + sz + Math.cos(this.time * 0.38 + i * 1.1) * 1.6;
-      const baseH = getTerrainHeightMeters(driftX / WORLD_SCALE, driftZ / WORLD_SCALE, this.seed);
-      const driftY = baseH + ((sy + this.time * (biome === 'caldera' ? 0.75 : 0.22)) % 6.8);
+      const baseH =
+        this.skyBlend > 0.25
+          ? pGroundM + pElevM - 2.2
+          : this.getGroundHeightMeters(driftX / WORLD_SCALE, driftZ / WORLD_SCALE);
+      const driftY = baseH + ((sy + this.time * (biome === 'caldera' || biome === 'thermal_abyss' ? 0.75 : 0.22)) % 6.8);
       posAttr.setXYZ(i, driftX, driftY, driftZ);
     }
     posAttr.needsUpdate = true;
+
+    // Update multi-layer PBR surface terrain shader uniforms
+    this.terrainUniforms.uTime.value = this.time;
+    const baseWetness = biome === 'glacier' ? 0.12 : biome === 'caldera' ? 0.14 : 0.34;
+    const rainWetness = this.activeWeatherVisual === 'acid_rain' && this.currentLayer === 'surface' ? 0.65 * this.weatherIntensity : 0;
+    const targetWetness = clamp(baseWetness + rainWetness, 0.1, 0.96);
+    this.terrainUniforms.uWetness.value = THREE.MathUtils.damp(
+      this.terrainUniforms.uWetness.value,
+      targetWetness,
+      3.5,
+      this.lastRenderDt
+    );
+
+    const hotspots = this.terrainUniforms.uHotspots.value;
+    let hIdx = 0;
+    if (this.nest && (this.nest.layer ?? 'surface') === 'surface' && hIdx < TERRAIN_HOTSPOT_COUNT) {
+      hotspots[hIdx++].set(
+        this.nest.vent.x * WORLD_SCALE,
+        this.nest.vent.y * WORLD_SCALE,
+        (this.nest.vent.radius + 32) * WORLD_SCALE,
+        1.05
+      );
+    }
+    for (let i = this.scorchDecals.length - 1; i >= 0 && hIdx < TERRAIN_HOTSPOT_COUNT; i--) {
+      const d = this.scorchDecals[i];
+      if ((d.layer ?? 'surface') !== 'surface') continue;
+      const lifeRatio = clamp(d.life / Math.max(0.1, d.maxLife), 0, 1);
+      hotspots[hIdx++].set(
+        d.x * WORLD_SCALE,
+        d.y * WORLD_SCALE,
+        d.radius * WORLD_SCALE * 1.55,
+        (d.kind === 'acid' ? -1.05 : 1.05) * (0.35 + 0.65 * lifeRatio)
+      );
+    }
+    for (let c = 0; c < this.activeChunks.length && hIdx < TERRAIN_HOTSPOT_COUNT; c++) {
+      const props = this.activeChunks[c].props;
+      for (let i = 0; i < props.length && hIdx < TERRAIN_HOTSPOT_COUNT; i++) {
+        const pr = props[i];
+        if (pr.kind === 'tree' && (pr.burningTimer ?? 0) > 0) {
+          hotspots[hIdx++].set(pr.x * WORLD_SCALE, pr.y * WORLD_SCALE, (pr.radius + 45) * WORLD_SCALE, 0.95);
+        } else if (pr.kind === 'acid_pool') {
+          hotspots[hIdx++].set(pr.x * WORLD_SCALE, pr.y * WORLD_SCALE, (pr.radius + 30) * WORLD_SCALE, -0.9);
+        }
+      }
+    }
+    while (hIdx < TERRAIN_HOTSPOT_COUNT) {
+      hotspots[hIdx++].set(0, 0, 0, 0);
+    }
+
+    // Update Subterranean Cavern floor & ceiling shaders (geothermal fissures + Echolocation Sonar wave)
+    this.cavernFloorUniforms.uTime.value = this.time;
+    this.cavernCeilingUniforms.uTime.value = this.time;
+    const echoProg = this.echoPulseTimer > 0 ? 1 - this.echoPulseTimer / 2.0 : 0;
+    const echoRadiusM = echoProg * 38.0;
+    const echoStrength = this.echoPulseTimer > 0 ? Math.sin(echoProg * Math.PI) * 1.35 : 0;
+    this.cavernFloorUniforms.uEchoOrigin.value.set(this.echoOriginMeters.x, this.echoOriginMeters.y, this.echoOriginMeters.z, echoRadiusM);
+    this.cavernCeilingUniforms.uEchoOrigin.value.copy(this.cavernFloorUniforms.uEchoOrigin.value);
+    this.cavernFloorUniforms.uEchoStrength.value = echoStrength;
+    this.cavernCeilingUniforms.uEchoStrength.value = echoStrength;
+
+    const cavHotspots = this.cavernFloorUniforms.uHotspots.value;
+    let chIdx = 0;
+    if (this.nest && this.nest.layer === 'cavern' && chIdx < TERRAIN_HOTSPOT_COUNT) {
+      cavHotspots[chIdx++].set(
+        this.nest.vent.x * WORLD_SCALE,
+        this.nest.vent.y * WORLD_SCALE,
+        (this.nest.vent.radius + 32) * WORLD_SCALE,
+        1.15
+      );
+    }
+    for (let i = this.scorchDecals.length - 1; i >= 0 && chIdx < TERRAIN_HOTSPOT_COUNT; i--) {
+      const d = this.scorchDecals[i];
+      if (d.layer !== 'cavern') continue;
+      const lifeRatio = clamp(d.life / Math.max(0.1, d.maxLife), 0, 1);
+      cavHotspots[chIdx++].set(
+        d.x * WORLD_SCALE,
+        d.y * WORLD_SCALE,
+        d.radius * WORLD_SCALE * 1.55,
+        (d.kind === 'acid' ? -1.1 : 1.1) * (0.35 + 0.65 * lifeRatio)
+      );
+    }
+    for (let c = 0; c < this.activeCavernChunks.length && chIdx < TERRAIN_HOTSPOT_COUNT; c++) {
+      const props = this.activeCavernChunks[c].props;
+      for (let i = 0; i < props.length && chIdx < TERRAIN_HOTSPOT_COUNT; i++) {
+        const pr = props[i];
+        if (pr.kind === 'geothermal_vent') {
+          cavHotspots[chIdx++].set(pr.x * WORLD_SCALE, pr.y * WORLD_SCALE, (pr.radius + 54) * WORLD_SCALE, 1.2);
+        }
+      }
+    }
+    while (chIdx < TERRAIN_HOTSPOT_COUNT) {
+      cavHotspots[chIdx++].set(0, 0, 0, 0);
+    }
+    for (let k = 0; k < TERRAIN_HOTSPOT_COUNT; k++) {
+      this.cavernCeilingUniforms.uHotspots.value[k].copy(cavHotspots[k]);
+    }
 
     // Move directional sun shadow frustum and rim light with player
     this.sunLight.position.set(pxM + 18, pGroundM + 32, pzM + 14);
@@ -4811,12 +6551,12 @@ export class GameEngine {
       p.eggLayTimer > 0 ? clamp(1 - p.eggLayTimer / Math.max(0.01, p.eggLayDuration), 0, 1) : 0;
     const activeHeading = this.phase === 'title' ? p.angle : p.bodyAngle;
 
-    // Compute heat-source proximity (Nest Thermal Vent, burning trees, thermal scorch puddles, caldera warmth, active breath)
-    let heatGlowFactor = biome === 'caldera' ? 0.45 : 0;
+    // Compute heat-source proximity (Nest Thermal Vent, Geothermal Vents, Sky Updrafts, burning trees, thermal scorch puddles, caldera/abyss warmth, active breath)
+    let heatGlowFactor = biome === 'caldera' || biome === 'thermal_abyss' ? 0.45 : p.inUpdraft ? 0.58 : 0;
     if (p.isBreathing) {
       heatGlowFactor = Math.max(heatGlowFactor, 0.65);
     }
-    if (this.nest) {
+    if (this.nest && (this.nest.layer ?? 'surface') === this.currentLayer) {
       const ventDist = Math.hypot(p.x - this.nest.vent.x, p.y - this.nest.vent.y);
       const ventMaxDist = this.nest.vent.radius + 145;
       if (ventDist < ventMaxDist) {
@@ -4825,22 +6565,29 @@ export class GameEngine {
     }
     for (let i = 0; i < this.scorchDecals.length; i++) {
       const d = this.scorchDecals[i];
-      if (d.kind !== 'thermal') continue;
+      if (d.kind !== 'thermal' || (d.layer ?? 'surface') !== this.currentLayer) continue;
       const dist = Math.hypot(p.x - d.x, p.y - d.y);
       const maxD = d.radius + 115;
       if (dist < maxD) {
         heatGlowFactor = Math.max(heatGlowFactor, (1 - dist / maxD) * 0.9);
       }
     }
-    for (let c = 0; c < this.activeChunks.length; c++) {
-      const props = this.activeChunks[c].props;
+    for (let c = 0; c < this.getActiveLayerChunks().length; c++) {
+      const props = this.getActiveLayerChunks()[c].props;
       for (let i = 0; i < props.length; i++) {
         const prop = props[i];
-        if (prop.kind !== 'tree' || (prop.burningTimer ?? 0) <= 0) continue;
-        const dist = Math.hypot(p.x - prop.x, p.y - prop.y);
-        const maxD = prop.radius + 130;
-        if (dist < maxD) {
-          heatGlowFactor = Math.max(heatGlowFactor, 1 - dist / maxD);
+        if (prop.kind === 'geothermal_vent' || prop.kind === 'updraft_vent') {
+          const dist = Math.hypot(p.x - prop.x, p.y - prop.y);
+          const maxD = prop.radius + 150;
+          if (dist < maxD) {
+            heatGlowFactor = Math.max(heatGlowFactor, 1 - dist / maxD);
+          }
+        } else if (prop.kind === 'tree' && (prop.burningTimer ?? 0) > 0) {
+          const dist = Math.hypot(p.x - prop.x, p.y - prop.y);
+          const maxD = prop.radius + 130;
+          if (dist < maxD) {
+            heatGlowFactor = Math.max(heatGlowFactor, 1 - dist / maxD);
+          }
         }
       }
     }
@@ -4850,6 +6597,14 @@ export class GameEngine {
       clamp(this.recentEggLayTimer / 6.0, 0, 1)
     );
     const broodGlowBoost = clamp(Math.max(heatGlowFactor * 0.95, recentEggBoost), 0, 1.2);
+
+    // Pulsating Xenogorgon Brood Sac point light illuminating dark caverns in both 1st- and 3rd-person camera modes
+    const cavPulse = 0.78 + 0.22 * Math.sin(this.time * (2.6 + broodGlowBoost * 3.0));
+    this.playerCavernLight.position.set(pxM, pGroundM + pElevM + 1.35, pzM);
+    this.playerCavernLight.intensity = this.caveBlend * (4.2 + broodGlowBoost * 4.8) * cavPulse;
+    this.playerCavernLight.distance = 22 + broodGlowBoost * 8;
+    _tmpColor.set('#22d3ee').lerp(_bgColor.set('#fb923c'), clamp(heatGlowFactor * 0.75, 0, 0.85));
+    this.playerCavernLight.color.copy(_tmpColor);
 
     // Sync Third-Person Xenogorgon Rig with terrain-raycasted 2-bone IK & spring-damped secondary motion
     this.thirdPersonRig.root.position.set(pxM, pGroundM + pElevM, pzM);
@@ -4923,7 +6678,7 @@ export class GameEngine {
       const camY = pGroundM + pElevM + 2.9 - Math.sin(p.pitch) * 2.4 + sy;
       const camX = pxM - Math.cos(p.angle) * dist + sx;
       const camZ = pzM - Math.sin(p.angle) * dist;
-      const terrainUnderCam = getTerrainHeightMeters(camX / WORLD_SCALE, camZ / WORLD_SCALE, this.seed);
+      const terrainUnderCam = this.getGroundHeightMeters(camX / WORLD_SCALE, camZ / WORLD_SCALE);
       this.camera.position.set(camX, Math.max(terrainUnderCam + 0.75, camY), camZ);
       this.camera.lookAt(pxM + Math.cos(p.angle) * 1.6, pGroundM + pElevM + 1.15, pzM + Math.sin(p.angle) * 1.6);
     }
@@ -4936,15 +6691,23 @@ export class GameEngine {
     this.renderer.render(this.scene, this.camera);
 
     if (this.minimapCanvas && this.minimapCtx && this.phase === 'playing') {
+      const surfZ = this.getLayerGroundHeight2D(this.player.x, this.player.y, this.currentLayer);
+      const altitudeMeters = Math.max(0, Math.round(((this.player.altZ2D ?? surfZ) - surfZ) * WORLD_SCALE));
       renderMinimap(
         this.minimapCtx,
         this.minimapCanvas.width,
         this.player,
-        this.activeChunks,
+        this.getActiveLayerChunks(),
         this.enemies,
         this.eggs,
         this.hatchlings,
-        this.nest
+        this.nest,
+        this.currentLayer,
+        this.caveEntrances,
+        this.echoPulseTimer > 0,
+        this.activeSkyChunks,
+        altitudeMeters,
+        this.player.skyZone ?? 'surface'
       );
     }
   }

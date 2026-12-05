@@ -2831,6 +2831,7 @@ export function buildXenogorgon3DMesh(
   let prevHeading = 0;
   let headingInitialized = false;
   let turnBend = 0;
+  let slopePitch = 0;
   let smoothBroodBoost = 0;
   let smoothHeatGlow = 0;
   let sacPulsePhase = 0;
@@ -2947,10 +2948,14 @@ export function buildXenogorgon3DMesh(
         smoothBroodBoost * (1.55 + 0.65 * sacPulseWave);
       sacLight.distance = (2.35 + smoothBroodBoost * 1.65) * scale;
 
-      // 2. Continuous idle breathing + crouch dip + gait bob
+      // 2. Continuous idle breathing + crouch dip + gait bob + ventral abdomen clearance
       const breathWave = Math.sin(time * 2.35);
       const bob = Math.sin(effectiveGait * 2) * 0.05 * effectiveSpeedRatio * (1 - archCurve * 0.7);
-      bodyGroup.position.y = baseHipHeight * 0.92 + bob - archCurve * 0.24 + breathWave * 0.014;
+      const sagGuard = Math.max(0, -posture * 0.22 + (abdCfg.broodSacDepth - 1) * 0.14);
+      bodyGroup.position.y = Math.max(
+        0.54,
+        baseHipHeight * 0.92 + sagGuard * 0.45 + bob - archCurve * 0.22 + breathWave * 0.014
+      );
 
       for (let i = 0; i < ribMeshes.length; i++) {
         const ribBreath = 1 + breathWave * 0.055;
@@ -3093,6 +3098,17 @@ export function buildXenogorgon3DMesh(
       _ikRootFwd.set(cosY, 0, -sinY);
       _ikRootRight.set(sinY, 0, cosY);
 
+      if (useWorldIK && worldPos && groundHeightAt) {
+        const probeD = 0.95 * scale;
+        const hAhead = groundHeightAt(worldPos.x + _ikRootFwd.x * probeD, worldPos.z + _ikRootFwd.z * probeD);
+        const hBehind = groundHeightAt(worldPos.x - _ikRootFwd.x * probeD, worldPos.z - _ikRootFwd.z * probeD);
+        const targetSlopePitch = THREE.MathUtils.clamp(Math.atan2(hAhead - hBehind, probeD * 2), -0.45, 0.45);
+        slopePitch = THREE.MathUtils.damp(slopePitch, targetSlopePitch, 10, safeDt);
+      } else {
+        slopePitch = THREE.MathUtils.damp(slopePitch, 0, 10, safeDt);
+      }
+      bodyGroup.rotation.z = slopePitch;
+
       const strideLimit = 0.62 * scale;
       const stepHeight = (0.24 + effectiveSpeedRatio * 0.14) * scale;
       const rootX = worldPos ? worldPos.x : root.position.x;
@@ -3147,7 +3163,8 @@ export function buildXenogorgon3DMesh(
             _ikFootWorld.copy(leg.plantedWorld);
           }
 
-          const hipBaseY = rootY + bodyGroup.position.y * scale - 0.08 * scale;
+          const hipSlopeShiftY = Math.sin(slopePitch) * leg.hipLocalX * scale;
+          const hipBaseY = rootY + bodyGroup.position.y * scale - 0.08 * scale + hipSlopeShiftY;
           _ikHipWorld.set(
             rootX + _ikRootFwd.x * (leg.hipLocalX * scale) + _ikRootRight.x * (leg.hipLocalZ * scale),
             hipBaseY,
@@ -3164,18 +3181,19 @@ export function buildXenogorgon3DMesh(
           _ikRel.set(idealLocalX - leg.hipLocalX + swing, -hipYLocal + lift, idealLocalZ - leg.hipLocalZ);
         }
 
+        const effectiveL2 = leg.isDigitigrade ? leg.tibiaLen * 0.94 : leg.tibiaLen;
         const dx = _ikRel.x;
         const dy = _ikRel.y;
         const dz = _ikRel.z;
         const horiz = Math.hypot(dx, dz);
         const reach = THREE.MathUtils.clamp(
           Math.hypot(horiz, dy),
-          Math.abs(leg.tibiaLen - leg.femurLen) + 0.08,
-          leg.femurLen + leg.tibiaLen - 0.04
+          Math.abs(effectiveL2 - leg.femurLen) + 0.08,
+          leg.femurLen + effectiveL2 - 0.03
         );
 
         const L1 = leg.femurLen;
-        const L2 = leg.tibiaLen;
+        const L2 = effectiveL2;
         const cosKnee = THREE.MathUtils.clamp((L1 * L1 + L2 * L2 - reach * reach) / (2 * L1 * L2), -0.98, 0.98);
         const kneeInterior = Math.acos(cosKnee);
         const cosAlpha = THREE.MathUtils.clamp((L1 * L1 + reach * reach - L2 * L2) / (2 * L1 * reach), -0.98, 0.98);
@@ -3185,7 +3203,7 @@ export function buildXenogorgon3DMesh(
         const femurPitch = targetPitchFromDown + alpha * 0.88;
         const outYaw = Math.atan2(dx, dz);
 
-        leg.hipPivot.rotation.set(-femurPitch, outYaw, 0, 'YXZ');
+        leg.hipPivot.rotation.set(-femurPitch, outYaw, -slopePitch, 'YXZ');
         leg.kneePivot.rotation.set(Math.PI - kneeInterior, 0, 0);
         if (leg.hockPivot) {
           leg.hockPivot.rotation.set(0.18 * Math.sin(effectiveGait + leg.phaseOffset), 0, 0);
@@ -3505,11 +3523,12 @@ export function buildTree3D(
   });
 
   const stumpGroup = new THREE.Group();
+  // Embedded below-grade root skirt keeps tree trunks grounded cleanly even on steep slopes
   const stumpMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(radiusMeters * 0.42, radiusMeters * 0.58, 0.75, 8),
+    new THREE.CylinderGeometry(radiusMeters * 0.42, radiusMeters * 0.64, 1.08, 8),
     trunkMat
   );
-  stumpMesh.position.y = 0.37;
+  stumpMesh.position.y = 0.21;
   stumpMesh.castShadow = true;
   stumpMesh.receiveShadow = true;
   stumpGroup.add(stumpMesh);
@@ -3517,12 +3536,12 @@ export function buildTree3D(
   for (let r = 0; r < 4; r++) {
     const a = (r / 4) * Math.PI * 2 + 0.3;
     const buttress = new THREE.Mesh(
-      new THREE.ConeGeometry(radiusMeters * 0.24, 0.95, 5),
+      new THREE.ConeGeometry(radiusMeters * 0.26, 1.25, 5),
       trunkMat
     );
-    buttress.position.set(Math.cos(a) * radiusMeters * 0.44, 0.32, Math.sin(a) * radiusMeters * 0.44);
-    buttress.rotation.z = -Math.cos(a) * 0.4;
-    buttress.rotation.x = Math.sin(a) * 0.4;
+    buttress.position.set(Math.cos(a) * radiusMeters * 0.46, 0.2, Math.sin(a) * radiusMeters * 0.46);
+    buttress.rotation.z = -Math.cos(a) * 0.42;
+    buttress.rotation.x = Math.sin(a) * 0.42;
     buttress.castShadow = true;
     buttress.receiveShadow = true;
     stumpGroup.add(buttress);
@@ -3625,8 +3644,8 @@ export function buildProp3D(
       roughness: 0.78,
     });
     const trimMat = new THREE.MeshStandardMaterial({ color: '#5b3919', roughness: 0.85, metalness: 0.15 });
-    const box = new THREE.Mesh(new THREE.BoxGeometry(radiusMeters * 1.45, heightMeters, radiusMeters * 1.45), woodMat);
-    box.position.y = heightMeters * 0.5;
+    const box = new THREE.Mesh(new THREE.BoxGeometry(radiusMeters * 1.45, heightMeters + 0.24, radiusMeters * 1.45), woodMat);
+    box.position.y = heightMeters * 0.5 - 0.12;
     box.castShadow = true;
     box.receiveShadow = true;
     group.add(box);
@@ -3642,8 +3661,8 @@ export function buildProp3D(
       roughness: 0.84,
     });
     for (let i = -1; i <= 1; i++) {
-      const stake = new THREE.Mesh(new THREE.ConeGeometry(0.16, heightMeters * 1.25, 6), woodMat);
-      stake.position.set(i * radiusMeters * 0.55, heightMeters * 0.55, 0);
+      const stake = new THREE.Mesh(new THREE.ConeGeometry(0.16, heightMeters * 1.4, 6), woodMat);
+      stake.position.set(i * radiusMeters * 0.55, heightMeters * 0.45, 0);
       stake.rotation.x = 0.24;
       stake.castShadow = true;
       group.add(stake);
@@ -3659,8 +3678,19 @@ export function buildProp3D(
       bumpScale: 0.045,
       roughness: 0.82,
     });
+    const stonePlinthMat = new THREE.MeshStandardMaterial({
+      color: '#46504b',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.05,
+      roughnessMap: textures.rockRough,
+      roughness: 0.9,
+    });
     const roofMat = new THREE.MeshStandardMaterial({ color: '#b45309', roughnessMap: textures.rockRough, roughness: 0.72 });
     const lampMat = new THREE.MeshStandardMaterial({ color: '#fef08a', emissive: '#f59e0b', emissiveIntensity: 1.5 });
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(radiusMeters * 1.72, 0.45, radiusMeters * 1.72), stonePlinthMat);
+    plinth.position.y = -0.15;
+    plinth.receiveShadow = true;
+    group.add(plinth);
     const base = new THREE.Mesh(new THREE.BoxGeometry(radiusMeters * 1.6, heightMeters * 0.72, radiusMeters * 1.6), woodMat);
     base.position.y = heightMeters * 0.36;
     base.castShadow = true;
@@ -3684,8 +3714,8 @@ export function buildProp3D(
       metalness: 0.12,
     });
     const runeMat = new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0ea5e9', emissiveIntensity: 1.8 });
-    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(radiusMeters * 0.85, radiusMeters, 0.5, 6), stoneMat);
-    plinth.position.y = 0.25;
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(radiusMeters * 0.85, radiusMeters * 1.08, 0.86, 6), stoneMat);
+    plinth.position.y = 0.08;
     plinth.receiveShadow = true;
     group.add(plinth);
     const pillar = new THREE.Mesh(new THREE.CylinderGeometry(radiusMeters * 0.38, radiusMeters * 0.48, heightMeters, 6), stoneMat);
@@ -3745,6 +3775,214 @@ export function buildProp3D(
     rim.rotation.x = Math.PI * 0.5;
     rim.position.y = 0.08;
     group.add(rim);
+  } else if (kind === 'crystal_cluster') {
+    const baseRockMat = new THREE.MeshStandardMaterial({
+      color: '#2b3242',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.05,
+      roughness: 0.9,
+    });
+    const crystalColor = variant === 1 ? '#38bdf8' : variant === 2 ? '#e879f9' : '#a855f7';
+    const crystalEmissive = variant === 1 ? '#0284c7' : variant === 2 ? '#a21caf' : '#7e22ce';
+    const crystalMat = new THREE.MeshPhysicalMaterial({
+      color: crystalColor,
+      emissive: crystalEmissive,
+      emissiveIntensity: 0.88,
+      roughness: 0.16,
+      metalness: 0.12,
+      clearcoat: 0.9,
+    });
+    const plinth = new THREE.Mesh(new THREE.DodecahedronGeometry(radiusMeters * 0.72, 0), baseRockMat);
+    plinth.scale.set(1.15, 0.45, 1.05);
+    plinth.position.y = 0.18;
+    group.add(plinth);
+    for (let s = 0; s < 5; s++) {
+      const a = (s / 5) * Math.PI * 2 + variant * 0.4;
+      const h = (s === 0 ? 1.15 : 0.68 + (s % 3) * 0.22) * heightMeters;
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(0.18 + (s === 0 ? 0.1 : 0), h, 6), crystalMat);
+      spire.position.set(
+        s === 0 ? 0 : Math.cos(a) * radiusMeters * 0.34,
+        h * 0.48,
+        s === 0 ? 0 : Math.sin(a) * radiusMeters * 0.34
+      );
+      spire.rotation.z = s === 0 ? 0.08 : -Math.cos(a) * 0.38;
+      spire.rotation.x = s === 0 ? -0.05 : Math.sin(a) * 0.38;
+      group.add(spire);
+    }
+  } else if (kind === 'geothermal_vent') {
+    const stoneMat = new THREE.MeshStandardMaterial({
+      color: '#2c2224',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.06,
+      roughness: 0.94,
+    });
+    const magmaMat = new THREE.MeshStandardMaterial({
+      color: '#fb923c',
+      emissive: '#ea580c',
+      emissiveIntensity: 1.9,
+      roughness: 0.25,
+    });
+    const cone = new THREE.Mesh(
+      new THREE.CylinderGeometry(radiusMeters * 0.56, radiusMeters * 1.05, 0.95, 10, 1, false),
+      stoneMat
+    );
+    cone.position.y = 0.35;
+    cone.receiveShadow = true;
+    group.add(cone);
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(radiusMeters * 0.46, radiusMeters * 0.46, 0.18, 12), magmaMat);
+    core.position.y = 0.78;
+    group.add(core);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(radiusMeters * 0.54, 0.16, 6, 12), stoneMat);
+    rim.rotation.x = Math.PI * 0.5;
+    rim.position.y = 0.84;
+    group.add(rim);
+  } else if (kind === 'fungal_cluster') {
+    const stalkMat = new THREE.MeshStandardMaterial({ color: '#8ba8a2', roughness: 0.78 });
+    const capColor = variant === 1 ? '#2dd4bf' : variant === 2 ? '#34d399' : '#38bdf8';
+    const capMat = new THREE.MeshStandardMaterial({
+      color: capColor,
+      emissive: capColor,
+      emissiveIntensity: 0.75,
+      roughness: 0.42,
+    });
+    for (let m = 0; m < 4; m++) {
+      const a = (m / 4) * Math.PI * 2 + 0.3;
+      const dist = m === 0 ? 0 : radiusMeters * 0.45;
+      const h = m === 0 ? heightMeters * 0.88 : heightMeters * (0.45 + (m % 2) * 0.22);
+      const rCap = m === 0 ? 0.55 : 0.32 + (m % 2) * 0.1;
+      const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, h, 7), stalkMat);
+      stalk.position.set(Math.cos(a) * dist, h * 0.5, Math.sin(a) * dist);
+      group.add(stalk);
+      const cap = new THREE.Mesh(
+        new THREE.SphereGeometry(rCap, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55),
+        capMat
+      );
+      cap.scale.set(1.15, 0.55, 1.15);
+      cap.position.set(Math.cos(a) * dist, h, Math.sin(a) * dist);
+      group.add(cap);
+    }
+  } else if (kind === 'stalagmite' || kind === 'cave_pillar') {
+    const stoneMat = new THREE.MeshStandardMaterial({
+      color: kind === 'cave_pillar' ? '#2c3440' : '#3a4654',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.055,
+      roughnessMap: textures.rockRough,
+      roughness: 0.9,
+      metalness: 0.06,
+    });
+    const base = new THREE.Mesh(new THREE.DodecahedronGeometry(radiusMeters * 0.85, 0), stoneMat);
+    base.scale.set(1.05, 0.55, 1.05);
+    base.position.y = 0.25;
+    group.add(base);
+    if (kind === 'cave_pillar') {
+      const shaft = new THREE.Mesh(
+        new THREE.CylinderGeometry(radiusMeters * 0.58, radiusMeters * 0.78, heightMeters, 8),
+        stoneMat
+      );
+      shaft.position.y = heightMeters * 0.46;
+      shaft.castShadow = true;
+      shaft.receiveShadow = true;
+      group.add(shaft);
+    } else {
+      for (let s = 0; s < 3; s++) {
+        const off = s === 0 ? 0 : radiusMeters * 0.35;
+        const a = s * 2.2;
+        const h = s === 0 ? heightMeters : heightMeters * 0.62;
+        const spire = new THREE.Mesh(new THREE.ConeGeometry(radiusMeters * (s === 0 ? 0.52 : 0.34), h, 7), stoneMat);
+        spire.position.set(Math.cos(a) * off, h * 0.46, Math.sin(a) * off);
+        spire.castShadow = true;
+        spire.receiveShadow = true;
+        group.add(spire);
+      }
+    }
+  } else if (kind === 'sky_overhang') {
+    const stoneMat = new THREE.MeshStandardMaterial({
+      color: variant === 1 ? '#576570' : '#4a5763',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.055,
+      roughnessMap: textures.rockRough,
+      roughness: 0.9,
+      metalness: 0.08,
+    });
+    const mossMat = new THREE.MeshStandardMaterial({
+      color: '#3f784a',
+      map: textures.foliage,
+      roughnessMap: textures.foliageRough,
+      roughness: 0.85,
+    });
+    const legSpan = Math.max(1.2, radiusMeters * 0.78);
+    const roofY = Math.max(2.6, heightMeters * 0.85);
+    for (const side of [-1, 1]) {
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.48, roofY, 7), stoneMat);
+      pillar.position.set(0, roofY * 0.5, side * legSpan);
+      pillar.rotation.x = side * 0.14;
+      pillar.castShadow = true;
+      pillar.receiveShadow = true;
+      group.add(pillar);
+    }
+    const roof = new THREE.Mesh(
+      new THREE.CylinderGeometry(radiusMeters * 0.96, radiusMeters * 1.06, 0.52, 9),
+      stoneMat
+    );
+    roof.scale.set(1.15, 1.0, 0.96);
+    roof.position.y = roofY;
+    roof.castShadow = true;
+    roof.receiveShadow = true;
+    group.add(roof);
+    const mossTop = new THREE.Mesh(new THREE.SphereGeometry(radiusMeters * 0.78, 8, 6), mossMat);
+    mossTop.scale.set(1.1, 0.24, 0.9);
+    mossTop.position.y = roofY + 0.24;
+    group.add(mossTop);
+  } else if (kind === 'updraft_vent') {
+    const stoneMat = new THREE.MeshStandardMaterial({
+      color: '#465864',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.05,
+      roughnessMap: textures.rockRough,
+      roughness: 0.88,
+    });
+    const airMat = new THREE.MeshStandardMaterial({
+      color: '#7dd3fc',
+      emissive: '#0284c7',
+      emissiveIntensity: 1.65,
+      roughness: 0.2,
+    });
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(radiusMeters * 0.76, 0.22, 6, 14), stoneMat);
+    rim.rotation.x = Math.PI * 0.5;
+    rim.position.y = 0.14;
+    rim.receiveShadow = true;
+    group.add(rim);
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(radiusMeters * 0.58, radiusMeters * 0.45, 0.18, 12), airMat);
+    core.position.y = 0.1;
+    group.add(core);
+  } else if (kind === 'wind_spire') {
+    const stoneMat = new THREE.MeshStandardMaterial({
+      color: '#526270',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.055,
+      roughnessMap: textures.rockRough,
+      roughness: 0.86,
+      metalness: 0.1,
+    });
+    const runeMat = new THREE.MeshStandardMaterial({
+      color: '#bae6fd',
+      emissive: '#38bdf8',
+      emissiveIntensity: 1.4,
+      roughness: 0.25,
+    });
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(radiusMeters * 0.85, radiusMeters * 1.15, 0.52, 6), stoneMat);
+    plinth.position.y = 0.24;
+    plinth.receiveShadow = true;
+    group.add(plinth);
+    const obelisk = new THREE.Mesh(new THREE.ConeGeometry(radiusMeters * 0.62, Math.max(2.2, heightMeters), 5), stoneMat);
+    obelisk.position.y = Math.max(2.2, heightMeters) * 0.5 + 0.2;
+    obelisk.castShadow = true;
+    obelisk.receiveShadow = true;
+    group.add(obelisk);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(radiusMeters * 0.48, 0.08, 6, 14), runeMat);
+    ring.rotation.x = Math.PI * 0.5;
+    ring.position.y = Math.max(2.2, heightMeters) * 0.65;
+    group.add(ring);
   } else {
     const fernMat = new THREE.MeshStandardMaterial({
       color: variant === 1 ? '#3ca35c' : '#2e8b4e',
@@ -3789,12 +4027,16 @@ export function buildPickup3D(kind: PickupKind): THREE.Group {
     nutrient: { body: '#4ade80', glow: '#86efac' },
     apex_core: { body: '#fb923c', glow: '#fef08a' },
     grub: { body: '#bef264', glow: '#d9f99d' },
+    crystal_shard: { body: '#c084fc', glow: '#38bdf8' },
+    root_bulb: { body: '#2dd4bf', glow: '#22d3ee' },
+    sky_berry: { body: '#38bdf8', glow: '#bae6fd' },
+    nesting_pod: { body: '#fbbf24', glow: '#38bdf8' },
   };
   const pal = colorMap[kind];
   const orbMat = new THREE.MeshPhysicalMaterial({
     color: pal.body,
     emissive: pal.glow,
-    emissiveIntensity: kind === 'apex_core' ? 1.8 : 0.85,
+    emissiveIntensity: kind === 'apex_core' || kind === 'crystal_shard' || kind === 'nesting_pod' ? 1.45 : 0.92,
     roughness: 0.2,
     clearcoat: 0.85,
   });
@@ -3808,6 +4050,51 @@ export function buildPickup3D(kind: PickupKind): THREE.Group {
     ring.rotation.x = Math.PI * 0.5;
     ring.position.y = 0.58;
     group.add(ring);
+  } else if (kind === 'crystal_shard') {
+    const main = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), orbMat);
+    main.scale.set(0.65, 1.55, 0.65);
+    main.position.y = 0.54;
+    group.add(main);
+    const side = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.45, 5), orbMat);
+    side.position.set(0.22, 0.34, 0.12);
+    side.rotation.z = -0.38;
+    group.add(side);
+  } else if (kind === 'nesting_pod') {
+    const silkMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.72 });
+    const pod = new THREE.Mesh(new THREE.SphereGeometry(0.36, 10, 8), orbMat);
+    pod.scale.set(0.95, 1.35, 0.95);
+    pod.position.y = 0.5;
+    group.add(pod);
+    const wrap = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.065, 6, 14), silkMat);
+    wrap.rotation.x = Math.PI * 0.35;
+    wrap.position.y = 0.48;
+    group.add(wrap);
+  } else if (kind === 'sky_berry') {
+    const main = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), orbMat);
+    main.position.y = 0.42;
+    group.add(main);
+    for (let b = 0; b < 3; b++) {
+      const a = (b / 3) * Math.PI * 2;
+      const sub = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), orbMat);
+      sub.position.set(Math.cos(a) * 0.22, 0.3, Math.sin(a) * 0.22);
+      group.add(sub);
+    }
+    const plume = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.32, 5), leafMat);
+    plume.position.y = 0.72;
+    group.add(plume);
+  } else if (kind === 'root_bulb') {
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 8), orbMat);
+    bulb.scale.set(1.0, 1.25, 1.0);
+    bulb.position.y = 0.42;
+    group.add(bulb);
+    for (let r = 0; r < 3; r++) {
+      const a = (r / 3) * Math.PI * 2;
+      const tendril = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.42, 5), leafMat);
+      tendril.position.set(Math.cos(a) * 0.22, 0.22, Math.sin(a) * 0.22);
+      tendril.rotation.z = Math.cos(a) * 0.7;
+      tendril.rotation.x = -Math.sin(a) * 0.7;
+      group.add(tendril);
+    }
   } else {
     const berry = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8), orbMat);
     berry.position.y = 0.36;
@@ -3858,6 +4145,22 @@ export function buildEnemy3D(kind: EnemyKind, radiusMeters: number, textures: Sh
     primary = '#166534';
     accent = '#f43f5e';
     eye = '#fb7185';
+  } else if (kind === 'cave_stalker') {
+    primary = '#273647';
+    accent = '#94a3b8';
+    eye = '#22d3ee';
+  } else if (kind === 'crystal_beetle') {
+    primary = '#28223d';
+    accent = '#a855f7';
+    eye = '#e879f9';
+  } else if (kind === 'sky_skimmer') {
+    primary = '#0f4c6e';
+    accent = '#7dd3fc';
+    eye = '#fde047';
+  } else if (kind === 'crag_raptor') {
+    primary = '#5c2d1c';
+    accent = '#cbd5e1';
+    eye = '#fb923c';
   }
 
   const mainMat = new THREE.MeshStandardMaterial({
@@ -3867,18 +4170,22 @@ export function buildEnemy3D(kind: EnemyKind, radiusMeters: number, textures: Sh
     bumpScale: 0.03,
     roughnessMap: textures.chitinRough,
     roughness: kind === 'hunter' ? 0.36 : 0.42,
-    metalness: kind === 'hunter' ? 0.45 : 0.15,
+    metalness: kind === 'hunter' ? 0.45 : kind === 'crystal_beetle' ? 0.25 : 0.15,
   });
   const accMat = new THREE.MeshStandardMaterial({
     color: accent,
+    emissive: kind === 'crystal_beetle' ? '#7e22ce' : kind === 'sky_skimmer' ? '#0369a1' : '#000000',
+    emissiveIntensity: kind === 'crystal_beetle' ? 0.72 : kind === 'sky_skimmer' ? 0.35 : 0,
     bumpMap: textures.rockBump,
     bumpScale: 0.03,
-    roughness: 0.72,
+    roughness: kind === 'crystal_beetle' ? 0.22 : 0.72,
     metalness: 0.15,
   });
   const eyeMat = new THREE.MeshStandardMaterial({ color: eye, emissive: eye, emissiveIntensity: 1.5 });
 
   let spotlight: THREE.Mesh | undefined;
+  let leftWing: THREE.Object3D | undefined;
+  let rightWing: THREE.Object3D | undefined;
 
   if (kind === 'vine') {
     const pod = new THREE.Mesh(new THREE.SphereGeometry(radiusMeters * 0.72, 12, 10), mainMat);
@@ -3892,6 +4199,85 @@ export function buildEnemy3D(kind: EnemyKind, radiusMeters: number, textures: Sh
       tendril.rotation.z = -Math.cos(a) * 0.5;
       tendril.rotation.x = Math.sin(a) * 0.5;
       body.add(tendril);
+    }
+  } else if (kind === 'cave_stalker') {
+    // Eyeless acoustic predator with sensory ear-pits and scythe forelimbs
+    const s = radiusMeters * 1.06;
+    const torso = new THREE.Mesh(
+      createSculptedSegmentGeo(s * 0.95, s * 0.55, s * 0.62, 12, 8, {
+        frontTaper: 0.85,
+        rearTaper: 0.72,
+        dorsalRidge: 0.18,
+      }),
+      mainMat
+    );
+    torso.position.y = s * 0.78;
+    torso.castShadow = true;
+    body.add(torso);
+
+    const head = new THREE.Mesh(
+      createSculptedSegmentGeo(s * 0.58, s * 0.36, s * 0.44, 10, 8, { frontTaper: 0.68, rearTaper: 0.9 }),
+      mainMat
+    );
+    head.position.set(s * 0.88, s * 0.88, 0);
+    body.add(head);
+
+    for (const side of [-1, 1]) {
+      // Glowing tympanic acoustic sensor crests instead of eyes
+      const pit = new THREE.Mesh(new THREE.TorusGeometry(s * 0.11, s * 0.03, 6, 12), eyeMat);
+      pit.rotation.y = side * 0.45;
+      pit.position.set(s * 0.96, s * 0.98, side * s * 0.24);
+      body.add(pit);
+
+      const scythe = new THREE.Mesh(createCurvedClawGeo(s * 0.85, s * 0.08, 0.52, 6, 4), accMat);
+      scythe.rotation.x = side * -0.45;
+      scythe.rotation.z = -0.32;
+      scythe.position.set(s * 0.56, s * 0.62, side * s * 0.36);
+      body.add(scythe);
+
+      for (const xOff of [-0.45, 0.22]) {
+        const leg = new THREE.Mesh(createTaperedLimbGeo(s * 0.78, s * 0.1, s * 0.03, 0.04, 0, 6, 5), mainMat);
+        leg.rotation.x = side * -0.4;
+        leg.position.set(xOff * s, s * 0.48, side * s * 0.42);
+        body.add(leg);
+      }
+    }
+  } else if (kind === 'crystal_beetle') {
+    const s = radiusMeters * 1.1;
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(s * 0.8, 12, 10), mainMat);
+    shell.scale.set(1.22, 0.72, 1.02);
+    shell.position.set(0, s * 0.68, 0);
+    shell.castShadow = true;
+    body.add(shell);
+
+    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(s * 0.38, 0), mainMat);
+    head.position.set(s * 0.86, s * 0.52, 0);
+    body.add(head);
+
+    // Living crystal spines along dorsal carapace
+    for (let sp = 0; sp < 5; sp++) {
+      const crystal = new THREE.Mesh(new THREE.ConeGeometry(s * 0.14, s * (0.62 + (sp % 2) * 0.24), 5), accMat);
+      const cx = (sp - 2) * s * 0.34;
+      const cz = (sp % 2 === 0 ? 1 : -1) * s * 0.22;
+      crystal.position.set(cx, s * 1.16, cz);
+      crystal.rotation.z = -0.24 + (sp - 2) * 0.08;
+      crystal.rotation.x = (sp % 2 === 0 ? 1 : -1) * 0.22;
+      body.add(crystal);
+    }
+
+    for (const side of [-1, 1]) {
+      const mandible = new THREE.Mesh(createCurvedClawGeo(s * 0.44, s * 0.075, 0.45, 5, 4), eyeMat);
+      mandible.rotation.x = side * 0.45;
+      mandible.rotation.z = -Math.PI * 0.45;
+      mandible.position.set(s * 1.05, s * 0.46, side * s * 0.18);
+      body.add(mandible);
+
+      for (const xOff of [-0.52, 0, 0.52]) {
+        const leg = new THREE.Mesh(new THREE.CapsuleGeometry(s * 0.12, s * 0.36, 4, 5), mainMat);
+        leg.rotation.x = side * -0.55;
+        leg.position.set(xOff * s, s * 0.32, side * s * 0.68);
+        body.add(leg);
+      }
     }
   } else if (kind === 'hunter') {
     const legs = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.85, 8), mainMat);
@@ -3959,12 +4345,94 @@ export function buildEnemy3D(kind: EnemyKind, radiusMeters: number, textures: Sh
     }
   }
 
+  if (kind === 'sky_skimmer' || kind === 'crag_raptor') {
+    body.clear();
+    const s = radiusMeters * 1.12;
+    const isSkimmer = kind === 'sky_skimmer';
+    const fuselage = new THREE.Mesh(
+      createSculptedSegmentGeo(s * 1.15, s * 0.42, s * 0.54, 12, 8, {
+        frontTaper: 0.74,
+        rearTaper: 0.56,
+        dorsalRidge: isSkimmer ? 0.12 : 0.22,
+      }),
+      mainMat
+    );
+    fuselage.position.y = s * 1.05;
+    fuselage.castShadow = true;
+    body.add(fuselage);
+
+    const head = new THREE.Mesh(
+      createSculptedSegmentGeo(s * 0.56, s * 0.32, s * 0.36, 10, 8, { frontTaper: 0.62, rearTaper: 0.9 }),
+      mainMat
+    );
+    head.position.set(s * 0.92, s * 1.18, 0);
+    body.add(head);
+
+    const beakOrCrest = new THREE.Mesh(createCurvedClawGeo(s * 0.58, s * 0.09, isSkimmer ? 0.22 : 0.54, 6, 4), accMat);
+    beakOrCrest.rotation.z = isSkimmer ? 0.25 : -0.45;
+    beakOrCrest.position.set(s * 1.16, s * 1.16, 0);
+    body.add(beakOrCrest);
+
+    const wingMat = new THREE.MeshStandardMaterial({
+      color: accent,
+      emissive: isSkimmer ? '#0284c7' : '#7c2d12',
+      emissiveIntensity: isSkimmer ? 0.45 : 0.12,
+      roughness: 0.46,
+      side: THREE.DoubleSide,
+    });
+
+    const makeWing = (side: -1 | 1): THREE.Group => {
+      const wp = new THREE.Group();
+      wp.position.set(s * 0.16, s * 1.16, side * s * 0.28);
+      const spar = new THREE.Mesh(createCurvedClawGeo(s * (isSkimmer ? 1.75 : 1.55), s * 0.075, 0.36, 6, 4), accMat);
+      spar.rotation.x = side * Math.PI * 0.5;
+      spar.rotation.y = -0.32;
+      wp.add(spar);
+      const foil = new THREE.Mesh(createCarapaceScaleGeo(s * 0.92, s * (isSkimmer ? 1.65 : 1.4), s * 0.03, 0.05), wingMat);
+      foil.position.set(-s * 0.24, 0, side * s * 0.76);
+      foil.rotation.y = side * -0.18;
+      wp.add(foil);
+      return wp;
+    };
+
+    leftWing = makeWing(-1);
+    rightWing = makeWing(1);
+    body.add(leftWing, rightWing);
+
+    const tailFan = new THREE.Mesh(createCarapaceScaleGeo(s * 0.72, s * 0.65, s * 0.04, 0.04), accMat);
+    tailFan.position.set(-s * 0.92, s * 1.04, 0);
+    tailFan.rotation.z = -0.15;
+    body.add(tailFan);
+
+    for (const side of [-1, 1]) {
+      const e = new THREE.Mesh(new THREE.SphereGeometry(s * 0.095, 6, 6), eyeMat);
+      e.position.set(s * 1.14, s * 1.24, side * s * 0.22);
+      body.add(e);
+
+      if (!isSkimmer) {
+        const talon = new THREE.Mesh(createCurvedClawGeo(s * 0.56, s * 0.075, 0.58, 5, 4), accMat);
+        talon.position.set(s * 0.05, s * 0.62, side * s * 0.26);
+        talon.rotation.z = -0.35;
+        body.add(talon);
+      }
+    }
+  }
+
   return {
     root,
     body,
     spotlight,
     animate: (time, gaitPhase, aiState, hitFlash, burnTimer, acidTimer = 0) => {
-      body.position.y = Math.abs(Math.sin(gaitPhase)) * 0.12;
+      if (leftWing && rightWing) {
+        const flapRate = aiState === 'windup' || aiState === 'lunge' ? 18 : 11;
+        const flapAmp = aiState === 'lunge' ? 0.72 : 0.48;
+        const flap = Math.sin(time * flapRate + gaitPhase * 0.35) * flapAmp;
+        leftWing.rotation.x = -(0.14 + flap);
+        rightWing.rotation.x = 0.14 + flap;
+        body.position.y = 0.42 + Math.sin(time * 4.5 + gaitPhase * 0.2) * 0.16;
+      } else {
+        body.position.y = Math.abs(Math.sin(gaitPhase)) * 0.12;
+      }
       body.rotation.z = aiState === 'windup' ? 0.22 : Math.sin(time * 2) * 0.03;
       if (hitFlash > 0) {
         mainMat.emissive.set('#ffffff');
@@ -4181,6 +4649,10 @@ export function buildEgg3D(variant: 'skirmisher' | 'spitter' | 'drone', textures
   ring.rotation.x = Math.PI * 0.5;
   ring.position.y = 0.28;
   group.add(ring);
+  const bed = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, 0.18, 12), shellMat);
+  bed.position.y = -0.02;
+  bed.receiveShadow = true;
+  group.add(bed);
   return group;
 }
 
@@ -4233,8 +4705,9 @@ export function buildNest3D(
     side: THREE.DoubleSide,
   });
 
-  const floor = new THREE.Mesh(new THREE.CylinderGeometry(radiusMeters, radiusMeters, 0.14, 24), floorMat);
-  floor.position.y = 0.07;
+  // Tapered subterranean earthen berm keeps burrow grounded cleanly on rocky ledges & slopes
+  const floor = new THREE.Mesh(new THREE.CylinderGeometry(radiusMeters, radiusMeters * 1.15, 0.72, 24), floorMat);
+  floor.position.y = -0.22;
   floor.receiveShadow = true;
   root.add(floor);
 

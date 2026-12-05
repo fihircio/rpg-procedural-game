@@ -111,10 +111,60 @@ export function getAmbientProfile(input: AmbientStateInput): AmbientMixProfile {
       howlRate = 0.16;
       dripRate = 0.12;
       break;
+    case 'high_canopy':
+      foliageGain = 0.09;
+      foliageFreq = 1420;
+      windGain = 0.24;
+      windFreq = 580;
+      rumbleGain = 0.04;
+      rumbleFreq = 88;
+      gustRate = 0.34;
+      howlRate = 0.14;
+      chirpRate = 0.16;
+      break;
+    case 'sky_ledges':
+      foliageGain = 0.02;
+      foliageFreq = 980;
+      windGain = 0.34;
+      windFreq = 690;
+      rumbleGain = 0.06;
+      rumbleFreq = 80;
+      gustRate = 0.52;
+      howlRate = 0.22;
+      chirpRate = 0.06;
+      break;
+    case 'cavern':
+      foliageGain = 0;
+      foliageFreq = 420;
+      windGain = 0.045;
+      windFreq = 220;
+      rumbleGain = 0.14;
+      rumbleFreq = 68;
+      gustRate = 0;
+      howlRate = 0.065;
+      chirpRate = 0;
+      dripRate = 0.44;
+      ventRate = 0.05;
+      break;
+    case 'thermal_abyss':
+      foliageGain = 0;
+      foliageFreq = 420;
+      windGain = 0.06;
+      windFreq = 250;
+      rumbleGain = 0.28;
+      rumbleFreq = 115;
+      gustRate = 0;
+      howlRate = 0.05;
+      chirpRate = 0;
+      dripRate = 0.14;
+      ventRate = 0.42;
+      break;
   }
 
-  // Weather modifiers shape both continuous loops and event cadence
-  if (rainAmt > 0) {
+  const isUnderground = input.biomeId === 'cavern' || input.biomeId === 'thermal_abyss';
+
+  // Weather modifiers shape both continuous loops and event cadence (sheltered underground)
+  if (!isUnderground && rainAmt > 0) {
     foliageGain *= 1 - rainAmt * 0.45;
     foliageFreq = foliageFreq * (1 - rainAmt * 0.15) + 450 * rainAmt;
     windGain += rainAmt * 0.06;
@@ -122,7 +172,7 @@ export function getAmbientProfile(input: AmbientStateInput): AmbientMixProfile {
     gustRate += rainAmt * 0.1;
   }
 
-  if (fogAmt > 0) {
+  if (!isUnderground && fogAmt > 0) {
     foliageGain *= 1 - fogAmt * 0.5;
     foliageFreq *= 1 - fogAmt * 0.32;
     windGain += fogAmt * 0.09;
@@ -140,8 +190,8 @@ export function getAmbientProfile(input: AmbientStateInput): AmbientMixProfile {
     windFreq,
     rumbleGain,
     rumbleFreq,
-    rainGain: rainAmt * 0.22,
-    fogGain: fogAmt * 0.12,
+    rainGain: isUnderground ? 0 : rainAmt * 0.22,
+    fogGain: isUnderground ? 0 : fogAmt * 0.12,
     gustRate,
     howlRate,
     chirpRate,
@@ -546,11 +596,13 @@ export class SoundEngine {
     const now = this.ctx.currentTime;
     const dur = 1.5 + Math.random() * 0.9;
     const basePitch =
-      biomeId === 'caldera'
+      biomeId === 'caldera' || biomeId === 'thermal_abyss'
         ? this.pitchJitter(145, 0.12)
-        : biomeId === 'ruins'
-          ? this.pitchJitter(215, 0.12)
-          : this.pitchJitter(275, 0.14);
+        : biomeId === 'cavern'
+          ? this.pitchJitter(330, 0.16)
+          : biomeId === 'ruins'
+            ? this.pitchJitter(215, 0.12)
+            : this.pitchJitter(275, 0.14);
 
     const oscA = this.ctx.createOscillator();
     oscA.type = 'sine';
@@ -1176,5 +1228,35 @@ export class SoundEngine {
       osc.start(t);
       osc.stop(t + 0.08);
     });
+  }
+
+  public playEcholocationPing(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Sharp acoustic sonar chirp + 2 decaying cavern echo reflections
+    const echoes = [
+      { delay: 0, freq: 1180, endFreq: 540, peak: 0.24, dur: 0.28 },
+      { delay: 0.19, freq: 920, endFreq: 460, peak: 0.11, dur: 0.24 },
+      { delay: 0.42, freq: 720, endFreq: 390, peak: 0.055, dur: 0.22 },
+    ];
+    for (const e of echoes) {
+      const t = now + e.delay;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(e.freq, t);
+      osc.frequency.exponentialRampToValueAtTime(e.endFreq, t + e.dur);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(e.peak, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + e.dur);
+
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + e.dur + 0.02);
+    }
   }
 }

@@ -2,7 +2,16 @@ import {
   CHUNK_SIZE,
   SPAWN_SAFE_RADIUS,
 } from './rules';
-import { BiomeId, GroundPatch, PickupItem, PickupKind, PropKind, WorldChunk, WorldProp } from './types';
+import {
+  BiomeId,
+  CaveEntrance,
+  GroundPatch,
+  PickupItem,
+  PickupKind,
+  PropKind,
+  WorldChunk,
+  WorldProp,
+} from './types';
 
 /**
  * Deterministic 32-bit integer hash for coordinates + seed.
@@ -68,6 +77,64 @@ export function getBiomeAt(worldX: number, worldY: number, seed: number): BiomeI
   return 'canopy';
 }
 
+export const SINKHOLE_CLEAR_RADIUS = 148;
+
+const SINKHOLE_NAMES = [
+  'Obsidian Maw Sinkhole',
+  'Gloomroot Burrow',
+  'Amethyst Chasm',
+  'Ember-Vent Shaft',
+] as const;
+
+export function getCaveEntrances(seed: number): CaveEntrance[] {
+  const rng = createSeededRng((seed ^ 0x51f29a3b) | 0);
+  const specs = [
+    { baseAngle: -Math.PI * 0.76, angleJitter: 0.22, minD: 435, maxD: 495 },
+    { baseAngle: -Math.PI * 0.12, angleJitter: 0.26, minD: 920, maxD: 1120 },
+    { baseAngle: Math.PI * 0.34, angleJitter: 0.28, minD: 1180, maxD: 1420 },
+    { baseAngle: Math.PI * 0.86, angleJitter: 0.26, minD: 1440, maxD: 1680 },
+  ];
+
+  const entrances: CaveEntrance[] = [];
+  for (let i = 0; i < specs.length; i++) {
+    const sp = specs[i];
+    const angle = sp.baseAngle + (rng() - 0.5) * 2 * sp.angleJitter;
+    const dist = sp.minD + rng() * (sp.maxD - sp.minD);
+    const sx = Math.round(Math.cos(angle) * dist);
+    const sy = Math.round(Math.sin(angle) * dist);
+    const tunnelDir = angle + Math.PI * 0.15 * (i % 2 === 0 ? 1 : -1);
+    const tunnelRun = 260;
+    const cx = Math.round(sx + Math.cos(tunnelDir) * tunnelRun);
+    const cy = Math.round(sy + Math.sin(tunnelDir) * tunnelRun);
+    entrances.push({
+      id: i + 1,
+      name: SINKHOLE_NAMES[i],
+      surfaceX: sx,
+      surfaceY: sy,
+      cavernX: cx,
+      cavernY: cy,
+      angle: tunnelDir,
+      radius: 76,
+    });
+  }
+  return entrances;
+}
+
+export function isNearAnySinkhole(
+  wx: number,
+  wy: number,
+  entrances: readonly CaveEntrance[],
+  padding = SINKHOLE_CLEAR_RADIUS
+): boolean {
+  for (let i = 0; i < entrances.length; i++) {
+    const e = entrances[i];
+    if (Math.hypot(wx - e.surfaceX, wy - e.surfaceY) < padding) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function generateChunk(
   cx: number,
   cy: number,
@@ -78,6 +145,7 @@ export function generateChunk(
   const rng = createSeededRng(chunkSeed);
   const baseX = cx * CHUNK_SIZE;
   const baseY = cy * CHUNK_SIZE;
+  const sinkholes = getCaveEntrances(seed);
 
   const props: WorldProp[] = [];
   const pickups: PickupItem[] = [];
@@ -105,9 +173,12 @@ export function generateChunk(
     });
   }
 
-  // Helper to check overlap against existing solid props & spawn clearing
+  // Helper to check overlap against existing solid props, sinkholes & spawn clearing
   const canPlace = (x: number, y: number, r: number, solid: boolean): boolean => {
     if (solid && Math.hypot(x, y) < SPAWN_SAFE_RADIUS + r) {
+      return false;
+    }
+    if (isNearAnySinkhole(x, y, sinkholes, SINKHOLE_CLEAR_RADIUS + r)) {
       return false;
     }
     for (let i = 0; i < props.length; i++) {

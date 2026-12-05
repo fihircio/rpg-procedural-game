@@ -81,6 +81,18 @@ const INITIAL_HUD: HudSnapshot = {
   muted: false,
   viewMode: 'first',
   pointerLocked: false,
+  layer: 'surface',
+  shelteredNest: false,
+  highVantageNest: false,
+  nearbySinkholeName: null,
+  nearbySinkholeDist: null,
+  inTunnel: false,
+  echoPulseActive: false,
+  altitudeMeters: 0,
+  skyZone: 'surface',
+  inUpdraft: false,
+  inOverhang: false,
+  isGliding: false,
 };
 
 export default function App() {
@@ -307,6 +319,10 @@ export default function App() {
     engineRef.current?.toggleViewMode();
   }, []);
 
+  const handleEnterTunnel = useCallback(() => {
+    engineRef.current?.enterNearbyCaveTunnel();
+  }, []);
+
   const anyModalOpen = bestiaryOpen || evolutionOpen;
 
   return (
@@ -348,6 +364,7 @@ export default function App() {
           onDepositLarder={handleDepositLarder}
           onBuildNest={handleBuildNest}
           onReinforceNest={handleReinforceNest}
+          onEnterTunnel={handleEnterTunnel}
         />
       )}
 

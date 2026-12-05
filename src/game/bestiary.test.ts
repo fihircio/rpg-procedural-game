@@ -29,7 +29,11 @@ test('recording kills discovers entry and increments kill count', () => {
   assert.equal(afterKill.brute.discovered, true);
   assert.equal(afterKill.brute.kills, 1);
   assert.equal(countDiscoveredFauna(afterKill), 1);
-  assert.equal(BESTIARY_ENTRIES.length, 6);
+  assert.equal(BESTIARY_ENTRIES.length, 10);
   assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === 'hunter'));
   assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === 'boss'));
+  assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === 'cave_stalker'));
+  assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === 'crystal_beetle'));
+  assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === 'sky_skimmer'));
+  assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === 'crag_raptor'));
 });

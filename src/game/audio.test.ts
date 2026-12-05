@@ -128,3 +128,59 @@ test('game phases and modal freeze duck or silence ambient bus cleanly', () => {
   assert.equal(modal.masterScale, paused.masterScale);
   assert.equal(gameover.masterScale, 0);
 });
+
+test('subterranean cavern and thermal_abyss suppress surface rain/fog and emphasize drips/vents', () => {
+  const cavern = getAmbientProfile({
+    biomeId: 'cavern',
+    weatherKind: 'acid_rain',
+    weatherIntensity: 1,
+    phase: 'playing',
+    modalFrozen: false,
+  });
+  const abyss = getAmbientProfile({
+    biomeId: 'thermal_abyss',
+    weatherKind: 'dense_fog',
+    weatherIntensity: 1,
+    phase: 'playing',
+    modalFrozen: false,
+  });
+
+  assert.equal(cavern.rainGain, 0);
+  assert.equal(cavern.fogGain, 0);
+  assert.ok(cavern.dripRate > 0);
+  assert.equal(cavern.chirpRate, 0);
+
+  assert.equal(abyss.rainGain, 0);
+  assert.equal(abyss.fogGain, 0);
+  assert.ok(abyss.rumbleGain > cavern.rumbleGain);
+  assert.ok(abyss.ventRate > cavern.ventRate);
+});
+
+test('high_canopy and sky_ledges elevate wind beds and respond to storm weather', () => {
+  const canopy = getAmbientProfile({
+    biomeId: 'canopy',
+    weatherKind: 'clear',
+    weatherIntensity: 0,
+    phase: 'playing',
+    modalFrozen: false,
+  });
+  const highCanopy = getAmbientProfile({
+    biomeId: 'high_canopy',
+    weatherKind: 'clear',
+    weatherIntensity: 0,
+    phase: 'playing',
+    modalFrozen: false,
+  });
+  const skyLedges = getAmbientProfile({
+    biomeId: 'sky_ledges',
+    weatherKind: 'acid_rain',
+    weatherIntensity: 0.8,
+    phase: 'playing',
+    modalFrozen: false,
+  });
+
+  assert.ok(highCanopy.windGain > canopy.windGain);
+  assert.ok(skyLedges.windGain > highCanopy.windGain);
+  assert.ok(skyLedges.rainGain > 0);
+  assert.ok(skyLedges.howlRate >= highCanopy.howlRate);
+});

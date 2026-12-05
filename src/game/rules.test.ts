@@ -9,6 +9,9 @@ import {
   pickBiomeWeather,
   getWeatherModifiers,
   getBiomeDisplayName,
+  getNestSuitabilityName,
+  getSkyWeatherLabel,
+  getSubterraneanWeatherLabel,
   ACID_MELT_DURATION,
   ACID_SPIT_COOLDOWN,
   ACID_SPIT_DIRECT_DAMAGE,
@@ -201,4 +204,85 @@ test('rear-abdomen egg laying spawns strictly behind character and respects tors
   const scaled = computeRearAbdomenEggPosition(0, 0, 0, 1.0, 0, 1.35);
   assert.ok(Math.abs(scaled.x) > Math.abs(shortTorso.x), 'larger scale increases rear egg offset');
 });
+
+test('terrain chunks share identical boundary heights/normals across seams and bake thermal scorch', async () => {
+  const THREE = await import('three');
+  const { buildTerrainChunkMesh, bakeTerrainThermalScorch, CHUNK_METERS } = await import('./terrain3d');
+  const dummyMat = new THREE.MeshStandardMaterial();
+  const c0 = buildTerrainChunkMesh(1, 0, 482917, dummyMat);
+  const c1 = buildTerrainChunkMesh(2, 0, 482917, dummyMat);
+
+  const pos0 = c0.geometry.attributes.position;
+  const norm0 = c0.geometry.attributes.normal;
+  const pos1 = c1.geometry.attributes.position;
+  const norm1 = c1.geometry.attributes.normal;
+
+  const rightEdge = CHUNK_METERS * 0.5;
+  const leftEdge = -CHUNK_METERS * 0.5;
+  let matchedVerts = 0;
+
+  for (let i = 0; i < pos0.count; i++) {
+    if (Math.abs(pos0.getX(i) - rightEdge) < 1e-4) {
+      const z0 = pos0.getZ(i);
+      for (let j = 0; j < pos1.count; j++) {
+        if (Math.abs(pos1.getX(j) - leftEdge) < 1e-4 && Math.abs(pos1.getZ(j) - z0) < 1e-4) {
+          matchedVerts++;
+          assert.ok(Math.abs(pos0.getY(i) - pos1.getY(j)) < 1e-5, 'shared boundary height matches');
+          assert.ok(Math.abs(norm0.getX(i) - norm1.getX(j)) < 1e-5, 'shared boundary normal.x matches');
+          assert.ok(Math.abs(norm0.getY(i) - norm1.getY(j)) < 1e-5, 'shared boundary normal.y matches');
+          assert.ok(Math.abs(norm0.getZ(i) - norm1.getZ(j)) < 1e-5, 'shared boundary normal.z matches');
+        }
+      }
+    }
+  }
+  assert.ok(matchedVerts >= 25, `expected >= 25 shared edge vertices, got ${matchedVerts}`);
+
+  const centerX = c0.position.x / WORLD_SCALE;
+  const centerY = c0.position.z / WORLD_SCALE;
+  const scorched = bakeTerrainThermalScorch(c0, centerX, centerY, 90, 0.85);
+  assert.equal(scorched, true);
+  const scorchAttr = c0.geometry.attributes.aScorchAcid;
+  let maxScorch = 0;
+  for (let i = 0; i < scorchAttr.count; i++) {
+    maxScorch = Math.max(maxScorch, scorchAttr.getX(i));
+  }
+  assert.ok(maxScorch > 0.5, 'thermal scorch attribute stamped inside radius');
+
+  c0.geometry.dispose();
+  c1.geometry.dispose();
+  dummyMat.dispose();
+});
+
+test('subterranean nesting grants sheltered bonus and cavern biomes report atmospheric labels', () => {
+  const cavernNest = evaluateNestSite(0, 0, [], true, true);
+  assert.equal(cavernNest.valid, true);
+  assert.equal(cavernNest.sheltered, true);
+  assert.equal(cavernNest.suitability, 'stealth');
+  assert.equal(getNestSuitabilityName('open', true), 'Sheltered Cavern');
+
+  assert.equal(getBiomeDisplayName('cavern'), 'Subterranean Cavern');
+  assert.equal(getBiomeDisplayName('thermal_abyss'), 'Thermal Abyss');
+  assert.equal(pickBiomeWeather('cavern', 0.5), 'clear');
+  assert.equal(pickBiomeWeather('thermal_abyss', 0.9), 'clear');
+  assert.equal(getSubterraneanWeatherLabel('cavern'), 'Subterranean Spores');
+  assert.equal(getSubterraneanWeatherLabel('thermal_abyss'), 'Thermal Embers');
+});
+
+test('high-altitude nesting grants High Vantage bonus and sky weather labels reflect exposure', () => {
+  const skyNest = evaluateNestSite(280, 220, [], true, false, true);
+  assert.equal(skyNest.valid, true);
+  assert.equal(skyNest.highVantage, true);
+  assert.equal(skyNest.sheltered, false);
+  assert.equal(skyNest.suitability, 'defense');
+  assert.equal(getNestSuitabilityName('defense', false, true), 'High Vantage');
+
+  assert.equal(getBiomeDisplayName('high_canopy'), 'High Canopy');
+  assert.equal(getBiomeDisplayName('sky_ledges'), 'Sky Ledges');
+  assert.equal(getSkyWeatherLabel('clear', 0, false, false), 'Sunlit Tradewinds');
+  assert.equal(getSkyWeatherLabel('clear', 0, true, false), 'Highland Gale');
+  assert.equal(getSkyWeatherLabel('acid_rain', 0.6, false, false), 'Acid Squall');
+  assert.equal(getSkyWeatherLabel('dense_fog', 0.6, false, false), 'Cloud Mist');
+  assert.equal(getSkyWeatherLabel('acid_rain', 0.9, true, true), 'Sheltered Overhang');
+});
+
 

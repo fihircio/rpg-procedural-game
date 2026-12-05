@@ -225,6 +225,127 @@ const FaunaPortrait: React.FC<{ kind: EnemyKind; discovered: boolean }> = ({
         </g>
       )}
 
+      {kind === 'cave_stalker' && (
+        <g transform="translate(60, 60) rotate(-14)">
+          <path
+            d="M-30 -6 L-12 -14 L12 -10 L34 0 L12 10 L-12 14 L-30 6 Z"
+            fill={discovered ? '#1e293b' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.5"
+          />
+          <path
+            d="M8 -16 L24 -24 L18 -8 M8 16 L24 24 L18 8"
+            fill="none"
+            stroke={discovered ? '#67e8f9' : silhouetteFill}
+            strokeWidth="3"
+            strokeLinecap="round"
+          />
+          {discovered && (
+            <>
+              <circle cx="14" cy="-5" r="2.2" fill="#22d3ee" />
+              <circle cx="14" cy="5" r="2.2" fill="#22d3ee" />
+              <path d="M-14 0 L8 0" stroke="#38bdf8" strokeWidth="1.6" strokeDasharray="3 2" />
+            </>
+          )}
+        </g>
+      )}
+
+      {kind === 'crystal_beetle' && (
+        <g transform="translate(60, 60)">
+          <ellipse
+            cx="0"
+            cy="2"
+            rx="25"
+            ry="20"
+            fill={discovered ? '#312e81' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.6"
+          />
+          <polygon
+            points="-12,-14 -4,-34 5,-14"
+            fill={discovered ? '#c084fc' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2"
+          />
+          <polygon
+            points="4,-12 14,-28 19,-8"
+            fill={discovered ? '#38bdf8' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2"
+          />
+          <polygon
+            points="-18,-6 -8,-22 -2,-6"
+            fill={discovered ? '#a855f7' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2"
+          />
+          {discovered && (
+            <>
+              <circle cx="18" cy="-4" r="2.2" fill="#e879f9" />
+              <circle cx="18" cy="6" r="2.2" fill="#e879f9" />
+            </>
+          )}
+        </g>
+      )}
+
+      {kind === 'sky_skimmer' && (
+        <g transform="translate(60, 60) rotate(-12)">
+          <path
+            d="M-8 0 L-34 -26 L4 -10 L34 0 L4 10 L-34 26 Z"
+            fill={discovered ? '#0284c7' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.5"
+          />
+          <ellipse
+            cx="4"
+            cy="0"
+            rx="20"
+            ry="7"
+            fill={discovered ? '#bae6fd' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.2"
+          />
+          {discovered && (
+            <>
+              <circle cx="17" cy="-2.8" r="2" fill="#fde047" />
+              <circle cx="17" cy="2.8" r="2" fill="#fde047" />
+            </>
+          )}
+        </g>
+      )}
+
+      {kind === 'crag_raptor' && (
+        <g transform="translate(60, 62)">
+          <path
+            d="M-36 -18 L-10 -6 L-24 22 L0 10 L24 22 L10 -6 L36 -18 L12 -14 L0 -32 L-12 -14 Z"
+            fill={discovered ? '#b45309' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.4"
+          />
+          <ellipse
+            cx="0"
+            cy="-2"
+            rx="12"
+            ry="15"
+            fill={discovered ? '#475569' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.2"
+          />
+          <polygon
+            points="-4,-18 4,-18 0,-28"
+            fill={discovered ? '#fde047' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2"
+          />
+          {discovered && (
+            <>
+              <circle cx="-4" cy="-12" r="2" fill="#38bdf8" />
+              <circle cx="4" cy="-12" r="2" fill="#38bdf8" />
+            </>
+          )}
+        </g>
+      )}
+
       {!discovered && (
         <text
           x="60"

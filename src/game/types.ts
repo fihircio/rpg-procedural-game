@@ -4,7 +4,18 @@ export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
 export type ViewMode = 'first' | 'third';
 
-export type BiomeId = 'canopy' | 'fernglade' | 'ruins' | 'caldera' | 'glacier';
+export type WorldLayer = 'surface' | 'cavern';
+
+export type BiomeId =
+  | 'canopy'
+  | 'fernglade'
+  | 'ruins'
+  | 'caldera'
+  | 'glacier'
+  | 'high_canopy'
+  | 'sky_ledges'
+  | 'cavern'
+  | 'thermal_abyss';
 
 export type WeatherKind = 'clear' | 'acid_rain' | 'dense_fog';
 
@@ -17,11 +28,51 @@ export type PropKind =
   | 'outpost'
   | 'altar'
   | 'acid_pool'
-  | 'ice_patch';
+  | 'ice_patch'
+  | 'stalagmite'
+  | 'crystal_cluster'
+  | 'geothermal_vent'
+  | 'fungal_cluster'
+  | 'cave_pillar'
+  | 'sky_overhang'
+  | 'updraft_vent'
+  | 'wind_spire';
 
-export type PickupKind = 'berry' | 'tuber' | 'fruit' | 'nutrient' | 'apex_core' | 'wood' | 'grub';
+export type PickupKind =
+  | 'berry'
+  | 'tuber'
+  | 'fruit'
+  | 'nutrient'
+  | 'apex_core'
+  | 'wood'
+  | 'grub'
+  | 'crystal_shard'
+  | 'root_bulb'
+  | 'sky_berry'
+  | 'nesting_pod';
 
-export type EnemyKind = 'stalker' | 'brute' | 'spitter' | 'vine' | 'hunter' | 'boss';
+export type EnemyKind =
+  | 'stalker'
+  | 'brute'
+  | 'spitter'
+  | 'vine'
+  | 'hunter'
+  | 'boss'
+  | 'cave_stalker'
+  | 'crystal_beetle'
+  | 'sky_skimmer'
+  | 'crag_raptor';
+
+export interface CaveEntrance {
+  id: number;
+  name: string;
+  surfaceX: number;
+  surfaceY: number;
+  cavernX: number;
+  cavernY: number;
+  angle: number;
+  radius: number;
+}
 
 export type EnemyAggroState = 'idle' | 'patrol' | 'combat' | 'returning';
 
@@ -69,6 +120,10 @@ export interface PlayerNest {
   canopyAlpha: number;
   playerInside: boolean;
   scentAlertOutside: number;
+  layer?: WorldLayer;
+  sheltered?: boolean;
+  highVantage?: boolean;
+  altZ2D?: number;
 }
 
 export interface NestPreview {
@@ -82,6 +137,9 @@ export interface NestPreview {
   detail: string;
   nearbyRocks: number;
   nearbyTrees: number;
+  sheltered?: boolean;
+  highVantage?: boolean;
+  altZ2D?: number;
 }
 
 export interface AcousticRipple {
@@ -96,6 +154,7 @@ export interface AcousticRipple {
   color: string;
   isRoar?: boolean;
   dirAngle?: number;
+  altZ2D?: number;
 }
 
 export interface NestState {
@@ -107,6 +166,10 @@ export interface NestState {
   maxFood: number;
   radius: number;
   reinforcementLevel: number;
+  layer?: WorldLayer;
+  sheltered?: boolean;
+  highVantage?: boolean;
+  altZ2D?: number;
 }
 
 export interface BossEntityRef {
@@ -138,6 +201,9 @@ export interface WorldProp {
   fallProgress?: number;
   fallAngle?: number;
   acidMelt?: number;
+  layer?: WorldLayer;
+  echoHighlightTimer?: number;
+  altZ2D?: number;
 }
 
 export interface PickupItem {
@@ -153,6 +219,9 @@ export interface PickupItem {
   ttl: number; // -1 for permanent world forage, >0 for dropped nutrients
   biomassValue?: number;
   woodValue?: number;
+  layer?: WorldLayer;
+  echoHighlightTimer?: number;
+  altZ2D?: number;
 }
 
 export interface PlayerState {
@@ -204,6 +273,11 @@ export interface PlayerState {
   eggLaySpawned: boolean;
   acidSpitCooldown: number;
   acidSpitTimer: number;
+  altZ2D?: number;
+  isGliding?: boolean;
+  inUpdraft?: boolean;
+  inOverhang?: boolean;
+  skyZone?: 'surface' | 'high_canopy' | 'sky_ledges';
 }
 
 export interface BroodEgg {
@@ -215,6 +289,8 @@ export interface BroodEgg {
   hatchTime: number;
   pulsePhase: number;
   variant?: 'skirmisher' | 'spitter' | 'drone';
+  layer?: WorldLayer;
+  altZ2D?: number;
 }
 
 export interface Hatchling {
@@ -243,6 +319,8 @@ export interface Hatchling {
   elev?: number;
   wingPhase?: number;
   flightRoll?: number;
+  layer?: WorldLayer;
+  altZ2D?: number;
 }
 
 export interface Enemy {
@@ -285,6 +363,11 @@ export interface Enemy {
   campTimer?: number;
   acidTimer?: number;
   acidTickTimer?: number;
+  layer?: WorldLayer;
+  echoHighlightTimer?: number;
+  alertedByNoiseTimer?: number;
+  altZ2D?: number;
+  homeAltZ?: number;
 }
 
 export interface Projectile {
@@ -302,6 +385,8 @@ export interface Projectile {
   maxLife: number;
   kind: 'spore' | 'thorn' | 'dart' | 'net' | 'mortar' | 'hatchling_acid' | 'player_acid';
   fromEnemy: boolean;
+  layer?: WorldLayer;
+  altZ2D?: number;
 }
 
 export interface ScorchDecal {
@@ -313,6 +398,8 @@ export interface ScorchDecal {
   maxLife: number;
   tickTimer: number;
   kind: 'thermal' | 'acid';
+  layer?: WorldLayer;
+  altZ2D?: number;
 }
 
 export interface SlashEffect {
@@ -468,6 +555,18 @@ export interface HudSnapshot {
   unlimitedBrood: boolean;
   acidSpitReady: boolean;
   acidSpitCooldownRatio: number;
+  layer: WorldLayer;
+  shelteredNest: boolean;
+  highVantageNest: boolean;
+  nearbySinkholeName: string | null;
+  nearbySinkholeDist: number | null;
+  inTunnel: boolean;
+  echoPulseActive: boolean;
+  altitudeMeters: number;
+  skyZone: 'surface' | 'high_canopy' | 'sky_ledges';
+  inUpdraft: boolean;
+  inOverhang: boolean;
+  isGliding: boolean;
 }
 
 export interface RunSummary {

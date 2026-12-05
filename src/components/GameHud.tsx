@@ -29,6 +29,7 @@ interface GameHudProps {
   onDepositLarder: () => void;
   onBuildNest: () => void;
   onReinforceNest: () => void;
+  onEnterTunnel: () => void;
 }
 
 export const GameHud: React.FC<GameHudProps> = ({
@@ -51,6 +52,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onDepositLarder,
   onBuildNest,
   onReinforceNest,
+  onEnterTunnel,
 }) => {
   const hpPct = Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100));
   const ghostPct = Math.max(hpPct, Math.min(100, (hud.ghostHp / hud.maxHp) * 100));
@@ -274,11 +276,21 @@ export const GameHud: React.FC<GameHudProps> = ({
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="font-semibold text-[#5eead4]">Scouting Nest Site</span>
                 <span className="font-mono-tabular text-[#fde68a]">
-                  {hud.nestSuitability ? getNestSuitabilityName(hud.nestSuitability) : 'Aim'}
+                  {hud.nestSuitability
+                    ? getNestSuitabilityName(
+                        hud.nestSuitability,
+                        hud.layer === 'cavern',
+                        hud.layer === 'surface' && hud.skyZone !== 'surface'
+                      )
+                    : 'Aim'}
                 </span>
               </div>
               <div className="mt-1 text-[11px] text-[#b5d6c2]">
-                Click or press [B] to build · [Esc] Cancel
+                {hud.layer === 'cavern'
+                  ? 'Sheltered · Rain Immune · Click or [B] to build'
+                  : hud.skyZone !== 'surface'
+                    ? 'High Vantage · 2.1x Hatch · Click or [B] to build'
+                    : 'Click or press [B] to build · [Esc] Cancel'}
               </div>
             </div>
           ) : hud.inNest ? (
@@ -288,11 +300,24 @@ export const GameHud: React.FC<GameHudProps> = ({
             >
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="font-semibold text-[#67e8f9]">
-                  {hud.nestSuitability ? getNestSuitabilityName(hud.nestSuitability) : 'Burrow'} Nest
+                  {hud.nestSuitability
+                    ? getNestSuitabilityName(
+                        hud.nestSuitability,
+                        hud.shelteredNest,
+                        hud.highVantageNest
+                      )
+                    : 'Burrow'}{' '}
+                  Nest
                   {hud.nestReinforcement > 0 ? ` Lv.${hud.nestReinforcement}` : ''}
                 </span>
                 <span className="font-mono-tabular text-[#6ee7b7]">
-                  {hud.nestSuitability === 'open' ? '2.5x Hatch' : '1.8x Hatch'}
+                  {hud.shelteredNest
+                    ? '2.4x Hatch · Rain Immune'
+                    : hud.highVantageNest
+                      ? '2.1x Hatch · Cliff Defense'
+                      : hud.nestSuitability === 'open'
+                        ? '2.5x Hatch'
+                        : '1.8x Hatch'}
                 </span>
               </div>
               <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#b5d6c2]">
@@ -333,12 +358,39 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div className="rounded-lg bg-[#09120e]/88 border border-[#86efac]/18 px-3 py-1.5 text-[11px] flex flex-wrap items-center justify-between gap-2 text-[#b5d6c2]">
               {hud.nestBuilt ? (
                 <span className="text-[#5eead4] font-semibold">
-                  Nest: {hud.nestSuitability ? getNestSuitabilityName(hud.nestSuitability) : 'Active'}
+                  Nest:{' '}
+                  {hud.nestSuitability
+                    ? getNestSuitabilityName(
+                        hud.nestSuitability,
+                        hud.shelteredNest,
+                        hud.highVantageNest
+                      )
+                    : 'Active'}
+                  {hud.shelteredNest ? ' · Rain Immune' : hud.highVantageNest ? ' · Cliff Vantage' : ''}
                 </span>
               ) : (
-                <span className="text-[#9ec2ad]">No Nest · Press [B] to Scout</span>
+                <span className="text-[#9ec2ad]">
+                  {hud.layer === 'cavern'
+                    ? 'Cavern Shelter · [B] Build Nest'
+                    : hud.skyZone !== 'surface'
+                      ? 'Sky Ledge · [B] Build Vantage Nest'
+                      : 'No Nest · Press [B] to Scout'}
+                </span>
               )}
-              {hud.inAltar && <span className="text-[#38bdf8] font-semibold">Altar · 2x Thermal</span>}
+              {hud.inAltar && (
+                <span className="text-[#38bdf8] font-semibold">
+                  {hud.layer === 'cavern' ? 'Thermal Vent · 2.4x Recharge' : 'Altar · 2x Thermal'}
+                </span>
+              )}
+              {hud.inUpdraft && (
+                <span className="text-[#7dd3fc] font-semibold">Updraft Lift · Rising</span>
+              )}
+              {hud.isGliding && (
+                <span className="text-[#bae6fd] font-semibold">Canopy Glide [Space]</span>
+              )}
+              {hud.inOverhang && (
+                <span className="text-[#5eead4] font-semibold">Overhang Shelter</span>
+              )}
               {hud.inAcid && <span className="text-[#a3e635] font-semibold">Acid Pool · +Regen</span>}
               {hud.larderFood > 0 && (
                 <span className="font-mono-tabular text-[#6ee7b7]">
@@ -371,16 +423,43 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div className="mt-1.5 flex items-center justify-end gap-2 text-xs text-[#b5d6c2]">
               <span>Day {hud.day}</span>
               <span aria-hidden="true">·</span>
-              <span data-testid="hud-biome">{hud.biomeName}</span>
-              {hud.weatherKind !== 'clear' && (
+              <span
+                data-testid="hud-biome"
+                className={
+                  hud.layer === 'cavern'
+                    ? 'text-[#67e8f9] font-semibold'
+                    : hud.skyZone !== 'surface'
+                      ? 'text-[#7dd3fc] font-semibold'
+                      : undefined
+                }
+              >
+                {hud.biomeName}
+              </span>
+              {hud.layer === 'surface' && hud.altitudeMeters >= 2 && (
+                <span
+                  data-testid="hud-altitude"
+                  className="font-mono-tabular text-[11px] font-semibold text-[#bae6fd]"
+                >
+                  +{hud.altitudeMeters}m
+                </span>
+              )}
+              {(hud.weatherKind !== 'clear' || hud.layer === 'cavern' || hud.skyZone !== 'surface') && (
                 <>
                   <span aria-hidden="true">·</span>
                   <span
                     data-testid="hud-weather"
                     className={
-                      hud.weatherKind === 'acid_rain'
-                        ? 'text-[#bef264] font-medium'
-                        : 'text-[#99f6e4] font-medium'
+                      hud.layer === 'cavern'
+                        ? hud.biomeId === 'thermal_abyss'
+                          ? 'text-[#fb923c] font-medium'
+                          : 'text-[#67e8f9] font-medium'
+                        : hud.inOverhang
+                          ? 'text-[#5eead4] font-medium'
+                          : hud.weatherKind === 'acid_rain'
+                            ? 'text-[#bef264] font-medium'
+                            : hud.skyZone !== 'surface'
+                              ? 'text-[#bae6fd] font-medium'
+                              : 'text-[#99f6e4] font-medium'
                     }
                   >
                     {hud.weatherLabel}
@@ -565,6 +644,44 @@ export const GameHud: React.FC<GameHudProps> = ({
         )}
       </div>
 
+      {/* Bottom-Center Sinkhole / Tunnel Traversal Prompt */}
+      {hud.inTunnel ? (
+        <div
+          data-testid="hud-tunnel-transit"
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 px-4 py-2 rounded-lg bg-[#08151d]/94 border border-[#22d3ee]/60 text-xs text-[#bae6fd] shadow-[0_8px_24px_rgba(0,0,0,0.55)] pointer-events-none whitespace-nowrap"
+        >
+          Crawling Through Rocky Tunnel...
+        </div>
+      ) : (
+        hud.nearbySinkholeName && (
+          <div
+            data-testid="hud-sinkhole-prompt"
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 flex items-center gap-3 px-3.5 py-2 rounded-lg bg-[#08151d]/94 border border-[#22d3ee]/55 shadow-[0_8px_24px_rgba(0,0,0,0.55)] pointer-events-auto whitespace-nowrap"
+          >
+            <div className="text-xs">
+              <span className="font-semibold text-[#67e8f9]">{hud.nearbySinkholeName}</span>
+              {hud.nearbySinkholeDist !== null && (
+                <span className="ml-2 font-mono-tabular text-[#9ec2ad]">
+                  {hud.nearbySinkholeDist}m
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="hud-tunnel-enter-btn"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onEnterTunnel();
+              }}
+              className="px-2.5 py-1 rounded bg-[#0e3240] hover:bg-[#15485c] border border-[#22d3ee]/65 text-xs font-semibold text-[#e0f2fe] cursor-pointer transition-colors"
+            >
+              {hud.layer === 'surface' ? 'Crawl Down [U]' : 'Climb Up [U]'}
+            </button>
+          </div>
+        )
+      )}
+
       {/* Bottom Row: Ability Slots (Left) & Minimap Radar (Right) */}
       <div className="flex items-end justify-between gap-4">
         {/* Bottom-Left Ability Slots */}
@@ -663,9 +780,15 @@ export const GameHud: React.FC<GameHudProps> = ({
             }`}
           >
             <div className="text-[11px] font-mono-tabular text-[#fde047]">
-              {hud.roarReady ? 'R · Acoustic' : `R · ${Math.round(hud.roarCooldownRatio * 100)}%`}
+              {hud.roarReady
+                ? hud.layer === 'cavern'
+                  ? 'R · Sonar'
+                  : 'R · Acoustic'
+                : `R · ${Math.round(hud.roarCooldownRatio * 100)}%`}
             </div>
-            <div className="text-xs font-semibold text-[#eef5f0]">Roar Call</div>
+            <div className="text-xs font-semibold text-[#eef5f0]">
+              {hud.layer === 'cavern' ? 'Echo Sonar' : 'Roar Call'}
+            </div>
           </button>
 
           <button
@@ -746,11 +869,15 @@ export const GameHud: React.FC<GameHudProps> = ({
           />
           <div className="text-[10px] text-[#8cb59d] font-mono-tabular">
             <span className="text-[#5eead4]">Nest</span>
-            <span className="mx-1.5" aria-hidden="true">·</span>
+            <span className="mx-1" aria-hidden="true">·</span>
+            <span className="text-[#22d3ee]">Cave</span>
+            <span className="mx-1" aria-hidden="true">·</span>
+            <span className="text-[#7dd3fc]">Sky</span>
+            <span className="mx-1" aria-hidden="true">·</span>
             <span>Food</span>
-            <span className="mx-1.5" aria-hidden="true">·</span>
-            <span className="text-[#7dd3fc]">Brood</span>
-            <span className="mx-1.5" aria-hidden="true">·</span>
+            <span className="mx-1" aria-hidden="true">·</span>
+            <span className="text-[#bae6fd]">Brood</span>
+            <span className="mx-1" aria-hidden="true">·</span>
             <span className="text-[#f87171]">Foe</span>
           </div>
         </div>

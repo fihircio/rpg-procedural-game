@@ -171,7 +171,9 @@ export function evaluateNestSite(
   wx: number,
   wy: number,
   props: readonly WorldProp[],
-  active = true
+  active = true,
+  inCavern = false,
+  inSky = false
 ): NestPreview {
   let blocked = false;
   let nearbyRocks = 0;
@@ -183,7 +185,17 @@ export function evaluateNestSite(
     if (p.solid && !p.isStump && d < p.radius + 42) {
       blocked = true;
     }
-    if ((p.kind === 'boulder' || p.kind === 'altar' || p.kind === 'ice_patch') && d <= 220) {
+    if (
+      (p.kind === 'boulder' ||
+        p.kind === 'altar' ||
+        p.kind === 'ice_patch' ||
+        p.kind === 'stalagmite' ||
+        p.kind === 'cave_pillar' ||
+        p.kind === 'crystal_cluster' ||
+        p.kind === 'wind_spire' ||
+        p.kind === 'sky_overhang') &&
+      d <= 220
+    ) {
       nearbyRocks++;
     } else if (p.kind === 'tree' && !p.isStump && p.solid && d <= 220) {
       nearbyTrees++;
@@ -193,8 +205,20 @@ export function evaluateNestSite(
   let suitability: NestSuitability = 'open';
   let label = 'Open Ground · Fast Hatching';
   let detail = '2.5x Egg Incubation · Exposed to Patrols';
+  let sheltered = false;
+  let highVantage = false;
 
-  if (nearbyRocks >= 2) {
+  if (inCavern) {
+    suitability = 'stealth';
+    sheltered = true;
+    label = 'Sheltered Cavern · Safe Hatching';
+    detail = 'Rain Immune · 2.4x Drone Incubation · Hidden from Surface';
+  } else if (inSky) {
+    suitability = 'defense';
+    highVantage = true;
+    label = 'High Vantage · Sky Cliff Defense';
+    detail = 'Wide Sightlines · Ground Patrol Immune · 2.1x Hatch';
+  } else if (nearbyRocks >= 2) {
     suitability = 'defense';
     label = 'Rocky Ridge · High Defense';
     detail = 'Unpathable Ridge Wall Blocks Ground Foes · 1.8x Hatch';
@@ -205,7 +229,11 @@ export function evaluateNestSite(
   }
 
   if (blocked) {
-    detail = 'Blocked by Obstacle — Move to Clear Spot';
+    detail = inCavern
+      ? 'Blocked by Cavern Formation — Move to Clear Floor'
+      : inSky
+        ? 'Blocked on Sky Ledge — Move to Open Plateau'
+        : 'Blocked by Obstacle — Move to Clear Spot';
   }
 
   return {
@@ -219,10 +247,18 @@ export function evaluateNestSite(
     detail,
     nearbyRocks,
     nearbyTrees,
+    sheltered,
+    highVantage,
   };
 }
 
-export function getNestSuitabilityName(suitability: NestSuitability): string {
+export function getNestSuitabilityName(
+  suitability: NestSuitability,
+  sheltered = false,
+  highVantage = false
+): string {
+  if (sheltered) return 'Sheltered Cavern';
+  if (highVantage) return 'High Vantage';
   switch (suitability) {
     case 'defense':
       return 'High Defense';
@@ -245,6 +281,14 @@ export function getBiomeDisplayName(id: BiomeId): string {
       return 'Thermal Caldera';
     case 'glacier':
       return 'Frozen Glacier';
+    case 'high_canopy':
+      return 'High Canopy';
+    case 'sky_ledges':
+      return 'Sky Ledges';
+    case 'cavern':
+      return 'Subterranean Cavern';
+    case 'thermal_abyss':
+      return 'Thermal Abyss';
   }
 }
 
@@ -320,6 +364,12 @@ export function computeRearAbdomenEggPosition(
 
 export function pickBiomeWeather(biome: BiomeId, roll: number): WeatherKind {
   switch (biome) {
+    case 'cavern':
+    case 'thermal_abyss':
+      return 'clear';
+    case 'high_canopy':
+    case 'sky_ledges':
+      return roll < 0.52 ? 'acid_rain' : 'dense_fog';
     case 'caldera':
       // Volcanic caldera strongly favors acid rain
       return roll < 0.78 ? 'acid_rain' : 'dense_fog';
@@ -337,6 +387,24 @@ export function pickBiomeWeather(biome: BiomeId, roll: number): WeatherKind {
       // Emerald canopy has balanced fog and occasional acid rain
       return roll < 0.58 ? 'dense_fog' : 'acid_rain';
   }
+}
+
+export function getSubterraneanWeatherLabel(biomeId: BiomeId): string {
+  return biomeId === 'thermal_abyss' ? 'Thermal Embers' : 'Subterranean Spores';
+}
+
+export function getSkyWeatherLabel(
+  weather: WeatherKind,
+  intensity: number,
+  windGustActive: boolean,
+  inOverhang: boolean
+): string {
+  if (inOverhang) return 'Sheltered Overhang';
+  if (intensity > 0.08) {
+    if (weather === 'acid_rain') return 'Acid Squall';
+    if (weather === 'dense_fog') return 'Cloud Mist';
+  }
+  return windGustActive ? 'Highland Gale' : 'Sunlit Tradewinds';
 }
 
 export interface WeatherModifiers {
