@@ -93,6 +93,10 @@ const INITIAL_HUD: HudSnapshot = {
   inUpdraft: false,
   inOverhang: false,
   isGliding: false,
+  birthingSacEnabled: true,
+  sacTransferStage: 'idle',
+  sacTransferProgress: 0,
+  sacTransferMode: null,
 };
 
 export default function App() {

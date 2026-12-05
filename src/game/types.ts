@@ -278,6 +278,9 @@ export interface PlayerState {
   inUpdraft?: boolean;
   inOverhang?: boolean;
   skyZone?: 'surface' | 'high_canopy' | 'sky_ledges';
+  sacTransferStage?: 'idle' | 'transferring' | 'birthing';
+  sacTransferProgress?: number;
+  sacTransferMode?: 'standard' | 'drone' | null;
 }
 
 export interface BroodEgg {
@@ -567,6 +570,10 @@ export interface HudSnapshot {
   inUpdraft: boolean;
   inOverhang: boolean;
   isGliding: boolean;
+  birthingSacEnabled: boolean;
+  sacTransferStage: 'idle' | 'transferring' | 'birthing';
+  sacTransferProgress: number;
+  sacTransferMode: 'standard' | 'drone' | null;
 }
 
 export interface RunSummary {

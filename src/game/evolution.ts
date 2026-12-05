@@ -82,6 +82,10 @@ export interface AbdomenAnatomicalConfig {
   eggTexture: EggTextureStyle;
   rearScaleLength: number;
   rearScaleSerration: number;
+  birthingSacEnabled: boolean;
+  birthingSacScale: number;
+  birthingSacOffset: number;
+  birthingTransferActive: boolean;
 }
 
 export interface TailAnatomicalConfig {
@@ -430,6 +434,10 @@ export function createDefaultAppearance(): CharacterAppearance {
       eggTexture: 'veined',
       rearScaleLength: 1.0,
       rearScaleSerration: 0.45,
+      birthingSacEnabled: true,
+      birthingSacScale: 1.0,
+      birthingSacOffset: 0.0,
+      birthingTransferActive: true,
     },
     tail: {
       segmentCount: 5,
@@ -620,6 +628,26 @@ export function sanitizeAppearance(raw: unknown): CharacterAppearance {
         1,
         def.abdomen.rearScaleSerration
       ),
+      birthingSacEnabled:
+        typeof rawAbdomen.birthingSacEnabled === 'boolean'
+          ? rawAbdomen.birthingSacEnabled
+          : def.abdomen.birthingSacEnabled,
+      birthingSacScale: sanitizeNum(
+        rawAbdomen.birthingSacScale,
+        0.65,
+        1.65,
+        def.abdomen.birthingSacScale
+      ),
+      birthingSacOffset: sanitizeNum(
+        rawAbdomen.birthingSacOffset,
+        -0.4,
+        0.4,
+        def.abdomen.birthingSacOffset
+      ),
+      birthingTransferActive:
+        typeof rawAbdomen.birthingTransferActive === 'boolean'
+          ? rawAbdomen.birthingTransferActive
+          : def.abdomen.birthingTransferActive,
     },
     tail: {
       segmentCount: Math.round(sanitizeNum(rawTail.segmentCount, 3, 12, def.tail.segmentCount)),

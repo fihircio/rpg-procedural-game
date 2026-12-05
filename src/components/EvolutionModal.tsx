@@ -1466,21 +1466,65 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                     <h3 className="text-xs font-bold uppercase tracking-wider text-[#67e8f9]">
                       5. Elongated Abdomen (Brood Sac & Rear Scales)
                     </h3>
-                    <button
-                      type="button"
-                      data-testid="toggle-widen-abdomen"
-                      aria-pressed={appearance.abdomen.widenAbdomen}
-                      onClick={() =>
-                        updateAbdomen({ widenAbdomen: !appearance.abdomen.widenAbdomen })
-                      }
-                      className={`px-2.5 py-1 rounded text-xs font-semibold border transition-colors cursor-pointer ${
-                        appearance.abdomen.widenAbdomen
-                          ? 'bg-[#163428] border-[#a3e635]/70 text-[#f0fdf4]'
-                          : 'bg-[#0b1712] border-[#203c2e] text-[#8bb59b] hover:text-[#e2f5ea]'
-                      }`}
-                    >
-                      {appearance.abdomen.widenAbdomen ? '✓ Widen Abdomen' : 'Widen Abdomen'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="toggle-widen-abdomen"
+                        aria-pressed={appearance.abdomen.widenAbdomen}
+                        onClick={() =>
+                          updateAbdomen({ widenAbdomen: !appearance.abdomen.widenAbdomen })
+                        }
+                        className={`px-2.5 py-1 rounded text-xs font-semibold border transition-colors cursor-pointer ${
+                          appearance.abdomen.widenAbdomen
+                            ? 'bg-[#163428] border-[#a3e635]/70 text-[#f0fdf4]'
+                            : 'bg-[#0b1712] border-[#203c2e] text-[#8bb59b] hover:text-[#e2f5ea]'
+                        }`}
+                      >
+                        {appearance.abdomen.widenAbdomen ? '✓ Widen Abdomen' : 'Widen Abdomen'}
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="toggle-birthing-sac"
+                        aria-pressed={appearance.abdomen.birthingSacEnabled}
+                        onClick={() =>
+                          updateAbdomen({
+                            birthingSacEnabled: !appearance.abdomen.birthingSacEnabled,
+                          })
+                        }
+                        className={`px-2.5 py-1 rounded text-xs font-semibold border transition-colors cursor-pointer ${
+                          appearance.abdomen.birthingSacEnabled
+                            ? 'bg-[#0e2d38] border-[#22d3ee]/70 text-[#e0f2fe]'
+                            : 'bg-[#0b1712] border-[#203c2e] text-[#8bb59b] hover:text-[#e2f5ea]'
+                        }`}
+                      >
+                        {appearance.abdomen.birthingSacEnabled
+                          ? '✓ Secondary Birthing Sac'
+                          : 'Secondary Birthing Sac'}
+                      </button>
+
+                      {appearance.abdomen.birthingSacEnabled && (
+                        <button
+                          type="button"
+                          data-testid="toggle-birthing-transfer"
+                          aria-pressed={appearance.abdomen.birthingTransferActive}
+                          onClick={() =>
+                            updateAbdomen({
+                              birthingTransferActive: !appearance.abdomen.birthingTransferActive,
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded text-xs font-semibold border transition-colors cursor-pointer ${
+                            appearance.abdomen.birthingTransferActive
+                              ? 'bg-[#132f2c] border-[#5eead4]/70 text-[#ccfbf1]'
+                              : 'bg-[#0b1712] border-[#203c2e] text-[#8bb59b] hover:text-[#e2f5ea]'
+                          }`}
+                        >
+                          {appearance.abdomen.birthingTransferActive
+                            ? '✓ Transfer Canal Flow'
+                            : 'Transfer Canal Flow'}
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1765,6 +1809,68 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                       />
                     </label>
                   </div>
+
+                  {appearance.abdomen.birthingSacEnabled && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-[#1b3327]">
+                      <label className="block">
+                        <div className="flex justify-between text-xs mb-1">
+                          <span className="font-semibold text-[#bae6fd]">
+                            Birthing Sac (Sac 2) Scale
+                          </span>
+                          <span
+                            className="font-mono-tabular text-[#67e8f9]"
+                            data-testid="editor-birthing-sac-scale-value"
+                          >
+                            {appearance.abdomen.birthingSacScale.toFixed(2)}x
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          data-testid="editor-birthing-sac-scale-slider"
+                          min={0.65}
+                          max={1.65}
+                          step={0.05}
+                          value={appearance.abdomen.birthingSacScale}
+                          onChange={(e) =>
+                            updateAbdomen({ birthingSacScale: parseFloat(e.target.value) })
+                          }
+                          className="w-full accent-[#22d3ee] cursor-pointer"
+                        />
+                      </label>
+
+                      <label className="block">
+                        <div className="flex justify-between text-xs mb-1">
+                          <span className="font-semibold text-[#bae6fd]">
+                            Sac 1 → Sac 2 Canal Spacing
+                          </span>
+                          <span
+                            className="font-mono-tabular text-[#67e8f9]"
+                            data-testid="editor-birthing-sac-offset-value"
+                          >
+                            {appearance.abdomen.birthingSacOffset >= 0 ? '+' : ''}
+                            {appearance.abdomen.birthingSacOffset.toFixed(2)}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          data-testid="editor-birthing-sac-offset-slider"
+                          min={-0.4}
+                          max={0.4}
+                          step={0.05}
+                          value={appearance.abdomen.birthingSacOffset}
+                          onChange={(e) =>
+                            updateAbdomen({ birthingSacOffset: parseFloat(e.target.value) })
+                          }
+                          className="w-full accent-[#22d3ee] cursor-pointer"
+                        />
+                        <div className="flex justify-between text-[10px] text-[#7ca68e] mt-0.5">
+                          <span>Tight</span>
+                          <span>Balanced</span>
+                          <span>Extended</span>
+                        </div>
+                      </label>
+                    </div>
+                  )}
                 </section>
               )}
 

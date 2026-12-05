@@ -180,6 +180,10 @@ test('model-sheet anatomical sub-configs validate choices and clamp morph target
       eggTexture: 'crystalline',
       rearScaleLength: 1.5,
       rearScaleSerration: 0.9,
+      birthingSacEnabled: false,
+      birthingSacScale: 2.4,
+      birthingSacOffset: -0.9,
+      birthingTransferActive: false,
     },
     tail: {
       segmentCount: 15,
@@ -225,6 +229,15 @@ test('model-sheet anatomical sub-configs validate choices and clamp morph target
   assert.equal(custom.abdomen.broodSacProximity, 0.5);
   assert.equal(custom.abdomen.broodContents, 'hatching');
   assert.equal(custom.abdomen.eggTexture, 'crystalline');
+  assert.equal(custom.abdomen.birthingSacEnabled, false);
+  assert.equal(custom.abdomen.birthingSacScale, 1.65);
+  assert.equal(custom.abdomen.birthingSacOffset, -0.4);
+  assert.equal(custom.abdomen.birthingTransferActive, false);
+  const defAbd = createDefaultAppearance().abdomen;
+  assert.equal(defAbd.birthingSacEnabled, true);
+  assert.equal(defAbd.birthingSacScale, 1.0);
+  assert.equal(defAbd.birthingSacOffset, 0.0);
+  assert.equal(defAbd.birthingTransferActive, true);
 
   assert.equal(custom.tail.segmentCount, 12);
   assert.equal(custom.tail.dramaticExtension, 0.95);
@@ -269,6 +282,61 @@ test('3D rig shows 1 leg pair at default torsoLength, 2 pairs when extended, and
     assert.equal(rigMax.legPairs.length, 3);
 
     rigMax.root.traverse((obj) => {
+      const geo = (obj as { geometry?: { computeBoundingSphere: () => void; boundingSphere?: { radius: number } | null } }).geometry;
+      if (geo) {
+        geo.computeBoundingSphere();
+        assert.ok(Number.isFinite(geo.boundingSphere?.radius ?? NaN));
+      }
+    });
+
+    // Validate Secondary Birthing Sac (Sac 2) + Transfer Canal when enabled & disabled
+    assert.ok(rigDefault.birthingSacGroup, 'birthingSacGroup should exist by default');
+    assert.equal(rigDefault.eggSocket.parent, rigDefault.birthingSacGroup);
+    rigDefault.animate({
+      time: 1.2,
+      dt: 0.016,
+      gaitPhase: 0.5,
+      tailPhase: 0.3,
+      speedRatio: 0.2,
+      slashTimer: 0,
+      slashDir: 1,
+      isBreathing: false,
+      hitFlash: 0,
+      eggLayProgress: 0.45,
+      sacTransferStage: 'transferring',
+      sacTransferProgress: 0.75,
+      sacTransferMode: 'drone',
+    });
+    rigDefault.animate({
+      time: 1.8,
+      dt: 0.016,
+      gaitPhase: 0.6,
+      tailPhase: 0.4,
+      speedRatio: 0.1,
+      slashTimer: 0,
+      slashDir: 1,
+      isBreathing: false,
+      hitFlash: 0,
+      eggLayProgress: 0.78,
+      sacTransferStage: 'birthing',
+      sacTransferProgress: 0.65,
+      sacTransferMode: 'standard',
+    });
+
+    const rigSingleSac = buildXenogorgon3DMesh(
+      {
+        ...base,
+        abdomen: {
+          ...base.abdomen,
+          birthingSacEnabled: false,
+        },
+      },
+      evo,
+      textures
+    );
+    assert.equal(rigSingleSac.birthingSacGroup, undefined);
+    assert.equal(rigSingleSac.eggSocket.parent, rigSingleSac.rearAbdomenPivot);
+    rigSingleSac.root.traverse((obj) => {
       const geo = (obj as { geometry?: { computeBoundingSphere: () => void; boundingSphere?: { radius: number } | null } }).geometry;
       if (geo) {
         geo.computeBoundingSphere();
