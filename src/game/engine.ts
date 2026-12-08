@@ -38,6 +38,7 @@ import {
   createSharedTextures,
   detectSoftwareWebGL,
   disposeObject3D,
+  Egg3DHandle,
   Enemy3DRig,
   FirstPersonRig,
   Nest3DHandle,
@@ -57,6 +58,7 @@ import {
   createCavernPBRMaterial,
   generateCavernChunk,
   getCavernBiomeAt,
+  getCavernCeilingHeightMeters,
   getCavernFloorHeight2D,
   getCavernFloorHeightMeters,
   resolveCavernWallPush,
@@ -87,7 +89,9 @@ import {
   canLayBroodEgg,
   CHUNK_SIZE,
   clamp,
+  clampThirdPersonZoom,
   computeRearAbdomenEggPosition,
+  computeThirdPersonCameraFrame,
   DRONE_EGG_HUNGER_COST,
   EGG_HUNGER_COST,
   EGG_LAY_DURATION,
@@ -112,10 +116,12 @@ import {
   pickBiomeWeather,
   resolveCircleObstaclePush,
   ROAR_COOLDOWN,
+  SAC_BIRTH_DURATION,
   SLASH_ARC_RAD,
   SLASH_COOLDOWN,
   stepSurvivalResources,
   THERMAL_HALF_ANGLE,
+  THIRD_PERSON_ZOOM_DEFAULT,
 } from './rules';
 import {
   AcidCrater,
@@ -240,6 +246,8 @@ export class GameEngine {
   private fpHolder = new THREE.Group();
   private playerCavernLight: THREE.PointLight;
   private viewMode: ViewMode = 'first';
+  private thirdPersonZoomTarget = THIRD_PERSON_ZOOM_DEFAULT;
+  private thirdPersonZoomCurrent = THIRD_PERSON_ZOOM_DEFAULT;
   private pointerLocked = false;
   private contextLost = false;
 
@@ -258,7 +266,18 @@ export class GameEngine {
   private echoBeacons = new Map<number, THREE.Mesh>();
   private echoBeaconGeo: THREE.RingGeometry;
   private enemyMeshes = new Map<number, Enemy3DRig>();
-  private eggMeshes = new Map<number, THREE.Group>();
+  private eggMeshes = new Map<number, Egg3DHandle>();
+  private hatchedEggBursts: Array<{
+    id: number;
+    x: number;
+    y: number;
+    altZ2D?: number;
+    layer: WorldLayer;
+    pulsePhase: number;
+    timer: number;
+    maxTimer: number;
+    handle: Egg3DHandle;
+  }> = [];
   private allyMeshes = new Map<number, { group: THREE.Group; matured: boolean; variant: string }>();
   private projectileMeshes = new Map<number, THREE.Mesh>();
   private decalMeshes = new Map<number, THREE.Mesh>();
@@ -582,6 +601,24 @@ export class GameEngine {
     this.viewMode = this.viewMode === 'first' ? 'third' : 'first';
     this.emitHud();
     return this.viewMode;
+  }
+
+  public getThirdPersonZoom(): number {
+    return this.thirdPersonZoomTarget;
+  }
+
+  public setThirdPersonZoom(zoom: number): number {
+    this.thirdPersonZoomTarget = clampThirdPersonZoom(zoom);
+    this.emitHud();
+    return this.thirdPersonZoomTarget;
+  }
+
+  public adjustThirdPersonZoom(delta: number): number {
+    return this.setThirdPersonZoom(this.thirdPersonZoomTarget + delta);
+  }
+
+  public resetThirdPersonZoom(): number {
+    return this.setThirdPersonZoom(THIRD_PERSON_ZOOM_DEFAULT);
   }
 
   public requestPointerLock(): void {
@@ -1109,11 +1146,17 @@ export class GameEngine {
     });
     this.enemyMeshes.clear();
 
-    this.eggMeshes.forEach((g) => {
-      this.scene.remove(g);
-      disposeObject3D(g);
+    this.eggMeshes.forEach((h) => {
+      this.scene.remove(h.root);
+      h.dispose();
     });
     this.eggMeshes.clear();
+
+    for (const burst of this.hatchedEggBursts) {
+      this.scene.remove(burst.handle.root);
+      burst.handle.dispose();
+    }
+    this.hatchedEggBursts = [];
 
     this.allyMeshes.forEach((a) => {
       this.scene.remove(a.group);
@@ -1522,6 +1565,24 @@ export class GameEngine {
       return;
     }
 
+    if (this.phase === 'playing' && this.viewMode === 'third') {
+      if (code === 'Equal' || code === 'NumpadAdd' || code === 'BracketRight') {
+        e.preventDefault();
+        this.adjustThirdPersonZoom(-0.22);
+        return;
+      }
+      if (code === 'Minus' || code === 'NumpadSubtract' || code === 'BracketLeft') {
+        e.preventDefault();
+        this.adjustThirdPersonZoom(0.22);
+        return;
+      }
+      if (code === 'Digit0' || code === 'Numpad0') {
+        e.preventDefault();
+        this.resetThirdPersonZoom();
+        return;
+      }
+    }
+
     if (code === 'Escape' && this.phase === 'playing' && this.nestBuildMode) {
       e.preventDefault();
       this.nestBuildMode = false;
@@ -1651,11 +1712,21 @@ export class GameEngine {
     this.contextLost = false;
   };
 
+  private onWheel = (e: WheelEvent) => {
+    if (this.phase !== 'playing' || this.modalFrozen || this.viewMode !== 'third') return;
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (Math.abs(e.deltaY) < 0.01) return;
+    e.preventDefault();
+    const step = Math.sign(e.deltaY) * clamp(Math.abs(e.deltaY) * 0.0022, 0.1, 0.38);
+    this.adjustThirdPersonZoom(step);
+  };
+
   private attachEvents(): void {
     const canvas = this.renderer.domElement;
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener('wheel', this.onWheel, { passive: false });
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
 
@@ -1675,6 +1746,7 @@ export class GameEngine {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
+    window.removeEventListener('wheel', this.onWheel);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
 
@@ -2416,29 +2488,34 @@ export class GameEngine {
       iy /= len;
     }
 
+    let isBracingForDrop = false;
     if (p.eggLayTimer > 0) {
       p.eggLayTimer = Math.max(0, p.eggLayTimer - dt);
       const layProgress = 1 - p.eggLayTimer / Math.max(0.01, p.eggLayDuration);
-      if (this.appearance.abdomen.birthingSacEnabled) {
+      const is15sDualSac =
+        this.appearance.abdomen.birthingSacEnabled && p.eggLayDuration >= SAC_BIRTH_DURATION - 0.1;
+      if (is15sDualSac) {
         p.sacTransferMode = p.eggLayMode ?? 'drone';
-        if (layProgress < 0.52) {
+        if (layProgress < 0.4) {
           p.sacTransferStage = 'transferring';
-          p.sacTransferProgress = clamp(layProgress / 0.52, 0, 1);
+          p.sacTransferProgress = clamp(layProgress / 0.4, 0, 1);
         } else {
           p.sacTransferStage = 'birthing';
-          p.sacTransferProgress = clamp((layProgress - 0.52) / 0.48, 0, 1);
+          p.sacTransferProgress = clamp((layProgress - 0.4) / 0.6, 0, 1);
+        }
+        isBracingForDrop = layProgress >= 0.78;
+        if (layProgress >= 0.94 && !p.eggLaySpawned) {
+          p.eggLaySpawned = true;
+          this.spawnEggFromRearAbdomen(p.eggLayMode ?? 'drone', true);
         }
       } else {
         p.sacTransferStage = 'idle';
         p.sacTransferProgress = 0;
         p.sacTransferMode = null;
-      }
-      if (layProgress >= 0.72 && !p.eggLaySpawned) {
-        p.eggLaySpawned = true;
-        if (this.appearance.abdomen.birthingSacEnabled) {
-          this.birthBroodFromBirthingSac(p.eggLayMode ?? 'drone');
-        } else {
-          this.spawnEggFromRearAbdomen(p.eggLayMode ?? 'drone');
+        isBracingForDrop = true;
+        if (layProgress >= 0.72 && !p.eggLaySpawned) {
+          p.eggLaySpawned = true;
+          this.spawnEggFromRearAbdomen(p.eggLayMode ?? 'drone', false);
         }
       }
       if (p.eggLayTimer <= 0) {
@@ -2449,7 +2526,7 @@ export class GameEngine {
       }
     }
 
-    p.isSprinting = isMoving && p.eggLayTimer <= 0 && (this.keysHeld.has('ShiftLeft') || this.keysHeld.has('ShiftRight'));
+    p.isSprinting = isMoving && !isBracingForDrop && (this.keysHeld.has('ShiftLeft') || this.keysHeld.has('ShiftRight'));
     const weatherMods =
       this.currentLayer === 'cavern'
         ? { moveSpeedMultiplier: 1, rainTintAlpha: 0, visibilityFogAlpha: 0, label: 'Clear' }
@@ -2458,7 +2535,7 @@ export class GameEngine {
     const glideMult = p.isGliding ? 1.28 : 1.0;
     const baseSpeed = (p.isBreathing ? 210 : 275) * matStats.moveSpeedMultiplier * sprintMult * glideMult;
     const netFactor = p.netSlowTimer > 0 ? 0.52 : 1.0;
-    const layBraceFactor = p.eggLayTimer > 0 ? 0.35 : 1.0;
+    const layBraceFactor = isBracingForDrop ? 0.35 : 1.0;
     const moveSpeed = baseSpeed * (p.inOverhang ? 1.0 : weatherMods.moveSpeedMultiplier) * netFactor * layBraceFactor;
 
     p.vx = lerp(p.vx, ix * moveSpeed, Math.min(1, dt * 14));
@@ -3282,17 +3359,27 @@ export class GameEngine {
       return;
     }
 
-    // Begin 1.2-second Sac 1 -> Sac 2 transfer & crouch-and-arch birthing/egg-laying animation
+    const dualSac = this.appearance.abdomen.birthingSacEnabled;
+    const cycleDuration = dualSac ? SAC_BIRTH_DURATION : EGG_LAY_DURATION;
+
+    // Begin 15-second Sac 1 -> Canal -> Sac 2 -> Live Newborn Egg cycle (or 1.2s single-sac drop)
     p.hunger = clamp(p.hunger - cost, 0, p.maxHunger);
-    p.eggCooldown = EGG_LAY_DURATION + 0.45;
-    p.eggLayDuration = EGG_LAY_DURATION;
-    p.eggLayTimer = EGG_LAY_DURATION;
+    p.eggCooldown = cycleDuration + 0.45;
+    p.eggLayDuration = cycleDuration;
+    p.eggLayTimer = cycleDuration;
     p.eggLayMode = mode;
     p.eggLaySpawned = false;
-    if (this.appearance.abdomen.birthingSacEnabled) {
+    if (dualSac) {
       p.sacTransferStage = 'transferring';
       p.sacTransferProgress = 0;
       p.sacTransferMode = mode;
+      this.spawnFloatingText(
+        p.x,
+        p.y,
+        mode === 'drone' ? 'Canal → Sac 2 (15s Drone)' : 'Canal → Sac 2 (15s)',
+        '#67e8f9',
+        1.0
+      );
     } else {
       p.sacTransferStage = 'idle';
       p.sacTransferProgress = 0;
@@ -3331,7 +3418,7 @@ export class GameEngine {
     };
   }
 
-  private spawnEggFromRearAbdomen(mode: 'standard' | 'drone'): void {
+  private spawnEggFromRearAbdomen(mode: 'standard' | 'drone', fromBirthingSac = false): void {
     const p = this.player;
     const broodStats = computeBroodStats(this.evolution);
     const { x: baseEx, y: baseEy } = this.getRearEggSocketWorld2D();
@@ -3356,31 +3443,42 @@ export class GameEngine {
         y: ey,
         radius: 13,
         age: 0,
-        hatchTime: broodStats.eggHatchTime,
+        hatchTime: fromBirthingSac ? Math.min(broodStats.eggHatchTime, 2.8) : broodStats.eggHatchTime,
         pulsePhase: Math.random() * Math.PI * 2,
         variant,
         layer: this.currentLayer,
         altZ2D: p.altZ2D,
+        fromBirthingSac,
       });
 
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 12; i++) {
         const a = Math.random() * Math.PI * 2;
-        const spd = 42 + Math.random() * 62;
+        const spd = 44 + Math.random() * 68;
         this.spawnParticle({
           x: ex,
           y: ey,
-          z: 6 + (p.altZ2D ? Math.max(0, p.altZ2D - this.getGroundHeight2D(ex, ey)) : 0),
+          z: 8 + (p.altZ2D ? Math.max(0, p.altZ2D - this.getGroundHeight2D(ex, ey)) : 0),
           vx: Math.cos(a) * spd,
           vy: Math.sin(a) * spd,
-          vz: 38,
-          size: 3.8,
+          vz: 42,
+          size: 4.0,
           color: variant === 'drone' ? '#cffafe' : '#67e8f9',
-          alpha: 0.92,
-          maxLife: 0.45,
-          gravity: 110,
+          alpha: 0.94,
+          maxLife: 0.48,
+          gravity: 105,
           kind: 'circle',
         });
       }
+    }
+
+    if (fromBirthingSac) {
+      this.spawnFloatingText(
+        baseEx,
+        baseEy,
+        mode === 'drone' ? 'Live Drone Egg Dropped!' : 'Live Newborn Egg Dropped!',
+        mode === 'drone' ? '#cffafe' : '#67e8f9',
+        0.95
+      );
     }
 
     this.recentEggLayTimer = 6.0;
@@ -3458,39 +3556,6 @@ export class GameEngine {
     }
   }
 
-  private birthBroodFromBirthingSac(mode: 'standard' | 'drone'): void {
-    const p = this.player;
-    const broodStats = computeBroodStats(this.evolution);
-    const { x: baseEx, y: baseEy } = this.getRearEggSocketWorld2D();
-    const rightX = -Math.sin(p.bodyAngle);
-    const rightY = Math.cos(p.bodyAngle);
-
-    const birthCount = mode === 'drone' && broodStats.doubleDroneEggs ? 2 : 1;
-    for (let k = 0; k < birthCount; k++) {
-      const spread = k === 0 ? 0 : 24;
-      const ex = baseEx + rightX * spread;
-      const ey = baseEy + rightY * spread;
-      const variant: Hatchling['variant'] =
-        mode === 'drone'
-          ? 'drone'
-          : broodStats.hasSpitters && Math.random() < 0.45
-            ? 'spitter'
-            : 'skirmisher';
-      const label =
-        variant === 'drone'
-          ? 'Flying Drone Born!'
-          : variant === 'spitter'
-            ? 'Spitter Born!'
-            : 'Brood Born!';
-      this.birthHatchlingFromSocket(ex, ey, variant, label, this.currentLayer, p.altZ2D);
-    }
-
-    this.recentEggLayTimer = 6.0;
-    this.audio.playEggLay();
-    this.audio.playHatch();
-    this.emitHud();
-  }
-
   private updateEggsAndHatchlings(dt: number): void {
     const broodStats = computeBroodStats(this.evolution);
     const n = this.nest;
@@ -3513,6 +3578,8 @@ export class GameEngine {
       // Transfer already-hatching nearby ground eggs directly into Secondary Birthing Sac (Sac 2) to give birth
       if (
         dualSacActive &&
+        !egg.fromBirthingSac &&
+        this.player.eggLayTimer <= 0 &&
         eggLayer === this.currentLayer &&
         egg.age / Math.max(0.01, egg.hatchTime) >= 0.35 &&
         Math.hypot(egg.x - this.player.x, egg.y - this.player.y) <= 85
@@ -3563,6 +3630,44 @@ export class GameEngine {
         this.eggs.splice(i, 1);
         this.hatchlingsHatched += 1;
         const variant: Hatchling['variant'] = egg.variant ?? 'skirmisher';
+
+        // Hand off existing 3D egg mesh into post-hatch shell-burst animation
+        const existingEggHandle = this.eggMeshes.get(egg.id);
+        if (existingEggHandle) {
+          this.eggMeshes.delete(egg.id);
+          this.hatchedEggBursts.push({
+            id: egg.id,
+            x: egg.x,
+            y: egg.y,
+            altZ2D: egg.altZ2D,
+            layer: eggLayer,
+            pulsePhase: egg.pulsePhase,
+            timer: 0.95,
+            maxTimer: 0.95,
+            handle: existingEggHandle,
+          });
+        }
+
+        // Hatching shell-crack & bioluminescent fluid splash particles
+        for (let sp = 0; sp < 14; sp++) {
+          const a = Math.random() * Math.PI * 2;
+          const spd = 46 + Math.random() * 82;
+          this.spawnParticle({
+            x: egg.x,
+            y: egg.y,
+            z: 10 + (egg.altZ2D ? Math.max(0, egg.altZ2D - this.getGroundHeight2D(egg.x, egg.y)) : 0),
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd,
+            vz: 48 + Math.random() * 32,
+            size: 3.8 + Math.random() * 1.8,
+            color: variant === 'drone' ? '#cffafe' : variant === 'spitter' ? '#bef264' : '#67e8f9',
+            alpha: 0.95,
+            maxLife: 0.54,
+            gravity: 115,
+            kind: 'circle',
+          });
+        }
+
         this.hatchlings.push({
           id: this.nextEntityId++,
           x: egg.x,
@@ -3603,6 +3708,16 @@ export class GameEngine {
           );
         }
         this.emitHud();
+      }
+    }
+
+    for (let b = this.hatchedEggBursts.length - 1; b >= 0; b--) {
+      const burst = this.hatchedEggBursts[b];
+      burst.timer -= dt;
+      if (burst.timer <= 0) {
+        this.scene.remove(burst.handle.root);
+        burst.handle.dispose();
+        this.hatchedEggBursts.splice(b, 1);
       }
     }
 
@@ -5949,7 +6064,14 @@ export class GameEngine {
       acidSpitCooldownRatio: 1 - clamp(p.acidSpitCooldown / ACID_SPIT_COOLDOWN, 0, 1),
       eggReady: p.eggLayTimer <= 0 && canLayBroodEgg(p.hunger, this.eggs.length, this.hatchlings.length, p.eggCooldown, Infinity, EGG_HUNGER_COST),
       droneEggReady: p.eggLayTimer <= 0 && canLayBroodEgg(p.hunger, this.eggs.length, this.hatchlings.length, p.eggCooldown, Infinity, DRONE_EGG_HUNGER_COST),
-      eggCooldownRatio: 1 - clamp(p.eggCooldown / (EGG_LAY_DURATION + 0.45), 0, 1),
+      eggCooldownRatio:
+        1 -
+        clamp(
+          p.eggCooldown /
+            ((this.appearance.abdomen.birthingSacEnabled ? SAC_BIRTH_DURATION : EGG_LAY_DURATION) + 0.45),
+          0,
+          1
+        ),
       isLayingEgg: p.eggLayTimer > 0,
       leapReady: matStats.leapUnlocked && p.leapCooldown <= 0,
       leapCooldownRatio: matStats.leapUnlocked ? 1 - clamp(p.leapCooldown / LEAP_COOLDOWN, 0, 1) : 0,
@@ -5991,6 +6113,7 @@ export class GameEngine {
       starving: p.hunger <= 0.1,
       muted: this.audio.isMuted(),
       viewMode: this.viewMode,
+      thirdPersonZoom: this.thirdPersonZoomTarget,
       pointerLocked: this.pointerLocked,
       layer: this.currentLayer,
       shelteredNest: Boolean(this.nest?.sheltered),
@@ -6023,6 +6146,8 @@ export class GameEngine {
           : this.sacBirthFlashTimer > 0
             ? this.sacBirthFlashMode
             : null,
+      sacTransferElapsedSec: p.eggLayTimer > 0 ? Math.max(0, p.eggLayDuration - p.eggLayTimer) : 0,
+      sacTransferDurationSec: p.eggLayTimer > 0 ? p.eggLayDuration : 0,
     });
   }
 
@@ -6236,31 +6361,53 @@ export class GameEngine {
       this.nestPreviewVisual.root.visible = false;
     }
 
-    // 4. Eggs & Allies (active layer)
+    // 4. Eggs, Hatching Shell Bursts & Allies (active layer)
     const seenEggs = new Set<number>();
     for (const egg of this.eggs) {
       if ((egg.layer ?? 'surface') !== this.currentLayer) continue;
       seenEggs.add(egg.id);
-      let g = this.eggMeshes.get(egg.id);
-      if (!g) {
-        g = buildEgg3D(egg.variant ?? 'skirmisher', this.textures);
-        this.scene.add(g);
-        this.eggMeshes.set(egg.id, g);
+      let handle = this.eggMeshes.get(egg.id);
+      if (!handle) {
+        handle = buildEgg3D(egg.variant ?? 'skirmisher', this.textures);
+        this.scene.add(handle.root);
+        this.eggMeshes.set(egg.id, handle);
       }
-      const pulse = 1 + Math.sin(this.time * 6 + egg.pulsePhase) * 0.08;
-      g.scale.set(pulse, 2 - pulse, pulse);
+      handle.animate({
+        time: this.time,
+        age: egg.age,
+        hatchProgress: clamp(egg.age / Math.max(0.01, egg.hatchTime), 0, 1),
+        pulsePhase: egg.pulsePhase,
+        isLiveNewborn: Boolean(egg.fromBirthingSac),
+      });
       const eggYm =
         egg.altZ2D !== undefined
           ? egg.altZ2D * WORLD_SCALE
           : this.raycastTerrainHeightMeters(egg.x * WORLD_SCALE, egg.y * WORLD_SCALE);
-      g.position.set(egg.x * WORLD_SCALE, eggYm, egg.y * WORLD_SCALE);
+      handle.root.position.set(egg.x * WORLD_SCALE, eggYm, egg.y * WORLD_SCALE);
     }
-    for (const [id, g] of this.eggMeshes.entries()) {
+    for (const [id, handle] of this.eggMeshes.entries()) {
       if (!seenEggs.has(id)) {
-        this.scene.remove(g);
-        disposeObject3D(g);
+        this.scene.remove(handle.root);
+        handle.dispose();
         this.eggMeshes.delete(id);
       }
+    }
+
+    for (const burst of this.hatchedEggBursts) {
+      burst.handle.root.visible = burst.layer === this.currentLayer;
+      if (!burst.handle.root.visible) continue;
+      burst.handle.animate({
+        time: this.time,
+        age: 1.0,
+        hatchProgress: 1.0,
+        burstProgress: clamp(1 - burst.timer / Math.max(0.01, burst.maxTimer), 0, 1),
+        pulsePhase: burst.pulsePhase,
+      });
+      const burstYm =
+        burst.altZ2D !== undefined
+          ? burst.altZ2D * WORLD_SCALE
+          : this.raycastTerrainHeightMeters(burst.x * WORLD_SCALE, burst.y * WORLD_SCALE);
+      burst.handle.root.position.set(burst.x * WORLD_SCALE, burstYm, burst.y * WORLD_SCALE);
     }
 
     const seenAllies = new Set<number>();
@@ -6889,7 +7036,14 @@ export class GameEngine {
       this.fpRig.root.visible = true;
 
       const crouchOffset = this.nest?.playerInside ? -0.35 : 0;
-      const eggBraceDip = eggLayProgress > 0 ? -Math.sin(eggLayProgress * Math.PI) * 0.28 : 0;
+      const is15sDualSac =
+        this.appearance.abdomen.birthingSacEnabled && p.eggLayDuration >= SAC_BIRTH_DURATION - 0.1;
+      const eggBraceDip =
+        eggLayProgress > 0 && (!is15sDualSac || eggLayProgress >= 0.78)
+          ? -Math.sin(
+              (is15sDualSac ? clamp((eggLayProgress - 0.78) / 0.22, 0, 1) : eggLayProgress) * Math.PI
+            ) * 0.28
+          : 0;
       const headBob = Math.sin(p.gaitPhase * 2) * 0.06 * speedRatio;
       const eyeY = pGroundM + pElevM + 1.48 + crouchOffset + eggBraceDip + headBob + sy;
 
@@ -6913,17 +7067,49 @@ export class GameEngine {
         sacTransferStage: activeTransferStage,
       });
     } else {
-      // Third-Person Predator View (inspect Xenogorgon + Abdomen/Torso customizations & Evolution morphs!)
+      // Third-Person Predator View (zoomable in/out to inspect full body, extended torso/tail & Evolution morphs!)
       this.thirdPersonRig.root.visible = true;
       this.fpRig.root.visible = false;
 
-      const dist = this.nest?.playerInside ? 4.4 : 6.0;
-      const camY = pGroundM + pElevM + 2.9 - Math.sin(p.pitch) * 2.4 + sy;
-      const camX = pxM - Math.cos(p.angle) * dist + sx;
-      const camZ = pzM - Math.sin(p.angle) * dist;
+      this.thirdPersonZoomCurrent = THREE.MathUtils.damp(
+        this.thirdPersonZoomCurrent,
+        this.thirdPersonZoomTarget,
+        10,
+        this.lastRenderDt
+      );
+      const matStats = computeMatriarchStats(this.evolution, this.appearance);
+      const frame = computeThirdPersonCameraFrame({
+        zoom: this.thirdPersonZoomCurrent,
+        inNest: Boolean(this.nest?.playerInside),
+        creatureScale: matStats.scaleMultiplier,
+        torsoLength: this.appearance.torsoLength,
+        abdomenLength: this.appearance.abdomen.abdomenLength,
+        tailExtension: this.appearance.tail.dramaticExtension,
+        pitch: p.pitch,
+      });
+
+      const camX = pxM - Math.cos(p.angle) * frame.dist + sx;
+      const camZ = pzM - Math.sin(p.angle) * frame.dist;
       const terrainUnderCam = this.getGroundHeightMeters(camX / WORLD_SCALE, camZ / WORLD_SCALE);
-      this.camera.position.set(camX, Math.max(terrainUnderCam + 0.75, camY), camZ);
-      this.camera.lookAt(pxM + Math.cos(p.angle) * 1.6, pGroundM + pElevM + 1.15, pzM + Math.sin(p.angle) * 1.6);
+      let finalCamY = Math.max(
+        terrainUnderCam + 0.75,
+        pGroundM + pElevM + frame.heightOffset - frame.pitchArc + sy
+      );
+      if (this.currentLayer === 'cavern') {
+        const ceilM = getCavernCeilingHeightMeters(
+          camX / WORLD_SCALE,
+          camZ / WORLD_SCALE,
+          this.seed,
+          this.caveEntrances
+        );
+        finalCamY = Math.min(finalCamY, Math.max(terrainUnderCam + 0.75, ceilM - 0.85));
+      }
+      this.camera.position.set(camX, finalCamY, camZ);
+      this.camera.lookAt(
+        pxM + Math.cos(p.angle) * frame.lookForward,
+        pGroundM + pElevM + 1.05,
+        pzM + Math.sin(p.angle) * frame.lookForward
+      );
     }
   }
 

@@ -267,7 +267,7 @@ test('3D rig shows 1 leg pair at default torsoLength, 2 pairs when extended, and
   };
 
   try {
-    const { buildXenogorgon3DMesh, createSharedTextures } = await import('./models3d');
+    const { buildEgg3D, buildXenogorgon3DMesh, createSharedTextures } = await import('./models3d');
     const textures = createSharedTextures(1);
     const evo = createInitialEvolutionState();
     const base = createDefaultAppearance();
@@ -321,6 +321,86 @@ test('3D rig shows 1 leg pair at default torsoLength, 2 pairs when extended, and
       sacTransferStage: 'birthing',
       sacTransferProgress: 0.65,
       sacTransferMode: 'standard',
+    });
+
+    // Validate dedicated 15-second 'birth' preview animation (canal -> Sac 2 -> live newborn egg emergence)
+    const newbornObj = rigDefault.eggSocket.getObjectByName('emergingNewborn');
+    assert.ok(newbornObj, 'emergingNewborn child should exist under eggSocket');
+
+    rigDefault.animate({
+      time: 2.0, // 2/15s -> canal transfer
+      dt: 0.016,
+      gaitPhase: 0.1,
+      tailPhase: 0.1,
+      speedRatio: 0,
+      slashTimer: 0,
+      slashDir: 1,
+      isBreathing: false,
+      hitFlash: 0,
+      previewAnim: 'birth',
+    });
+    assert.equal(newbornObj.visible, false, 'newborn stays hidden during 0-6s canal transfer');
+
+    rigDefault.animate({
+      time: 9.0, // 9/15s -> Sac 2 gestation
+      dt: 0.016,
+      gaitPhase: 0.2,
+      tailPhase: 0.2,
+      speedRatio: 0,
+      slashTimer: 0,
+      slashDir: 1,
+      isBreathing: false,
+      hitFlash: 0,
+      previewAnim: 'birth',
+    });
+    assert.equal(newbornObj.visible, false, 'newborn stays inside Sac 2 during 6-12s gestation');
+
+    rigDefault.animate({
+      time: 13.0, // 13/15s = 0.867 -> crowning live newborn egg
+      dt: 0.016,
+      gaitPhase: 0.3,
+      tailPhase: 0.2,
+      speedRatio: 0,
+      slashTimer: 0,
+      slashDir: 1,
+      isBreathing: false,
+      hitFlash: 0,
+      previewAnim: 'birth',
+    });
+    assert.equal(newbornObj.visible, true, 'live newborn egg becomes visible while crowning at 12-15s');
+
+    // Validate articulated 3D dropped egg hatching & shell-burst animation
+    const eggHandle = buildEgg3D('drone', textures);
+    const petal0 = eggHandle.root.getObjectByName('eggShellPetal0');
+    const embryoObj = eggHandle.root.getObjectByName('eggEmbryo');
+    assert.ok(petal0 && embryoObj, 'buildEgg3D should expose articulated shell petals and inner embryo');
+
+    eggHandle.animate({ time: 0.2, age: 0.2, hatchProgress: 0.15, pulsePhase: 0, isLiveNewborn: true });
+    assert.ok(Math.abs(petal0.rotation.z) < 1e-6, 'egg petals stay closed early in incubation');
+    assert.equal(embryoObj.visible, true);
+
+    eggHandle.animate({ time: 2.5, age: 2.5, hatchProgress: 0.9, pulsePhase: 0, isLiveNewborn: true });
+    assert.ok(petal0.rotation.z < -0.2, 'egg petals pry outward as hatching approaches');
+    assert.equal(embryoObj.visible, true);
+
+    eggHandle.animate({ time: 3.1, age: 3.1, hatchProgress: 1.0, burstProgress: 0.6, pulsePhase: 0 });
+    assert.ok(petal0.rotation.z < -1.0, 'egg petals burst wide open after hatching');
+    assert.equal(embryoObj.visible, false);
+
+    eggHandle.root.traverse((obj) => {
+      const geo = (obj as { geometry?: { computeBoundingSphere: () => void; boundingSphere?: { radius: number } | null } }).geometry;
+      if (geo) {
+        geo.computeBoundingSphere();
+        assert.ok(Number.isFinite(geo.boundingSphere?.radius ?? NaN));
+      }
+    });
+
+    rigDefault.root.traverse((obj) => {
+      const geo = (obj as { geometry?: { computeBoundingSphere: () => void; boundingSphere?: { radius: number } | null } }).geometry;
+      if (geo) {
+        geo.computeBoundingSphere();
+        assert.ok(Number.isFinite(geo.boundingSphere?.radius ?? NaN));
+      }
     });
 
     const rigSingleSac = buildXenogorgon3DMesh(

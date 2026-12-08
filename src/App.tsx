@@ -18,7 +18,7 @@ import {
   EvolutionState,
   EvolutionUpgradeId,
 } from './game/evolution';
-import { NEST_MAX_FOOD } from './game/rules';
+import { NEST_MAX_FOOD, THIRD_PERSON_ZOOM_DEFAULT } from './game/rules';
 import { AcousticCue, EvolvedForm, GamePhase, HudSnapshot, ProjectedFloatText, RunSummary } from './game/types';
 
 const INITIAL_EVOLUTION = createInitialEvolutionState();
@@ -80,6 +80,7 @@ const INITIAL_HUD: HudSnapshot = {
   starving: false,
   muted: false,
   viewMode: 'first',
+  thirdPersonZoom: THIRD_PERSON_ZOOM_DEFAULT,
   pointerLocked: false,
   layer: 'surface',
   shelteredNest: false,
@@ -97,6 +98,8 @@ const INITIAL_HUD: HudSnapshot = {
   sacTransferStage: 'idle',
   sacTransferProgress: 0,
   sacTransferMode: null,
+  sacTransferElapsedSec: 0,
+  sacTransferDurationSec: 0,
 };
 
 export default function App() {
@@ -323,6 +326,14 @@ export default function App() {
     engineRef.current?.toggleViewMode();
   }, []);
 
+  const handleZoomThirdPerson = useCallback((delta: number) => {
+    engineRef.current?.adjustThirdPersonZoom(delta);
+  }, []);
+
+  const handleResetThirdPersonZoom = useCallback(() => {
+    engineRef.current?.resetThirdPersonZoom();
+  }, []);
+
   const handleEnterTunnel = useCallback(() => {
     engineRef.current?.enterNearbyCaveTunnel();
   }, []);
@@ -360,6 +371,8 @@ export default function App() {
           onOpenBestiary={handleOpenBestiary}
           onOpenEvolution={() => handleOpenEvolution('upgrades')}
           onToggleViewMode={handleToggleViewMode}
+          onZoomThirdPerson={handleZoomThirdPerson}
+          onResetThirdPersonZoom={handleResetThirdPersonZoom}
           onAcidSpit={handleAcidSpit}
           onLayBroodEgg={handleLayBroodEgg}
           onLayDroneEgg={handleLayDroneEgg}

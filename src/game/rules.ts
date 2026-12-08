@@ -320,6 +320,40 @@ export function resolveCircleObstaclePush(
 }
 
 export const EGG_LAY_DURATION = 1.2;
+export const SAC_BIRTH_DURATION = 15.0;
+
+export const THIRD_PERSON_ZOOM_MIN = 0.45;
+export const THIRD_PERSON_ZOOM_DEFAULT = 1.25;
+export const THIRD_PERSON_ZOOM_MAX = 2.8;
+
+export function clampThirdPersonZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return THIRD_PERSON_ZOOM_DEFAULT;
+  return clamp(zoom, THIRD_PERSON_ZOOM_MIN, THIRD_PERSON_ZOOM_MAX);
+}
+
+export function computeThirdPersonCameraFrame(params: {
+  zoom: number;
+  inNest: boolean;
+  creatureScale: number;
+  torsoLength: number;
+  abdomenLength: number;
+  tailExtension: number;
+  pitch: number;
+}): { dist: number; heightOffset: number; pitchArc: number; lookForward: number } {
+  const z = clampThirdPersonZoom(params.zoom);
+  const bodyReach =
+    0.84 +
+    0.16 * Math.max(0.7, params.creatureScale) +
+    Math.max(0, params.torsoLength - 1) * 0.26 +
+    Math.max(0, params.abdomenLength - 1) * 0.14 +
+    Math.max(0, params.tailExtension) * 0.2;
+  const baseDist = (params.inNest ? 4.8 : 6.0) * bodyReach;
+  const dist = baseDist * z;
+  const heightOffset = 1.32 + dist * 0.28;
+  const pitchArc = Math.sin(params.pitch) * (1.8 + dist * 0.3);
+  const lookForward = lerp(0.85, -0.45, clamp((z - 0.55) / 1.15, 0, 1));
+  return { dist, heightOffset, pitchArc, lookForward };
+}
 
 export function canLayBroodEgg(
   hunger: number,

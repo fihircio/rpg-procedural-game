@@ -72,6 +72,7 @@ const PREVIEW_ANIMS: { id: PreviewAnimationMode; label: string }[] = [
   { id: 'maw_bloom', label: 'Maw Bloom' },
   { id: 'tail_slam', label: 'Tail Slam' },
   { id: 'egg_lay', label: 'Egg Lay' },
+  { id: 'birth', label: 'Giving Birth' },
 ];
 
 const MAW_STATES: { id: MawState; label: string; amount: number }[] = [
@@ -158,6 +159,7 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
   const previewAnimRef = useRef<PreviewAnimationMode>(previewAnim);
   const showRigGuidesRef = useRef<boolean>(showRigGuides);
   const camZoomRef = useRef<number>(camZoom);
+  const birthPhaseRef = useRef<HTMLSpanElement | null>(null);
 
   previewAnimRef.current = previewAnim;
   showRigGuidesRef.current = showRigGuides;
@@ -300,6 +302,18 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
           previewAnim: previewAnimRef.current,
           showRigGuides: showRigGuidesRef.current,
         });
+        if (previewAnimRef.current === 'birth' && birthPhaseRef.current) {
+          const sec = elapsed % 15.0;
+          const stageLabel =
+            sec < 6.0
+              ? 'Canal Transfer (Sac 1 → Sac 2)'
+              : sec < 12.0
+                ? 'Birthing Sac 2 · Gestation'
+                : sec < 14.1
+                  ? 'Crowning Live Newborn Egg'
+                  : 'Egg Dropped & Hatching';
+          birthPhaseRef.current.textContent = `${sec.toFixed(1)}s / 15.0s · ${stageLabel}`;
+        }
       }
       renderer.render(scene, camera);
 
@@ -526,6 +540,16 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                   </button>
                 ))}
               </div>
+              {previewAnim === 'birth' && (
+                <div className="text-[10px] leading-snug text-[#7fe3ff] bg-[#0d2229] border border-[#1f4d5c] rounded px-2 py-1 flex flex-col gap-0.5">
+                  <span ref={birthPhaseRef} className="font-mono-tabular font-semibold text-[#bae6fd]">
+                    0.0s / 15.0s &middot; Canal Transfer (Sac 1 &rarr; Sac 2)
+                  </span>
+                  <span className="text-[#7ca68e]">
+                    0&ndash;6s Canal &rarr; 6&ndash;12s Birth Sac &rarr; 12&ndash;15s Newborn Egg &amp; Hatch
+                  </span>
+                </div>
+              )}
               <label className="flex items-center justify-between gap-2 text-[11px] text-[#7ca68e] pt-1">
                 <span>Camera Zoom</span>
                 <input

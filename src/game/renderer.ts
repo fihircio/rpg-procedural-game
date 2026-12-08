@@ -1324,8 +1324,13 @@ function drawPickup(ctx: CanvasRenderingContext2D, pk: PickupItem, time: number)
 
 function drawBroodEgg(ctx: CanvasRenderingContext2D, egg: BroodEgg, time: number): void {
   const progress = Math.min(1, egg.age / egg.hatchTime);
-  const wobble = progress > 0.7 ? Math.sin(time * 28) * 0.14 : Math.sin(time * 4 + egg.pulsePhase) * 0.04;
-  const pulse = 1 + Math.sin(time * 5 + egg.pulsePhase) * 0.05;
+  const dropSquash =
+    egg.age < 0.42 ? Math.exp((-egg.age / 0.42) * 5.5) * Math.sin((egg.age / 0.42) * Math.PI * 2.5) * 0.22 : 0;
+  const wobble =
+    progress > 0.55
+      ? Math.sin(time * (14 + progress * 22) + egg.pulsePhase) * (0.06 + (progress - 0.55) * 0.35)
+      : Math.sin(time * 4 + egg.pulsePhase) * 0.04;
+  const pulse = 1 + Math.sin(time * (5 + progress * 8) + egg.pulsePhase) * (0.05 + progress * 0.05);
   const isDrone = egg.variant === 'drone';
   const isSpitter = egg.variant === 'spitter';
 
@@ -1345,9 +1350,9 @@ function drawBroodEgg(ctx: CanvasRenderingContext2D, egg: BroodEgg, time: number
   ctx.arc(0, 2, egg.radius + 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
   ctx.stroke();
 
-  // Egg shell
+  // Egg shell with landing bounce & pre-hatch wobble
   ctx.rotate(wobble);
-  ctx.scale(pulse, 2 - pulse);
+  ctx.scale(pulse + dropSquash * 0.6, 2 - pulse - dropSquash);
   ctx.fillStyle = isDrone ? '#273a42' : isSpitter ? '#1e3a28' : '#1e3a4c';
   ctx.strokeStyle = '#071117';
   ctx.lineWidth = 2.2;
@@ -1355,6 +1360,27 @@ function drawBroodEgg(ctx: CanvasRenderingContext2D, egg: BroodEgg, time: number
   ctx.ellipse(0, 0, egg.radius * 0.85, egg.radius * 1.12, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
+
+  // Glowing inner core + cracking fissures when approaching hatch
+  if (progress > 0.5) {
+    const crackAlpha = Math.min(0.95, (progress - 0.5) * 1.9);
+    ctx.strokeStyle = isDrone
+      ? `rgba(207, 250, 254, ${crackAlpha})`
+      : isSpitter
+        ? `rgba(190, 242, 100, ${crackAlpha})`
+        : `rgba(103, 232, 249, ${crackAlpha})`;
+    ctx.lineWidth = 1.6 + crackAlpha * 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -egg.radius * 0.95);
+    ctx.lineTo(-4, -3);
+    ctx.lineTo(3, 4);
+    ctx.lineTo(-2, egg.radius * 0.8);
+    ctx.moveTo(-4, -3);
+    ctx.lineTo(-8, 2);
+    ctx.moveTo(3, 4);
+    ctx.lineTo(8, -1);
+    ctx.stroke();
+  }
 
   // Glowing veins / acoustic crest lines
   ctx.strokeStyle = isDrone

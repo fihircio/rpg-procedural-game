@@ -18,10 +18,16 @@ import {
   DRONE_EGG_HUNGER_COST,
   EGG_HUNGER_COST,
   EGG_LAY_DURATION,
+  SAC_BIRTH_DURATION,
   ENEMY_LEASH_SECONDS,
   MAX_BROOD_TOTAL,
   evaluateNestSite,
   computeRearAbdomenEggPosition,
+  THIRD_PERSON_ZOOM_MIN,
+  THIRD_PERSON_ZOOM_DEFAULT,
+  THIRD_PERSON_ZOOM_MAX,
+  clampThirdPersonZoom,
+  computeThirdPersonCameraFrame,
 } from './rules';
 import { WorldProp } from './types';
 
@@ -188,6 +194,7 @@ test('3D terrain heightmap is flat at spawn clearing, deterministic, and support
 
 test('rear-abdomen egg laying spawns strictly behind character and respects torsoLength/posture/scale', () => {
   assert.equal(EGG_LAY_DURATION, 1.2);
+  assert.equal(SAC_BIRTH_DURATION, 15.0);
 
   for (const angle of [0, Math.PI * 0.25, Math.PI * 0.75, -Math.PI * 0.6, Math.PI]) {
     const pos = computeRearAbdomenEggPosition(120, -80, angle, 1.0, 0.0, 1.0);
@@ -284,5 +291,54 @@ test('high-altitude nesting grants High Vantage bonus and sky weather labels ref
   assert.equal(getSkyWeatherLabel('dense_fog', 0.6, false, false), 'Cloud Mist');
   assert.equal(getSkyWeatherLabel('acid_rain', 0.9, true, true), 'Sheltered Overhang');
 });
+
+test('3rd-person zoom clamps cleanly and pulls camera back smoothly for full-body framing', () => {
+  assert.equal(clampThirdPersonZoom(NaN), THIRD_PERSON_ZOOM_DEFAULT);
+  assert.equal(clampThirdPersonZoom(0.1), THIRD_PERSON_ZOOM_MIN);
+  assert.equal(clampThirdPersonZoom(9.0), THIRD_PERSON_ZOOM_MAX);
+
+  const zoomedIn = computeThirdPersonCameraFrame({
+    zoom: THIRD_PERSON_ZOOM_MIN,
+    inNest: false,
+    creatureScale: 1.0,
+    torsoLength: 1.0,
+    abdomenLength: 1.0,
+    tailExtension: 0.2,
+    pitch: 0,
+  });
+  const zoomedOut = computeThirdPersonCameraFrame({
+    zoom: THIRD_PERSON_ZOOM_MAX,
+    inNest: false,
+    creatureScale: 1.0,
+    torsoLength: 1.0,
+    abdomenLength: 1.0,
+    tailExtension: 0.2,
+    pitch: 0,
+  });
+  assert.ok(zoomedOut.dist > zoomedIn.dist * 4, 'zooming out pulls camera far back for full-body view');
+  assert.ok(zoomedOut.heightOffset > zoomedIn.heightOffset, 'zooming out raises camera vantage cleanly');
+  assert.ok(zoomedOut.lookForward < zoomedIn.lookForward, 'zooming out centers full body from head to tail');
+
+  const elongated = computeThirdPersonCameraFrame({
+    zoom: THIRD_PERSON_ZOOM_DEFAULT,
+    inNest: false,
+    creatureScale: 1.4,
+    torsoLength: 1.55,
+    abdomenLength: 2.0,
+    tailExtension: 1.0,
+    pitch: 0,
+  });
+  const baseline = computeThirdPersonCameraFrame({
+    zoom: THIRD_PERSON_ZOOM_DEFAULT,
+    inNest: false,
+    creatureScale: 1.0,
+    torsoLength: 1.0,
+    abdomenLength: 1.0,
+    tailExtension: 0.0,
+    pitch: 0,
+  });
+  assert.ok(elongated.dist > baseline.dist, 'larger and longer Xenogorgon builds frame slightly wider automatically');
+});
+
 
 

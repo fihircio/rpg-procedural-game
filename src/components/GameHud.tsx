@@ -6,6 +6,9 @@ import {
   EGG_HUNGER_COST,
   getNestSuitabilityName,
   NEST_REINFORCE_WOOD_COST,
+  THIRD_PERSON_ZOOM_DEFAULT,
+  THIRD_PERSON_ZOOM_MAX,
+  THIRD_PERSON_ZOOM_MIN,
 } from '../game/rules';
 import { AcousticCue, HudSnapshot, ProjectedFloatText } from '../game/types';
 
@@ -21,6 +24,8 @@ interface GameHudProps {
   onOpenBestiary: () => void;
   onOpenEvolution: () => void;
   onToggleViewMode: () => void;
+  onZoomThirdPerson: (delta: number) => void;
+  onResetThirdPersonZoom: () => void;
   onAcidSpit: () => void;
   onLayBroodEgg: () => void;
   onLayDroneEgg: () => void;
@@ -44,6 +49,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   onOpenBestiary,
   onOpenEvolution,
   onToggleViewMode,
+  onZoomThirdPerson,
+  onResetThirdPersonZoom,
   onAcidSpit,
   onLayBroodEgg,
   onLayDroneEgg,
@@ -410,16 +417,22 @@ export const GameHud: React.FC<GameHudProps> = ({
               data-testid="hud-sac-transfer"
               className="rounded-lg bg-[#091c22]/94 border border-[#22d3ee]/55 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
             >
-              <div className="flex items-center justify-between text-xs mb-1">
+              <div className="flex items-center justify-between text-xs mb-1 gap-2">
                 <span className="font-semibold text-[#67e8f9]">
                   {hud.sacTransferStage === 'transferring'
-                    ? 'Sac 1 → Sac 2 Transfer'
-                    : hud.sacTransferMode === 'drone'
-                      ? 'Sac 2 · Birthing Drone'
-                      : 'Sac 2 · Birthing Brood'}
+                    ? 'Canal → Birth Sac 2'
+                    : hud.sacTransferProgress >= 0.65
+                      ? hud.sacTransferMode === 'drone'
+                        ? 'Dropping Live Drone Egg'
+                        : 'Dropping Newborn Egg'
+                      : hud.sacTransferMode === 'drone'
+                        ? 'Sac 2 · Drone Gestation'
+                        : 'Sac 2 · Egg Gestation'}
                 </span>
                 <span className="font-mono-tabular text-[#bae6fd]">
-                  {Math.round(hud.sacTransferProgress * 100)}%
+                  {hud.sacTransferDurationSec > 0
+                    ? `${hud.sacTransferElapsedSec.toFixed(1)}s / ${Math.round(hud.sacTransferDurationSec)}s`
+                    : `${Math.round(hud.sacTransferProgress * 100)}%`}
                 </span>
               </div>
               <div className="relative h-1.5 w-full rounded-sm bg-[#10262d] overflow-hidden border border-[#1d4854]">
@@ -427,7 +440,16 @@ export const GameHud: React.FC<GameHudProps> = ({
                   className={`absolute inset-y-0 left-0 ${
                     hud.sacTransferStage === 'birthing' ? 'bg-[#5eead4]' : 'bg-[#38bdf8]'
                   }`}
-                  style={{ width: `${Math.max(8, Math.round(hud.sacTransferProgress * 100))}%` }}
+                  style={{
+                    width: `${Math.max(
+                      8,
+                      Math.round(
+                        (hud.sacTransferDurationSec > 0
+                          ? hud.sacTransferElapsedSec / hud.sacTransferDurationSec
+                          : hud.sacTransferProgress) * 100
+                      )
+                    )}%`,
+                  }}
                 />
               </div>
             </div>
@@ -519,12 +541,61 @@ export const GameHud: React.FC<GameHudProps> = ({
                 Bestiary {hud.bestiaryCount}/{hud.bestiaryTotal}
               </span>
             </div>
-            <div className="mt-2 flex justify-end gap-2 pointer-events-auto">
+            <div className="mt-2 flex flex-wrap justify-end items-center gap-2 pointer-events-auto">
+              {hud.viewMode === 'third' && (
+                <div
+                  className="inline-flex items-center rounded-md bg-[#0b1b22] border border-[#38bdf8]/35 overflow-hidden"
+                  title="3rd-Person Zoom: Mouse Scroll, [ / ] or - / + (0 to reset)"
+                >
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-testid="hud-zoom-out-btn"
+                    aria-label="Zoom out 3rd-person camera"
+                    disabled={hud.thirdPersonZoom >= THIRD_PERSON_ZOOM_MAX - 0.01}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onZoomThirdPerson(0.28);
+                    }}
+                    className="px-2 py-1 text-xs font-bold text-[#7dd3fc] hover:bg-[#163440] disabled:opacity-40 transition-colors cursor-pointer"
+                  >
+                    &minus;
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-testid="hud-zoom-reset-btn"
+                    title={`Reset zoom to ${Math.round(THIRD_PERSON_ZOOM_DEFAULT * 100)}% [0]`}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onResetThirdPersonZoom();
+                    }}
+                    className="px-2 py-1 text-[11px] font-mono-tabular font-semibold text-[#bae6fd] hover:bg-[#163440] border-x border-[#38bdf8]/25 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {hud.thirdPersonZoom.toFixed(1)}x
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-testid="hud-zoom-in-btn"
+                    aria-label="Zoom in 3rd-person camera"
+                    disabled={hud.thirdPersonZoom <= THIRD_PERSON_ZOOM_MIN + 0.01}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onZoomThirdPerson(-0.28);
+                    }}
+                    className="px-2 py-1 text-xs font-bold text-[#7dd3fc] hover:bg-[#163440] disabled:opacity-40 transition-colors cursor-pointer"
+                  >
+                    +
+                  </button>
+                </div>
+              )}
+
               <button
                 type="button"
                 tabIndex={-1}
                 data-testid="hud-view-toggle-btn"
-                title="Toggle 1st / 3rd Person Camera [V]"
+                title="Toggle 1st / 3rd Person Camera [V] · Scroll or - / + to Zoom"
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onToggleViewMode();
@@ -768,9 +839,11 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div className="text-[11px] font-mono-tabular text-[#7dd3fc]">
               {hud.isLayingEgg
                 ? hud.sacTransferStage === 'birthing'
-                  ? 'E · Sac 2 Birth...'
+                  ? hud.sacTransferProgress >= 0.65
+                    ? 'E · Dropping Egg...'
+                    : 'E · Sac 2 (15s)...'
                   : hud.birthingSacEnabled
-                    ? 'E · Sac 1→2...'
+                    ? 'E · Canal (15s)...'
                     : 'E · Laying...'
                 : `E · -${EGG_HUNGER_COST} Food`}
             </div>
@@ -798,9 +871,11 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div className="text-[11px] font-mono-tabular text-[#5eead4]">
               {hud.isLayingEgg
                 ? hud.sacTransferStage === 'birthing'
-                  ? 'F · Sac 2 Birth...'
+                  ? hud.sacTransferProgress >= 0.65
+                    ? 'F · Dropping Egg...'
+                    : 'F · Sac 2 (15s)...'
                   : hud.birthingSacEnabled
-                    ? 'F · Sac 1→2...'
+                    ? 'F · Canal (15s)...'
                     : 'F · Laying...'
                 : `F · -${DRONE_EGG_HUNGER_COST} Food`}
             </div>

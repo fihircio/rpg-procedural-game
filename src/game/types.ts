@@ -294,6 +294,7 @@ export interface BroodEgg {
   variant?: 'skirmisher' | 'spitter' | 'drone';
   layer?: WorldLayer;
   altZ2D?: number;
+  fromBirthingSac?: boolean;
 }
 
 export interface Hatchling {
@@ -553,6 +554,7 @@ export interface HudSnapshot {
   starving: boolean;
   muted: boolean;
   viewMode: ViewMode;
+  thirdPersonZoom: number;
   pointerLocked: boolean;
   isLayingEgg: boolean;
   unlimitedBrood: boolean;
@@ -574,6 +576,8 @@ export interface HudSnapshot {
   sacTransferStage: 'idle' | 'transferring' | 'birthing';
   sacTransferProgress: number;
   sacTransferMode: 'standard' | 'drone' | null;
+  sacTransferElapsedSec: number;
+  sacTransferDurationSec: number;
 }
 
 export interface RunSummary {

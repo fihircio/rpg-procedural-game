@@ -504,7 +504,7 @@ export function disposeObject3D(obj: THREE.Object3D): void {
   materials.forEach((m) => m.dispose());
 }
 
-export type PreviewAnimationMode = 'idle' | 'walk' | 'maw_bloom' | 'tail_slam' | 'egg_lay';
+export type PreviewAnimationMode = 'idle' | 'walk' | 'maw_bloom' | 'tail_slam' | 'egg_lay' | 'birth';
 
 export interface XenogorgonAnimateOpts {
   time: number;
@@ -2013,6 +2013,120 @@ export function buildXenogorgon3DMesh(
   ovipositorRim.rotation.y = Math.PI * 0.5;
   eggSocket.add(ovipositorRim);
 
+  // Translucent birthing membrane ring & articulated newborn brood/drone that crowns and emerges during Giving Birth animation
+  const birthVeilRing = new THREE.Mesh(
+    applyCavityAO(
+      new THREE.TorusGeometry(0.125 * abdomenBulk, 0.022, 6, 14),
+      (_x, y) => 0.65 + 0.35 * Math.max(0, 1 - Math.abs(y) * 2.5)
+    ),
+    birthingSacMat ?? sacMat
+  );
+  birthVeilRing.rotation.x = Math.PI * 0.36;
+  birthVeilRing.rotation.y = Math.PI * 0.5;
+  birthVeilRing.visible = false;
+  eggSocket.add(birthVeilRing);
+
+  const emergingNewbornGroup = new THREE.Group();
+  emergingNewbornGroup.name = 'emergingNewborn';
+  emergingNewbornGroup.visible = false;
+  eggSocket.add(emergingNewbornGroup);
+
+  // Translucent veined Live Newborn Egg capsule cradling the curled newborn inside during crowning & drop
+  const emergingEggMat = new THREE.MeshStandardMaterial({
+    color: abdCfg.eggColor,
+    emissive: abdCfg.eggColor,
+    emissiveIntensity: 0.65,
+    roughness: 0.34,
+    metalness: 0.04,
+    transparent: true,
+    opacity: 0.48,
+    depthWrite: false,
+    vertexColors: true,
+  });
+  const emergingEggShell = new THREE.Mesh(
+    applyCavityAO(
+      new THREE.SphereGeometry(0.115 * abdomenBulk, 12, 10),
+      (_x, y) => 0.7 + 0.3 * Math.max(-0.5, y / Math.max(0.04, 0.115 * abdomenBulk))
+    ),
+    emergingEggMat
+  );
+  emergingEggShell.scale.set(1.32, 0.92, 0.92);
+  emergingEggShell.position.set(-0.02 * abdomenBulk, 0, 0);
+  emergingEggShell.renderOrder = 4;
+  emergingNewbornGroup.add(emergingEggShell);
+
+  const newbornMat = bolusMat ?? eggMat;
+  const nbBody = new THREE.Mesh(
+    createSculptedSegmentGeo(0.088 * abdomenBulk, 0.052 * abdomenBulk, 0.056 * abdomenBulk, 12, 8, {
+      frontTaper: 0.85,
+      rearTaper: 0.72,
+      dorsalRidge: 0.08,
+      ribFreq: 3,
+      ribDepth: 0.04,
+    }),
+    newbornMat
+  );
+  nbBody.castShadow = true;
+  emergingNewbornGroup.add(nbBody);
+
+  const nbHead = new THREE.Mesh(
+    createSculptedSegmentGeo(0.052 * abdomenBulk, 0.046 * abdomenBulk, 0.048 * abdomenBulk, 10, 8, {
+      frontTaper: 0.82,
+      rearTaper: 0.88,
+      dorsalRidge: 0.06,
+      ribFreq: 2,
+      ribDepth: 0.03,
+    }),
+    chitinMat
+  );
+  nbHead.position.set(-0.082 * abdomenBulk, 0.012 * abdomenBulk, 0);
+  nbHead.castShadow = true;
+  emergingNewbornGroup.add(nbHead);
+
+  for (const side of [-1, 1] as const) {
+    const nbEye = new THREE.Mesh(
+      applyCavityAO(
+        new THREE.SphereGeometry(0.013 * abdomenBulk, 6, 5),
+        () => 1.0
+      ),
+      pupilMat
+    );
+    nbEye.position.set(-0.114 * abdomenBulk, 0.022 * abdomenBulk, side * 0.026 * abdomenBulk);
+    emergingNewbornGroup.add(nbEye);
+  }
+
+  const newbornWingPivots: Array<{ pivot: THREE.Group; side: -1 | 1 }> = [];
+  for (const side of [-1, 1] as const) {
+    const wPivot = new THREE.Group();
+    wPivot.position.set(0.01 * abdomenBulk, 0.042 * abdomenBulk, side * 0.036 * abdomenBulk);
+    const wing = new THREE.Mesh(
+      createCarapaceScaleGeo(0.15 * abdomenBulk, 0.068 * abdomenBulk, 0.012, 0.014),
+      finMat
+    );
+    wing.rotation.y = side * -0.45;
+    wing.position.set(0.045 * abdomenBulk, 0.015 * abdomenBulk, side * 0.045 * abdomenBulk);
+    wPivot.add(wing);
+    emergingNewbornGroup.add(wPivot);
+    newbornWingPivots.push({ pivot: wPivot, side });
+  }
+
+  const newbornLegPivots: Array<{ pivot: THREE.Group; side: -1 | 1; idx: number }> = [];
+  for (let lIdx = 0; lIdx < 2; lIdx++) {
+    for (const side of [-1, 1] as const) {
+      const lPivot = new THREE.Group();
+      lPivot.position.set((-0.03 + lIdx * 0.06) * abdomenBulk, -0.02 * abdomenBulk, side * 0.042 * abdomenBulk);
+      const legMesh = new THREE.Mesh(
+        createCurvedClawGeo(0.092 * abdomenBulk, 0.013 * abdomenBulk, 0.45, 5, 4),
+        boneMat
+      );
+      legMesh.rotation.z = -Math.PI * 0.72;
+      legMesh.rotation.x = side * 0.55;
+      lPivot.add(legMesh);
+      emergingNewbornGroup.add(lPivot);
+      newbornLegPivots.push({ pivot: lPivot, side, idx: lIdx });
+    }
+  }
+
   // Glowing Thermal Sac along ventral abdomen
   if (appearance.features.thermalSac) {
     const midSpine = spinePivots[Math.min(1, spinePivots.length - 1)];
@@ -3088,6 +3202,9 @@ export function buildXenogorgon3DMesh(
       } else if (previewAnim === 'egg_lay') {
         effectiveEggProgress = (time * 0.65) % 1;
         effectiveSpeedRatio = 0.05;
+      } else if (previewAnim === 'birth') {
+        effectiveEggProgress = (time / 15.0) % 1;
+        effectiveSpeedRatio = 0.04;
       } else if (previewAnim === 'walk') {
         effectiveSpeedRatio = 0.85;
         effectiveGait = time * 5.4;
@@ -3095,18 +3212,58 @@ export function buildXenogorgon3DMesh(
         effectiveSpeedRatio = 0.08;
       }
 
-      // 1. Egg-laying 1.2s crouch-and-arch curve
+      const isBirthPreview = previewAnim === 'birth';
+      const activeBirthFlashPhase =
+        effectiveEggProgress <= 0 && sacTransferStage === 'birthing'
+          ? 0.8 + sacTransferProgress * 0.18
+          : effectiveEggProgress;
+      const birthCycle = isBirthPreview ? effectiveEggProgress : activeBirthFlashPhase;
+      const is15sBirthCycle =
+        isBirthPreview ||
+        (dualSac && (sacTransferStage !== 'idle' || (birthCycle > 0 && birthCycle < 1)));
+      const isGivingBirthNow =
+        isBirthPreview ||
+        (dualSac && birthCycle > 0 && birthCycle < 1) ||
+        sacTransferStage === 'birthing';
+
+      // 1. Egg-laying / Giving Birth crouch-and-arch curve + rhythmic labor contractions
+      //    15s cycle: 0..0.40 canal transfer, 0.40..0.78 Sac 2 gestation, 0.78..1.00 labor crouch & newborn egg delivery
       let archCurve = 0;
-      if (effectiveEggProgress > 0 && effectiveEggProgress < 1) {
-        if (effectiveEggProgress < 0.72) {
-          archCurve = Math.sin((effectiveEggProgress / 0.72) * (Math.PI * 0.5));
+      let birthContraction = 0;
+      if (birthCycle > 0 && birthCycle < 1) {
+        if (is15sBirthCycle) {
+          if (birthCycle >= 0.76) {
+            const dFrac = (birthCycle - 0.76) / 0.24;
+            archCurve =
+              dFrac < 0.72
+                ? Math.sin((dFrac / 0.72) * (Math.PI * 0.5))
+                : Math.cos(((dFrac - 0.72) / 0.28) * (Math.PI * 0.5));
+          }
+          const pulseFreq = birthCycle < 0.4 ? 10 : birthCycle < 0.78 ? 14 : 18;
+          const pulseAmp = birthCycle < 0.4 ? 0.28 : birthCycle < 0.78 ? 0.48 : 1.0;
+          birthContraction = Math.pow(Math.max(0, Math.sin(birthCycle * Math.PI * pulseFreq)), 2) * pulseAmp;
         } else {
-          archCurve = Math.cos(((effectiveEggProgress - 0.72) / 0.28) * (Math.PI * 0.5));
+          if (birthCycle < 0.72) {
+            archCurve = Math.sin((birthCycle / 0.72) * (Math.PI * 0.5));
+          } else {
+            archCurve = Math.cos(((birthCycle - 0.72) / 0.28) * (Math.PI * 0.5));
+          }
+          if (isGivingBirthNow && birthCycle < 0.8) {
+            birthContraction = Math.pow(Math.max(0, Math.sin(birthCycle * Math.PI * 3.5)), 2);
+          }
         }
+      }
+      if (isBirthPreview) {
+        mawOverride = Math.max(mawOverride, 0.16 + 0.62 * archCurve + 0.16 * birthContraction);
       }
 
       // 1b. Brood sac + Secondary Birthing Sac bioluminescent pulsation & Sac-to-Sac Transfer wave
-      const previewLayGlow = previewAnim === 'egg_lay' ? Math.max(0.4, archCurve) : 0;
+      const previewLayGlow =
+        previewAnim === 'egg_lay'
+          ? Math.max(0.45, archCurve)
+          : isBirthPreview
+            ? Math.max(0.32 + birthCycle * 0.45, archCurve + birthContraction * 0.25)
+            : 0;
       const targetBoost = Math.max(0, Math.min(1.25, Math.max(broodGlowBoost, previewLayGlow)));
       const targetHeat = Math.max(0, Math.min(1.0, heatGlowFactor));
       smoothBroodBoost = THREE.MathUtils.damp(smoothBroodBoost, targetBoost, 5.5, safeDt);
@@ -3148,69 +3305,81 @@ export function buildXenogorgon3DMesh(
       sacLight.distance = (2.35 + smoothBroodBoost * 1.65) * scale;
 
       // Secondary Birthing Sac (Sac 2) + Transfer Canal Animation
-      let resolvedTransferPhase = 0; // 0..0.55 transferring Sac 1 -> Sac 2, 0.55..1.0 birthing out of Sac 2
+      // 0.00..0.40 = Sac 1 -> Canal -> Sac 2; 0.40..0.80 = Gestation in Sac 2; 0.80..1.00 = Crowning & Live Newborn Egg Drop
+      let resolvedTransferPhase = 0;
       let transferActiveNow = false;
-      if (effectiveEggProgress > 0 && effectiveEggProgress < 1) {
-        resolvedTransferPhase = effectiveEggProgress;
+      if (birthCycle > 0 && birthCycle < 1) {
+        resolvedTransferPhase = birthCycle;
         transferActiveNow = true;
       } else if (sacTransferStage === 'transferring') {
-        resolvedTransferPhase = sacTransferProgress * 0.52;
+        resolvedTransferPhase = sacTransferProgress * 0.4;
         transferActiveNow = true;
       } else if (sacTransferStage === 'birthing') {
-        resolvedTransferPhase = 0.52 + sacTransferProgress * 0.48;
+        resolvedTransferPhase = 0.4 + sacTransferProgress * 0.6;
         transferActiveNow = true;
       } else if (dualSac && abdCfg.birthingTransferActive) {
-        resolvedTransferPhase = (time * 0.38) % 1;
+        resolvedTransferPhase = (time / 15.0) % 1;
         transferActiveNow = true;
       }
 
       if (dualSac && birthingSacGroup && birthingSacMesh && birthingSacMat && birthingSacLight) {
-        const isDroneMode = sacTransferMode === 'drone';
-        const isTransferring = transferActiveNow && resolvedTransferPhase < 0.55;
-        const isBirthing = transferActiveNow && resolvedTransferPhase >= 0.55;
-        const tFrac = isTransferring ? THREE.MathUtils.clamp(resolvedTransferPhase / 0.55, 0, 1) : 0;
-        const bFrac = isBirthing ? THREE.MathUtils.clamp((resolvedTransferPhase - 0.55) / 0.45, 0, 1) : 0;
+        const isDroneMode = sacTransferMode === 'drone' || isBirthPreview;
+        const isTransferring = transferActiveNow && resolvedTransferPhase < 0.42;
+        const isGestating = transferActiveNow && resolvedTransferPhase >= 0.4 && resolvedTransferPhase < 0.8;
+        const isBirthing = transferActiveNow && resolvedTransferPhase >= 0.78;
+        const tFrac = isTransferring ? THREE.MathUtils.clamp(resolvedTransferPhase / 0.42, 0, 1) : 0;
+        const gFrac = isGestating ? THREE.MathUtils.clamp((resolvedTransferPhase - 0.4) / 0.4, 0, 1) : 0;
+        const bFrac = isBirthing ? THREE.MathUtils.clamp((resolvedTransferPhase - 0.78) / 0.22, 0, 1) : 0;
 
-        // Peristaltic compression on Sac 1 and expansion on Sac 2
-        const sac1Squeeze = isTransferring ? 1 - Math.sin(tFrac * Math.PI) * 0.1 : 1;
+        // Peristaltic compression on Sac 1 and gradual gestation swelling -> contraction on Sac 2
+        const sac1Squeeze = isTransferring
+          ? 1 - Math.sin(tFrac * Math.PI) * 0.16
+          : 1 - birthContraction * 0.06;
         broodSacMesh.scale.set(1, sac1Squeeze, sac1Squeeze);
 
         const sac2Swell = isBirthing
-          ? 1 + Math.sin(bFrac * Math.PI) * 0.18
-          : isTransferring
-            ? 1 + tFrac * 0.08
-            : 1 + 0.03 * Math.sin(sacPulsePhase + 0.8);
+          ? 1.18 + Math.sin(bFrac * Math.PI) * 0.16 - bFrac * 0.14 + birthContraction * 0.07
+          : isGestating
+            ? 1.1 + gFrac * 0.14 + Math.sin(time * 5.2) * 0.03
+            : isTransferring
+              ? 1 + tFrac * 0.1
+              : 1 + 0.03 * Math.sin(sacPulsePhase + 0.8);
         birthingSacMesh.scale.set(
           1 + (sac2Swell - 1) * 0.45,
           sac2Swell,
           sac2Swell
         );
 
-        // Dilate posterior ovipositor rim as brood/drones emerge from Sac 2
-        const rimDilate = isBirthing ? 1 + Math.sin(bFrac * Math.PI) * 0.42 : 1 + 0.05 * sacPulseWave;
+        // Dilate posterior ovipositor sphincter wide as live newborn egg crowns & drops from Sac 2
+        const rimDilate = isBirthing
+          ? 1 + Math.sin(bFrac * Math.PI) * 0.62 + birthContraction * 0.12
+          : isGestating
+            ? 1 + gFrac * 0.12 + 0.04 * sacPulseWave
+            : 1 + 0.05 * sacPulseWave;
         ovipositorRim.scale.setScalar(rimDilate);
 
         // Peristaltic waves down the Transfer Canal rings
         for (let r = 0; r < canalRings.length; r++) {
           const waveOffset = r * 0.28;
           const ringWave = transferActiveNow
-            ? Math.max(0, Math.sin((resolvedTransferPhase * Math.PI * 3.2) - waveOffset * Math.PI))
+            ? Math.max(0, Math.sin((resolvedTransferPhase * Math.PI * 10.0) - waveOffset * Math.PI))
             : 0.25 * (0.5 + 0.5 * Math.sin(sacPulsePhase - waveOffset));
-          const rScale = 1 + ringWave * (isTransferring ? 0.28 : 0.1);
+          const rScale = 1 + ringWave * (isTransferring ? 0.3 : 0.12);
           canalRings[r].scale.set(1, rScale, rScale);
         }
 
-        // Glowing embryo bolus traveling Sac 1 -> Canal -> Sac 2
+        // Glowing embryo bolus slowly traveling Sac 1 -> Canal (0..0.40) -> settling in Sac 2 (0.40..0.80)
         if (transferBolusMesh && bolusMat) {
-          if (transferActiveNow && resolvedTransferPhase < 0.78) {
+          if (transferActiveNow && resolvedTransferPhase < 0.82) {
             transferBolusMesh.visible = true;
-            const travelT = THREE.MathUtils.clamp(resolvedTransferPhase / 0.65, 0, 1);
+            const travelT = THREE.MathUtils.clamp(resolvedTransferPhase / 0.44, 0, 1);
             const smoothTravel = travelT * travelT * (3 - 2 * travelT);
-            const bx = THREE.MathUtils.lerp(canalStartX, sac2X - sac2Rx * 0.15, smoothTravel);
+            const bx = THREE.MathUtils.lerp(canalStartX, sac2X - sac2Rx * 0.08, smoothTravel);
             const by = THREE.MathUtils.lerp(broodSacGroup.position.y - 0.05 * sacDepth, sac2Y - 0.02 * sacDepth, smoothTravel);
             const bz = THREE.MathUtils.lerp(broodSacGroup.position.z, sac2Z, smoothTravel);
             transferBolusMesh.position.set(bx, by, bz);
-            const bScale = 0.85 + Math.sin(smoothTravel * Math.PI) * 0.25 + (isBirthing ? 0.25 : 0);
+            const gestThrob = resolvedTransferPhase > 0.4 ? 0.15 + 0.1 * Math.sin(time * 8) : 0;
+            const bScale = 0.85 + Math.sin(smoothTravel * Math.PI) * 0.22 + gestThrob;
             transferBolusMesh.scale.set(1.25 * bScale, 0.92 * bScale, 0.92 * bScale);
           } else {
             transferBolusMesh.visible = false;
@@ -3224,25 +3393,27 @@ export function buildXenogorgon3DMesh(
             bolusMat.emissive.set(abdCfg.eggColor);
           }
           bolusMat.emissiveIntensity =
-            0.75 + 0.35 * sacPulseWave + (isBirthing ? 0.95 : isTransferring ? 0.55 : 0);
+            0.75 + 0.35 * sacPulseWave + (isBirthing ? 0.95 : isGestating ? 0.65 : isTransferring ? 0.45 : 0);
         }
 
-        // Hatching embryos wriggling inside Birthing Sac 2
+        // Hatching embryos wriggling inside Birthing Sac 2 (accelerates during 6s..12s gestation!)
         for (let e = 0; e < birthingEmbryos.length; e++) {
           const emb = birthingEmbryos[e];
-          const speed = isBirthing ? 14 : 7.5;
-          emb.rotation.z = Math.sin(time * speed + e * 2.1) * (isBirthing ? 0.24 : 0.12);
+          const speed = isBirthing ? 16 : isGestating ? 9 + gFrac * 7 : 6.5;
+          emb.rotation.z = Math.sin(time * speed + e * 2.1) * (isBirthing ? 0.24 : isGestating ? 0.18 : 0.1);
           emb.rotation.y = Math.cos(time * (speed * 0.75) + e * 1.4) * 0.16;
-          const throb = 1 + Math.sin(time * (speed * 0.85) + e) * (isBirthing ? 0.14 : 0.07);
+          const throb = 1 + Math.sin(time * (speed * 0.85) + e) * (isBirthing ? 0.15 : 0.08);
           const baseE = e === 0 ? 0.9 : e === 1 ? 1.0 : 1.12;
           emb.scale.setScalar(baseE * throb);
         }
 
         const birthingBoost = isBirthing
-          ? 0.65 + Math.sin(bFrac * Math.PI) * 0.75
-          : isTransferring
-            ? 0.28 * tFrac
-            : 0.1;
+          ? 0.7 + Math.sin(bFrac * Math.PI) * 0.75
+          : isGestating
+            ? 0.32 + gFrac * 0.42
+            : isTransferring
+              ? 0.24 * tFrac
+              : 0.1;
         birthingSacMat.emissive.copy(sacBaseEmissive).lerp(sacHotEmissive, Math.min(1, (smoothBroodBoost + birthingBoost) * 0.75));
         if (isDroneMode) {
           birthingSacMat.emissive.lerp(droneTintColor, 0.45);
@@ -3265,6 +3436,58 @@ export function buildXenogorgon3DMesh(
         birthingSacLight.distance = (2.2 + (smoothBroodBoost + birthingBoost) * 1.5) * scale;
       }
 
+      // Live Newborn Egg Emergence out of eggSocket (0.78..0.99 in 15s cycle; 0.40..0.74 in quick single-sac lay)
+      const emergeStart = is15sBirthCycle ? 0.78 : 0.4;
+      const emergeEnd = isBirthPreview ? 0.99 : is15sBirthCycle ? 0.95 : 0.74;
+      const showNewborn =
+        isBirthPreview
+          ? birthCycle >= emergeStart && birthCycle < emergeEnd
+          : isGivingBirthNow && birthCycle >= emergeStart && birthCycle < emergeEnd;
+      if (showNewborn) {
+        const eT = THREE.MathUtils.clamp((birthCycle - emergeStart) / (emergeEnd - emergeStart), 0, 1);
+        const pushEase = eT * eT * (3 - 2 * eT);
+        const dropY = isBirthPreview
+          ? -0.02 - Math.sin(pushEase * Math.PI * 0.85) * 0.28 - Math.max(0, eT - 0.65) * 0.3
+          : -0.02 - pushEase * 0.18;
+        const emergeDist = isBirthPreview ? 0.04 + pushEase * 0.76 : 0.04 + pushEase * 0.4;
+        const tailShrink = isBirthPreview && eT > 0.88 ? 1 - (eT - 0.88) / 0.12 : 1;
+        const growth = (0.55 + Math.min(1, eT * 1.4) * 0.62) * Math.max(0.05, tailShrink);
+
+        emergingNewbornGroup.visible = true;
+        emergingNewbornGroup.position.set(-emergeDist, dropY, 0);
+        emergingNewbornGroup.scale.setScalar(growth);
+        emergingNewbornGroup.rotation.set(
+          Math.sin(time * 20) * 0.08,
+          Math.sin(time * 16) * 0.16,
+          -0.28 + Math.min(0.28, eT * 0.45)
+        );
+
+        // Translucent live egg shell surrounds newborn while crowning, then stretches/cracks open once dropped in preview
+        const previewCrack = isBirthPreview && eT > 0.72 ? (eT - 0.72) / 0.28 : 0;
+        emergingEggShell.visible = previewCrack < 0.85;
+        emergingEggMat.opacity = 0.48 * (1 - previewCrack * 0.85);
+        emergingEggMat.emissiveIntensity = 0.7 + 0.6 * eT + 0.3 * Math.sin(time * 14);
+        const shellPulse = 1 + Math.sin(time * 12) * 0.06 + previewCrack * 0.35;
+        emergingEggShell.scale.set(1.32 * shellPulse, 0.92 * shellPulse, 0.92 * shellPulse);
+
+        const wingSpread = Math.max(0, (eT - 0.35) / 0.65);
+        for (const wp of newbornWingPivots) {
+          wp.pivot.rotation.x =
+            wp.side * (0.18 + wingSpread * 0.92 + Math.sin(time * 28) * 0.45 * wingSpread);
+        }
+        for (const lp of newbornLegPivots) {
+          lp.pivot.rotation.z = Math.sin(time * 24 + lp.idx * 1.8 + lp.side) * (0.2 + wingSpread * 0.44);
+        }
+
+        birthVeilRing.visible = eT < 0.76;
+        const veilFade = 1 + eT * 0.75;
+        birthVeilRing.scale.setScalar(veilFade);
+        birthVeilRing.position.set(-eT * 0.12, -eT * 0.04, 0);
+      } else {
+        emergingNewbornGroup.visible = false;
+        birthVeilRing.visible = false;
+      }
+
       // 2. Continuous idle breathing + crouch dip + gait bob + ventral abdomen clearance
       const breathWave = Math.sin(time * 2.35);
       const bob = Math.sin(effectiveGait * 2) * 0.05 * effectiveSpeedRatio * (1 - archCurve * 0.7);
@@ -3272,15 +3495,15 @@ export function buildXenogorgon3DMesh(
       const sagGuard = Math.max(0, -posture * 0.22 + (abdCfg.broodSacDepth - 1) * 0.14 + sac2DepthMargin);
       bodyGroup.position.y = Math.max(
         0.54,
-        baseHipHeight * 0.92 + sagGuard * 0.45 + bob - archCurve * 0.22 + breathWave * 0.014
+        baseHipHeight * 0.92 + sagGuard * 0.45 + bob - archCurve * 0.22 - birthContraction * 0.06 + breathWave * 0.014
       );
 
       for (let i = 0; i < ribMeshes.length; i++) {
-        const ribBreath = 1 + breathWave * 0.055;
+        const ribBreath = 1 + breathWave * 0.055 + birthContraction * 0.08;
         ribMeshes[i].scale.set(1, ribBreath, ribBreath);
       }
       for (let i = 0; i < ribMembraneMeshes.length; i++) {
-        const pulse = 1 + breathWave * 0.06;
+        const pulse = 1 + breathWave * 0.06 + birthContraction * 0.09;
         ribMembraneMeshes[i].scale.z = pulse;
       }
       for (let i = 0; i < broodEggMeshes.length; i++) {
@@ -3309,25 +3532,28 @@ export function buildXenogorgon3DMesh(
       const targetTurnBend = THREE.MathUtils.clamp(dHeading / safeDt, -5, 5) * 0.09;
       turnBend = THREE.MathUtils.damp(turnBend, targetTurnBend, 8, safeDt);
 
-      abdomenGroup.rotation.z = posture * 0.85 + breathWave * 0.022 - archCurve * 0.24;
+      abdomenGroup.rotation.z = posture * 0.85 + breathWave * 0.022 - archCurve * 0.24 - birthContraction * 0.05;
       for (let i = 0; i < spinePivots.length; i++) {
         const t = i / Math.max(1, spinePivots.length - 1);
         spinePivots[i].rotation.y = turnBend * (0.28 + t * 0.42);
         if (i === spinePivots.length - 1) {
-          spinePivots[i].rotation.z = archCurve * 0.48;
+          spinePivots[i].rotation.z = archCurve * 0.52 + birthContraction * 0.1;
         } else {
           spinePivots[i].rotation.z = -archCurve * 0.06;
         }
       }
 
       midBodyPivot.rotation.y = -turnBend * 0.35;
-      midBodyPivot.rotation.z = breathWave * 0.025 + archCurve * 0.08;
+      midBodyPivot.rotation.z = breathWave * 0.025 + archCurve * 0.08 + birthContraction * 0.04;
       neckPivot.rotation.y = -turnBend * 0.32;
       headGroup.rotation.y = Math.sin(time * 1.4) * 0.07 - turnBend * 0.55;
-      headGroup.rotation.z = archCurve * 0.14 + (isSpittingAcid ? 0.12 : 0);
+      headGroup.rotation.z = archCurve * 0.16 + birthContraction * 0.08 + (isSpittingAcid ? 0.12 : 0);
 
       // Neck Fin Frill deployment angle morph + subtle flutter
-      const finDeploy = faceCfg.finAngle * 1.05 + (isBreathing || isSpittingAcid || previewAnim === 'maw_bloom' ? 0.28 : 0);
+      const finDeploy =
+        faceCfg.finAngle * 1.05 +
+        (isBreathing || isSpittingAcid || previewAnim === 'maw_bloom' ? 0.28 : 0) +
+        (isBirthPreview ? archCurve * 0.32 + birthContraction * 0.15 : 0);
       for (const fp of finPivots) {
         fp.pivot.rotation.y = fp.side * -(0.18 + finDeploy * 0.92 + Math.sin(time * 3.1) * 0.05);
       }
@@ -3355,7 +3581,7 @@ export function buildXenogorgon3DMesh(
         sa.forearm.rotation.z = 0.15 + Math.sin(time * 4.2 + sa.side) * 0.14;
       }
 
-      // Multi-joint parent-child tail spring-damped whip wave (+ Tail Mace Slam in preview)
+      // Multi-joint parent-child tail spring-damped whip wave (+ Tail Mace Slam + Birth Clearance Lift)
       const swayAmp = (0.14 + effectiveSpeedRatio * 0.12) * (1 + tailCfg.dramaticExtension * 0.25);
       for (let i = 0; i < tailPivots.length; i++) {
         const target =
@@ -3370,7 +3596,7 @@ export function buildXenogorgon3DMesh(
         tailPivots[i].rotation.y = tailYaw[i];
         tailPivots[i].rotation.z =
           Math.cos(tailPhase * 0.75 - i * 0.45) * 0.05 +
-          (i === 0 ? -archCurve * 0.35 : 0.03) +
+          (i === 0 ? -archCurve * (isGivingBirthNow ? 0.52 : 0.35) - birthContraction * 0.1 : 0.03) +
           Math.max(0, tailSlamWave) * 0.08;
       }
 
@@ -4940,45 +5166,289 @@ export function buildAlly3D(
   return group;
 }
 
-export function buildEgg3D(variant: 'skirmisher' | 'spitter' | 'drone', textures?: SharedTextures): THREE.Group {
-  const group = new THREE.Group();
+export interface Egg3DHandle {
+  root: THREE.Group;
+  animate: (params: {
+    time: number;
+    age: number;
+    hatchProgress: number;
+    burstProgress?: number;
+    pulsePhase: number;
+    isLiveNewborn?: boolean;
+  }) => void;
+  dispose: () => void;
+}
+
+export function buildEgg3D(variant: 'skirmisher' | 'spitter' | 'drone', textures?: SharedTextures): Egg3DHandle {
+  const root = new THREE.Group();
   const isDrone = variant === 'drone';
+  const isSpitter = variant === 'spitter';
+  const glowHex = isDrone ? '#a5f3fc' : isSpitter ? '#bef264' : '#38bdf8';
+
   const shellMat = new THREE.MeshStandardMaterial({
-    color: isDrone ? '#1c4652' : variant === 'spitter' ? '#3d571a' : '#185468',
-    emissive: isDrone ? '#187d91' : variant === 'spitter' ? '#5c8a14' : '#0b5c85',
-    emissiveIntensity: 0.35,
+    color: isDrone ? '#1c4652' : isSpitter ? '#3d571a' : '#185468',
+    emissive: isDrone ? '#187d91' : isSpitter ? '#5c8a14' : '#0b5c85',
+    emissiveIntensity: 0.38,
     map: textures?.flesh ?? null,
     normalMap: textures?.fleshNormal ?? null,
     normalScale: new THREE.Vector2(1.1, 1.1),
     roughnessMap: textures?.fleshRough ?? null,
-    roughness: 0.85,
+    roughness: 0.78,
     metalness: 0.04,
+    side: THREE.DoubleSide,
     vertexColors: true,
   });
-  const eggGeo = applyCavityAO(
-    new THREE.SphereGeometry(0.45, 16, 12),
-    (_x, y) => 0.58 + 0.42 * Math.max(-0.5, y / 0.45)
+
+  const membraneMat = new THREE.MeshStandardMaterial({
+    color: glowHex,
+    emissive: glowHex,
+    emissiveIntensity: 0.55,
+    roughness: 0.25,
+    metalness: 0.05,
+    transparent: true,
+    opacity: 0.62,
+    depthWrite: false,
+    vertexColors: true,
+  });
+
+  const newbornSkinMat = new THREE.MeshStandardMaterial({
+    color: isDrone ? '#225968' : isSpitter ? '#4d7c0f' : '#164e63',
+    emissive: glowHex,
+    emissiveIntensity: 0.42,
+    roughness: 0.55,
+    metalness: 0.08,
+    vertexColors: true,
+  });
+
+  const eyeMat = new THREE.MeshStandardMaterial({
+    color: '#fef08a',
+    emissive: glowHex,
+    emissiveIntensity: 1.6,
+    roughness: 0.15,
+    vertexColors: true,
+  });
+
+  const wingMat = new THREE.MeshStandardMaterial({
+    color: glowHex,
+    emissive: glowHex,
+    emissiveIntensity: 0.85,
+    roughness: 0.35,
+    transparent: true,
+    opacity: 0.84,
+    side: THREE.DoubleSide,
+    vertexColors: true,
+  });
+
+  // Grounded mucus bed & basal collar ring
+  const bed = new THREE.Mesh(
+    applyCavityAO(new THREE.CylinderGeometry(0.45, 0.62, 0.16, 12), (_x, y) => 0.65 + 0.35 * Math.max(0, y + 0.08)),
+    shellMat
   );
-  const egg = new THREE.Mesh(eggGeo, shellMat);
-  egg.scale.set(0.88, 1.32, 0.88);
-  egg.position.y = 0.56;
-  egg.castShadow = true;
-  egg.receiveShadow = true;
-  group.add(egg);
+  bed.position.y = 0.04;
+  bed.receiveShadow = true;
+  root.add(bed);
 
   const ringGeo = applyCavityAO(
-    new THREE.TorusGeometry(0.42, 0.05, 7, 14),
+    new THREE.TorusGeometry(0.42, 0.055, 7, 14),
     (_x, y) => 0.6 + 0.4 * Math.max(0, y / 0.42)
   );
   const ring = new THREE.Mesh(ringGeo, shellMat);
   ring.rotation.x = Math.PI * 0.5;
-  ring.position.y = 0.28;
-  group.add(ring);
-  const bed = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, 0.18, 12), shellMat);
-  bed.position.y = -0.02;
-  bed.receiveShadow = true;
-  group.add(bed);
-  return group;
+  ring.position.y = 0.22;
+  root.add(ring);
+
+  // Pivoted egg body group for grounded rocking/wobbling & squash-bounce on drop
+  const eggWobblePivot = new THREE.Group();
+  eggWobblePivot.name = 'eggWobblePivot';
+  eggWobblePivot.position.y = 0.08;
+  root.add(eggWobblePivot);
+
+  // Inner bioluminescent amniotic core (pulsates & brightens as shell cracks open)
+  const innerCore = new THREE.Mesh(
+    applyCavityAO(new THREE.SphereGeometry(0.36, 12, 10), (_x, y) => 0.72 + 0.28 * Math.max(-0.5, y / 0.36)),
+    membraneMat
+  );
+  innerCore.scale.set(0.84, 1.24, 0.84);
+  innerCore.position.y = 0.46;
+  innerCore.renderOrder = 3;
+  eggWobblePivot.add(innerCore);
+
+  // Articulated curled newborn brood/drone visible inside the cracking egg & lifting out during hatch
+  const embryoGroup = new THREE.Group();
+  embryoGroup.name = 'eggEmbryo';
+  embryoGroup.position.set(0, 0.42, 0);
+  eggWobblePivot.add(embryoGroup);
+
+  const embBody = new THREE.Mesh(
+    createSculptedSegmentGeo(0.18, 0.11, 0.12, 10, 8, {
+      frontTaper: 0.86,
+      rearTaper: 0.74,
+      dorsalRidge: 0.08,
+      ribFreq: 3,
+      ribDepth: 0.04,
+    }),
+    newbornSkinMat
+  );
+  embBody.rotation.z = Math.PI * 0.35;
+  embBody.castShadow = true;
+  embryoGroup.add(embBody);
+
+  const embHead = new THREE.Mesh(
+    createSculptedSegmentGeo(0.115, 0.095, 0.105, 10, 8, {
+      frontTaper: 0.8,
+      rearTaper: 0.88,
+      dorsalRidge: 0.06,
+      ribFreq: 2,
+      ribDepth: 0.03,
+    }),
+    newbornSkinMat
+  );
+  embHead.position.set(0.05, 0.16, 0);
+  embHead.castShadow = true;
+  embryoGroup.add(embHead);
+
+  for (const side of [-1, 1] as const) {
+    const eye = new THREE.Mesh(
+      applyCavityAO(new THREE.SphereGeometry(0.024, 6, 5), () => 1.0),
+      eyeMat
+    );
+    eye.position.set(0.13, 0.18, side * 0.052);
+    embryoGroup.add(eye);
+  }
+
+  const wingPivots: Array<{ pivot: THREE.Group; side: -1 | 1 }> = [];
+  for (const side of [-1, 1] as const) {
+    const wPivot = new THREE.Group();
+    wPivot.position.set(-0.02, 0.07, side * 0.08);
+    const wing = new THREE.Mesh(
+      createCarapaceScaleGeo(isDrone ? 0.34 : 0.22, isDrone ? 0.15 : 0.1, 0.016, 0.02),
+      wingMat
+    );
+    wing.rotation.y = side * -0.4;
+    wing.position.set(-0.08, 0.04, side * 0.08);
+    wPivot.add(wing);
+    embryoGroup.add(wPivot);
+    wingPivots.push({ pivot: wPivot, side });
+  }
+
+  const legPivots: Array<{ pivot: THREE.Group; side: -1 | 1; idx: number }> = [];
+  for (let lIdx = 0; lIdx < 2; lIdx++) {
+    for (const side of [-1, 1] as const) {
+      const lPivot = new THREE.Group();
+      lPivot.position.set(0.04 - lIdx * 0.08, -0.02, side * 0.08);
+      const leg = new THREE.Mesh(createCurvedClawGeo(0.2, 0.024, 0.45, 5, 4), newbornSkinMat);
+      leg.rotation.z = -Math.PI * 0.72;
+      leg.rotation.x = side * 0.48;
+      lPivot.add(leg);
+      embryoGroup.add(lPivot);
+      legPivots.push({ pivot: lPivot, side, idx: lIdx });
+    }
+  }
+
+  // 4 Articulated Hinged Shell Petals that peel outward as the egg cracks & hatches
+  const petalPivots: THREE.Group[] = [];
+  const petalGeo = applyCavityAO(
+    new THREE.SphereGeometry(0.45, 10, 10, Math.PI - Math.PI * 0.27, Math.PI * 0.54, 0.04, Math.PI * 0.84),
+    (_x, y) => 0.58 + 0.42 * Math.max(-0.5, y / 0.45)
+  );
+  for (let i = 0; i < 4; i++) {
+    const az = i * (Math.PI * 0.5);
+    const pPivot = new THREE.Group();
+    pPivot.name = `eggShellPetal${i}`;
+    pPivot.rotation.y = -az;
+    pPivot.position.set(Math.cos(az) * 0.22, 0.16, Math.sin(az) * 0.22);
+
+    const petalMesh = new THREE.Mesh(petalGeo, shellMat);
+    petalMesh.scale.set(0.88, 1.32, 0.88);
+    petalMesh.position.set(-0.22, 0.32, 0);
+    petalMesh.castShadow = true;
+    petalMesh.receiveShadow = true;
+    pPivot.add(petalMesh);
+
+    eggWobblePivot.add(pPivot);
+    petalPivots.push(pPivot);
+  }
+
+  return {
+    root,
+    animate: ({ time, age, hatchProgress, burstProgress = 0, pulsePhase, isLiveNewborn = false }) => {
+      const hp = Math.max(0, Math.min(1, hatchProgress));
+      const bp = Math.max(0, Math.min(1, burstProgress));
+      const isBursting = bp > 0;
+
+      // Soft squash-and-bounce right when egg hits the ground
+      let dropSquashY = 1;
+      let dropBounceY = 0;
+      if (!isBursting && age < 0.48) {
+        const dT = age / 0.48;
+        const damped = Math.exp(-dT * 6.5) * Math.sin(dT * Math.PI * 3.0);
+        dropSquashY = 1 - damped * 0.24;
+        dropBounceY = Math.max(0, Math.sin(dT * Math.PI * 2.2) * Math.exp(-dT * 5.0)) * 0.14;
+      }
+
+      const pulseAmp = isLiveNewborn ? 0.095 : 0.06 + hp * 0.055;
+      const pulse = 1 + Math.sin(time * (6 + hp * 8) + pulsePhase) * pulseAmp;
+      const shrinkFade = isBursting ? Math.max(0.02, 1 - Math.max(0, (bp - 0.38) / 0.62)) : 1;
+
+      root.scale.set(shrinkFade, shrinkFade, shrinkFade);
+      eggWobblePivot.position.y = 0.08 + dropBounceY;
+      eggWobblePivot.scale.set(
+        (2 - dropSquashY) * 0.5 + pulse * 0.5,
+        dropSquashY * (2 - pulse),
+        (2 - dropSquashY) * 0.5 + pulse * 0.5
+      );
+
+      // Escalating pre-hatch tremor & wobble
+      const wobbleAmp = isBursting
+        ? 0.06 * (1 - bp)
+        : hp < 0.45
+          ? 0.03
+          : 0.03 + Math.pow((hp - 0.45) / 0.55, 1.4) * 0.22;
+      const wobbleFreq = 4.5 + hp * 24;
+      eggWobblePivot.rotation.z = Math.sin(time * wobbleFreq + pulsePhase) * wobbleAmp;
+      eggWobblePivot.rotation.x = Math.cos(time * (wobbleFreq * 0.83) + pulsePhase) * wobbleAmp * 0.72;
+
+      // 4 Shell Petals pry open as embryo breaks out (0.58..1.0), then burst wide open (burstProgress 0..1)
+      const preCrackOpen =
+        hp > 0.58 ? Math.pow((hp - 0.58) / 0.42, 1.35) * 0.62 + Math.max(0, Math.sin(time * 18)) * 0.05 : 0;
+      const openAngle = isBursting ? 0.62 + Math.sin(Math.min(1, bp * 1.45) * Math.PI * 0.5) * 0.92 : preCrackOpen;
+      for (let i = 0; i < petalPivots.length; i++) {
+        const flutter = hp > 0.65 && !isBursting ? Math.sin(time * 22 + i * 1.5) * 0.035 : 0;
+        petalPivots[i].rotation.z = -(openAngle + flutter);
+      }
+
+      // Bioluminescent seams & inner core brighten fiercely during cracking & hatching
+      const seamGlow = isBursting ? Math.max(0, 1 - bp * 1.2) : hp;
+      shellMat.emissiveIntensity = 0.36 + seamGlow * 0.95 + (isLiveNewborn ? 0.22 : 0);
+      membraneMat.emissiveIntensity = 0.5 + seamGlow * 1.7;
+      membraneMat.opacity = isBursting ? Math.max(0, 0.68 * (1 - bp * 1.35)) : 0.46 + hp * 0.34;
+      innerCore.scale.set(
+        0.84 + seamGlow * 0.14,
+        1.24 + seamGlow * 0.18,
+        0.84 + seamGlow * 0.14
+      );
+
+      // Embryo stretches upward, lifts head, kicks legs, and spreads wings as petals open
+      embryoGroup.visible = !isBursting;
+      if (!isBursting) {
+        const emergeLift = hp > 0.58 ? (hp - 0.58) / 0.42 : 0;
+        embryoGroup.position.y = 0.42 + emergeLift * 0.36 + Math.sin(time * 10 + pulsePhase) * 0.025;
+        embryoGroup.rotation.y = Math.sin(time * (4 + hp * 10) + pulsePhase) * (0.12 + emergeLift * 0.35);
+        embryoGroup.scale.setScalar(0.84 + emergeLift * 0.34);
+        embHead.rotation.z = -0.15 + emergeLift * 0.42 + Math.sin(time * 14) * 0.08;
+        for (const wp of wingPivots) {
+          wp.pivot.rotation.x =
+            wp.side * (0.15 + emergeLift * 0.95 + Math.sin(time * 26) * 0.38 * emergeLift);
+        }
+        for (const lp of legPivots) {
+          lp.pivot.rotation.z = Math.sin(time * 22 + lp.idx * 1.7 + lp.side) * (0.12 + emergeLift * 0.45);
+        }
+      }
+    },
+    dispose: () => {
+      disposeObject3D(root);
+    },
+  };
 }
 
 export interface Nest3DHandle {
