@@ -599,6 +599,12 @@ export interface HudSnapshot {
   inUpdraft: boolean;
   inOverhang: boolean;
   isGliding: boolean;
+  /** True when the body has the monstrous wings (adult stages with the wing forelimb). */
+  hasWings: boolean;
+  /** True when a wing beat is off cooldown. */
+  wingFlapReady: boolean;
+  /** True while the player is off the ground (jumping, falling, gliding, updraft). */
+  airborne: boolean;
   birthingSacEnabled: boolean;
   sacTransferStage: 'idle' | 'transferring' | 'birthing';
   sacTransferProgress: number;

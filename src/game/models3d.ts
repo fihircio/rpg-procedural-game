@@ -51,6 +51,9 @@ export interface SharedTextures {
   padRidgedBump: THREE.CanvasTexture;
   padHexBump: THREE.CanvasTexture;
   padSuctionBump: THREE.CanvasTexture;
+  /** Monstrous Wings: leathery orange-red membrane albedo + vein/bump relief. */
+  wingMembrane: THREE.CanvasTexture;
+  wingMembraneBump: THREE.CanvasTexture;
   glowSprite: THREE.CanvasTexture;
   dispose: () => void;
 }
@@ -417,6 +420,100 @@ export function createSharedTextures(maxAnisotropy = 4): SharedTextures {
     }
   }, false);
 
+  // 4. Monstrous-Wing Membrane (Leathery warm dermis, faint capillaries, dark veins along the spar edges)
+  const wingMembrane = makeTex((ctx, w, h) => {
+    ctx.fillStyle = '#e4c6a4';
+    ctx.fillRect(0, 0, w, h);
+    // Mottled leathery dermis patches
+    for (let i = 0; i < 100; i++) {
+      const x = (i * 47 + 13) % w;
+      const y = (i * 83 + 7) % h;
+      const rx = 9 + (i % 7) * 5;
+      const ry = 4 + (i % 5) * 4;
+      ctx.fillStyle =
+        i % 3 === 0
+          ? 'rgba(150,94,56,0.20)'
+          : i % 3 === 1
+            ? 'rgba(252,224,184,0.20)'
+            : 'rgba(94,50,28,0.15)';
+      ctx.beginPath();
+      ctx.ellipse(x, y, rx, ry, (i % 11) * 0.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Dark vein bands hugging both spar edges (v = 0 / v = 1 map to the top / bottom edges)
+    ctx.fillStyle = 'rgba(54,25,13,0.5)';
+    ctx.fillRect(0, 0, w, 5);
+    ctx.fillRect(0, h - 5, w, 5);
+    // Branching veins fanning in from the spar edges toward the mid-membrane
+    for (let i = 0; i < 12; i++) {
+      const fromTop = i % 2 === 0;
+      let vx = (i * 29 + 9) % w;
+      let vy = fromTop ? 4 : h - 4;
+      const dir = fromTop ? 1 : -1;
+      ctx.strokeStyle = i % 3 === 0 ? 'rgba(66,28,14,0.5)' : 'rgba(88,40,20,0.36)';
+      ctx.lineWidth = i % 3 === 0 ? 3 : 1.6;
+      ctx.beginPath();
+      ctx.moveTo(vx, vy);
+      for (let s = 0; s < 5; s++) {
+        vx += 9 + ((i * 5 + s * 7) % 11);
+        vy += dir * (5 + ((i * 3 + s * 11) % 12));
+        ctx.lineTo(vx, vy);
+      }
+      ctx.stroke();
+    }
+    // Faint longitudinal capillaries
+    for (let i = 0; i < 16; i++) {
+      const y = 18 + ((i * 53) % (h - 36));
+      ctx.strokeStyle = 'rgba(112,60,32,0.16)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(
+        w * 0.3,
+        y + ((i % 5) - 2) * 6,
+        w * 0.68,
+        y + ((i % 3) - 1) * 8,
+        w,
+        y + ((i % 4) - 1.5) * 5
+      );
+      ctx.stroke();
+    }
+  }, true);
+
+  const wingMembraneBump = makeTex((ctx, w, h) => {
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 150; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(160,160,160,0.34)' : 'rgba(88,88,88,0.34)';
+      ctx.beginPath();
+      ctx.arc((i * 43 + 5) % w, (i * 71 + 11) % h, 3 + (i % 7), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (let i = 0; i < 12; i++) {
+      const fromTop = i % 2 === 0;
+      let vx = (i * 29 + 9) % w;
+      let vy = fromTop ? 4 : h - 4;
+      const dir = fromTop ? 1 : -1;
+      ctx.strokeStyle = 'rgba(44,44,44,0.62)';
+      ctx.lineWidth = i % 3 === 0 ? 3 : 1.6;
+      ctx.beginPath();
+      ctx.moveTo(vx, vy);
+      for (let s = 0; s < 5; s++) {
+        vx += 9 + ((i * 5 + s * 7) % 11);
+        vy += dir * (5 + ((i * 3 + s * 11) % 12));
+        ctx.lineTo(vx, vy);
+      }
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#3c3c3c';
+    ctx.fillRect(0, 0, w, 4);
+    ctx.fillRect(0, h - 4, w, 4);
+  }, false);
+  wingMembrane.wrapS = THREE.ClampToEdgeWrapping;
+  wingMembrane.wrapT = THREE.ClampToEdgeWrapping;
+  wingMembraneBump.wrapS = THREE.ClampToEdgeWrapping;
+  wingMembraneBump.wrapT = THREE.ClampToEdgeWrapping;
+
   const glowCanvas = document.createElement('canvas');
   glowCanvas.width = 64;
   glowCanvas.height = 64;
@@ -454,6 +551,8 @@ export function createSharedTextures(maxAnisotropy = 4): SharedTextures {
     padRidgedBump,
     padHexBump,
     padSuctionBump,
+    wingMembrane,
+    wingMembraneBump,
     glowSprite,
     dispose: () => {
       bark.dispose();
@@ -477,6 +576,8 @@ export function createSharedTextures(maxAnisotropy = 4): SharedTextures {
       padRidgedBump.dispose();
       padHexBump.dispose();
       padSuctionBump.dispose();
+      wingMembrane.dispose();
+      wingMembraneBump.dispose();
       glowSprite.dispose();
     },
   };
@@ -529,6 +630,10 @@ export interface XenogorgonAnimateOpts {
   treadmillMode?: boolean;
   previewAnim?: PreviewAnimationMode;
   showRigGuides?: boolean;
+  /** Monstrous Wings: true while the creature is gliding (wings held fully spread). */
+  isGliding?: boolean;
+  /** Monstrous Wings: 0..1 impulse from a fresh wing beat (downstroke then recover). */
+  wingFlap?: number;
 }
 
 export interface XenogorgonRig {
@@ -1258,6 +1363,584 @@ function buildLegacyClawAssembly(
   tipNode.position.set(0.34 * scale, -0.03 * scale, 0);
   wrist.add(tipNode);
   return { shoulder, elbow, wrist, tipNode };
+}
+
+// ============================================================================
+// MONSTROUS WINGS — shared materials, tattered membrane geometry and builders
+// ============================================================================
+
+/** Fully folded rest spread of the third-person wings (0..1). */
+const WING_REST_SPREAD = 0.28;
+/** Sweep back at rest / slight forward sweep when fully spread (radians, about Y). */
+const WING_REST_YAW = 1.0;
+const WING_SPREAD_YAW = 0.1;
+/** Slight lift at rest (wings held up/back) / upward dihedral when fully spread (radians, about X). */
+const WING_REST_DROOP = -0.16;
+const WING_SPREAD_DIHEDRAL = 0.14;
+/** Foreshortens (folds) the fan outboard at rest so the furled wings sit above the flanks. */
+const WING_REST_SCALE_Z = 0.84;
+/** Peak downstroke angle of a fresh wing beat (radians). */
+const WING_FLAP_AMP = 0.82;
+
+const _wingDownAxis = new THREE.Vector3(0, -1, 0);
+const _wingUpAxis = new THREE.Vector3(0, 1, 0);
+
+interface MonstrousWingHandle {
+  root: THREE.Group;
+  sweep: THREE.Group;
+  flap: THREE.Group;
+  elbow: THREE.Group;
+  wrist: THREE.Group;
+  tipNode: THREE.Object3D;
+}
+
+interface FirstPersonWingHandle {
+  root: THREE.Group;
+  side: -1 | 1;
+}
+
+function createWingMembraneMaterial(textures?: SharedTextures): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color: '#de7c30',
+    map: textures?.wingMembrane ?? null,
+    bumpMap: textures?.wingMembraneBump ?? null,
+    bumpScale: 0.05,
+    roughness: 0.76,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+    vertexColors: true,
+    emissive: new THREE.Color('#4d1a08'),
+    emissiveIntensity: 0.16,
+  });
+}
+
+function createWingArmMaterial(textures?: SharedTextures): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color: '#463327',
+    map: textures?.bone ?? null,
+    normalMap: textures?.boneNormal ?? null,
+    normalScale: new THREE.Vector2(1.1, 1.1),
+    roughnessMap: textures?.boneRough ?? null,
+    roughness: 0.92,
+    metalness: 0.05,
+    vertexColors: true,
+  });
+}
+
+/** Attaches a tapered bony segment (built along -Y) from `from` to `to`. */
+function addWingSegment(
+  parent: THREE.Object3D,
+  from: THREE.Vector3,
+  to: THREE.Vector3,
+  rProximal: number,
+  rDistal: number,
+  mat: THREE.Material,
+  segsLen = 7,
+  segsRad = 6
+): THREE.Mesh {
+  const delta = to.clone().sub(from);
+  const len = Math.max(0.001, delta.length());
+  const mesh = new THREE.Mesh(
+    createTaperedLimbGeo(len, rProximal, rDistal, 0.02, 0, segsLen, segsRad),
+    mat
+  );
+  mesh.position.copy(from);
+  mesh.quaternion.setFromUnitVectors(_wingDownAxis, delta.normalize());
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+
+/** Orients a +Y-built claw/thorn along `dir`, with an optional roll around its own axis. */
+function orientWingClaw(
+  mesh: THREE.Object3D,
+  origin: THREE.Vector3,
+  dir: THREE.Vector3,
+  roll = 0
+): void {
+  mesh.position.copy(origin);
+  mesh.quaternion.setFromUnitVectors(_wingUpAxis, dir.clone().normalize());
+  if (roll !== 0) mesh.rotateY(roll);
+}
+
+interface MembranePanelOpts {
+  /** Fan apex (wrist), in the same local frame as the two tips. */
+  wrist: THREE.Vector3;
+  tipA: THREE.Vector3;
+  tipB: THREE.Vector3;
+  /** Trailing-length multiplier (panels differ -> uneven, ragged trailing edge). */
+  len: number;
+  /** Scallop depth between the two spars. */
+  dip: number;
+  /** Pointed tatters / notches: [v centre, amplitude, gaussian width]. */
+  tears: Array<[number, number, number]>;
+  billowDir: THREE.Vector3;
+  billow: number;
+  /** Distances from the wing root mapped to the dark-root -> sunlit-tip vertex-colour ramp. */
+  shadeStart: number;
+  shadeEnd: number;
+  rows?: number;
+  cols?: number;
+}
+
+/**
+ * Builds one curved, tattered membrane panel fanning from the wrist between two spars.
+ * The trailing edge is a wavy/notched curve (differing per panel), with pointed tatters and
+ * V-notches; the sheet is cambered for a leathery billow. Vertex colours bake a warm
+ * root-to-tip gradient plus darker veins hugging the spar edges; UVs map to the shared
+ * wing-membrane canvas texture.
+ */
+function createMembranePanelGeo(opts: MembranePanelOpts): THREE.BufferGeometry {
+  const { wrist, tipA, tipB, len, dip, tears, billowDir, billow, shadeStart, shadeEnd } = opts;
+  const rows = opts.rows ?? 7;
+  const cols = opts.cols ?? 13;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  const ra = tipA.clone().sub(wrist);
+  const rb = tipB.clone().sub(wrist);
+  const bulge = billowDir.clone().normalize().multiplyScalar(billow);
+  const colCount = cols + 1;
+
+  for (let i = 0; i <= rows; i++) {
+    const u = i / rows; // 0 at the wrist -> 1 at the trailing edge
+    for (let j = 0; j <= cols; j++) {
+      const v = j / cols; // across between spar A (0) and spar B (1)
+      let trail = len * (1 - dip * Math.sin(Math.PI * v));
+      for (let t = 0; t < tears.length; t++) {
+        const [tc, amp, w] = tears[t];
+        const d = (v - tc) / w;
+        trail += len * amp * Math.exp(-d * d);
+      }
+      const r = (0.05 + 0.95 * u) * trail;
+      const x0 = wrist.x + (ra.x + (rb.x - ra.x) * v) * r;
+      const y0 = wrist.y + (ra.y + (rb.y - ra.y) * v) * r;
+      const z0 = wrist.z + (ra.z + (rb.z - ra.z) * v) * r;
+      // Gentle billow/camber: arches mid-panel, flattening onto the spars at v = 0 / 1
+      const arch = Math.sin(Math.PI * u) * (0.25 + 0.75 * Math.sin(Math.PI * v));
+      const x = x0 + bulge.x * arch;
+      const y = y0 + bulge.y * arch;
+      const z = z0 + bulge.z * arch;
+      positions.push(x, y, z);
+      uvs.push(Math.min(1, r / 1.3), v);
+
+      // Root-to-tip warm gradient + darker veins hugging the spars
+      const dist = Math.hypot(x, y, z);
+      const rootF = Math.max(0, Math.min(1, (dist - shadeStart) / Math.max(0.001, shadeEnd - shadeStart)));
+      const lum = 0.62 + 0.58 * rootF;
+      const edge = Math.min(v, 1 - v);
+      const vein = 0.66 + 0.34 * Math.min(1, edge / 0.17);
+      colors.push(
+        Math.min(1.6, lum * vein * 1.06),
+        Math.min(1.6, lum * vein * (0.84 + 0.1 * rootF)),
+        Math.min(1.6, lum * vein * (0.7 + 0.08 * rootF))
+      );
+    }
+  }
+
+  for (let i = 0; i < rows; i++) {
+    for (let j = 0; j < cols; j++) {
+      const i0 = i * colCount + j;
+      const i1 = i0 + colCount;
+      indices.push(i0, i1, i0 + 1);
+      indices.push(i0 + 1, i1, i1 + 1);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+interface MembranePanelSpec {
+  a: THREE.Vector3;
+  b: THREE.Vector3;
+  len: number;
+  dip: number;
+  tears: Array<[number, number, number]>;
+}
+
+/**
+ * Third-person monstrous wing (one side), authored in the fully spread frame:
+ * dark bony arm (root -> elbow -> wrist) with leading-edge thorns, 4 long finger spars
+ * with hooked tips, 4 tattered membrane panels, and 2 nails + 1 large curved claw at the wrist.
+ * Animate via applyMonstrousWingPose(); `root` is exposed as the rig's arm group.
+ */
+function buildMonstrousWing(
+  side: -1 | 1,
+  membraneMat: THREE.Material,
+  armMat: THREE.Material,
+  clawMat: THREE.Material,
+  scale = 1
+): MonstrousWingHandle {
+  const root = new THREE.Group();
+  root.name = side < 0 ? 'MonstrousWing_L' : 'MonstrousWing_R';
+  const sweep = new THREE.Group();
+  sweep.name = 'WingSweep';
+  root.add(sweep);
+  const flap = new THREE.Group();
+  flap.name = 'WingFlap';
+  sweep.add(flap);
+
+  // Authored in the fully spread frame: +X forward, +Y up, outboard = side * Z.
+  const P = (x: number, y: number, out: number) =>
+    new THREE.Vector3(x * scale, y * scale, side * out * scale);
+
+  const S = P(0, 0, 0);
+  const E = P(0.0, 0.3, 0.34);
+  const W = P(0.03, 0.46, 0.62);
+  const T1 = P(0.08, 0.54, 1.56); // leading (outer/top) finger tip
+  const T2 = P(-0.32, 0.44, 1.52);
+  const T3 = P(-0.62, 0.28, 1.32);
+  const T4 = P(-0.74, 0.1, 0.98); // innermost trailing finger tip
+  const I = P(-0.3, 0.06, 0.16); // inner membrane anchor near the shoulder/flank
+
+  // Shoulder socket + two dark shoulder spurs at the wing root
+  const shoulderSocket = new THREE.Mesh(createSocketCollarGeo(0.085 * scale, 0.12 * scale), armMat);
+  orientWingClaw(shoulderSocket, S.clone(), E.clone().sub(S));
+  flap.add(shoulderSocket);
+
+  const spurSpecs: Array<{ dir: THREE.Vector3; len: number; r: number; curve: number }> = [
+    { dir: P(-0.1, 0.86, 0.46), len: 0.36, r: 0.05, curve: 0.55 },
+    { dir: P(-0.42, 0.8, 0.34), len: 0.27, r: 0.04, curve: 0.5 },
+  ];
+  for (const spurSpec of spurSpecs) {
+    const spur = new THREE.Mesh(
+      createCurvedClawGeo(spurSpec.len * scale, spurSpec.r * scale, spurSpec.curve, 6, 5),
+      armMat
+    );
+    orientWingClaw(spur, P(0.0, 0.03, 0.03), spurSpec.dir);
+    spur.castShadow = true;
+    flap.add(spur);
+  }
+
+  // Dark bony wing arm: shoulder -> humerus -> elbow -> forearm -> wrist
+  addWingSegment(flap, S, E, 0.064 * scale, 0.046 * scale, armMat, 7, 7);
+  addWingSegment(flap, E, W, 0.048 * scale, 0.03 * scale, armMat, 7, 6);
+
+  const elbow = new THREE.Group();
+  elbow.position.copy(E);
+  flap.add(elbow);
+  const elbowKnuckle = new THREE.Mesh(
+    applyCavityAO(
+      new THREE.DodecahedronGeometry(0.055 * scale, 0),
+      (_x, y) => 0.56 + 0.44 * Math.max(0, y / (0.055 * scale))
+    ),
+    armMat
+  );
+  elbowKnuckle.castShadow = true;
+  elbow.add(elbowKnuckle);
+
+  const wrist = new THREE.Group();
+  wrist.position.copy(W);
+  flap.add(wrist);
+  const wristKnuckle = new THREE.Mesh(
+    applyCavityAO(
+      new THREE.DodecahedronGeometry(0.068 * scale, 0),
+      (_x, y) => 0.58 + 0.42 * Math.max(0, y / (0.068 * scale))
+    ),
+    armMat
+  );
+  wristKnuckle.scale.set(1.05, 0.95, 1.0);
+  wristKnuckle.castShadow = true;
+  wrist.add(wristKnuckle);
+
+  // 4 long finger spars radiating from the wrist, each ending in a small hooked claw
+  const fingerTips = [T1, T2, T3, T4];
+  for (let i = 0; i < fingerTips.length; i++) {
+    const T = fingerTips[i];
+    addWingSegment(flap, W, T, 0.03 * scale, 0.008 * scale, armMat, 8, 5);
+    const dir = T.clone().sub(W).normalize();
+    const hook = new THREE.Mesh(
+      createCurvedClawGeo((0.16 - i * 0.015) * scale, 0.021 * scale, 0.86, 6, 5),
+      clawMat
+    );
+    orientWingClaw(hook, T.clone().addScaledVector(dir, -0.025 * scale), dir);
+    hook.castShadow = true;
+    flap.add(hook);
+  }
+
+  // Thorns/spikes along the leading edge (humerus, forearm and the leading finger)
+  const addThorn = (
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    len: number,
+    baseR: number,
+    curve: number
+  ) => {
+    const thorn = new THREE.Mesh(createCurvedClawGeo(len * scale, baseR * scale, curve, 5, 5), armMat);
+    orientWingClaw(thorn, origin, dir);
+    thorn.castShadow = true;
+    flap.add(thorn);
+  };
+  const leadThornDir = (seed: number) =>
+    new THREE.Vector3(
+      0.1 + 0.06 * Math.sin(seed * 5.1),
+      0.86,
+      side * (0.44 + 0.08 * Math.cos(seed * 4.3))
+    ).normalize();
+  const addThornsAlong = (
+    from: THREE.Vector3,
+    to: THREE.Vector3,
+    count: number,
+    baseLen: number,
+    seed: number
+  ) => {
+    for (let i = 0; i < count; i++) {
+      const t = (i + 0.6) / (count + 0.4);
+      const p = from.clone().lerp(to, t);
+      p.y += 0.02 * scale;
+      p.z += side * 0.02 * scale;
+      addThorn(p, leadThornDir(seed + i), baseLen + (i % 2) * 0.04, 0.03, 0.42);
+    }
+  };
+  addThornsAlong(S, E, 2, 0.25, 0.4);
+  addThornsAlong(E, W, 2, 0.23, 1.7);
+  addThornsAlong(W, T1, 3, 0.21, 3.1);
+
+  // 2 nails + 1 large curved claw hook clustered at the wrist top (clearly visible from side & back)
+  const bigClaw = new THREE.Mesh(createCurvedClawGeo(0.42 * scale, 0.046 * scale, 0.95, 8, 6), clawMat);
+  orientWingClaw(
+    bigClaw,
+    W.clone().add(new THREE.Vector3(0.0, 0.045 * scale, side * 0.02 * scale)),
+    new THREE.Vector3(0.18, 0.84, side * 0.5).normalize()
+  );
+  bigClaw.castShadow = true;
+  flap.add(bigClaw);
+
+  const nailSpecs: Array<{ off: THREE.Vector3; dir: THREE.Vector3; len: number }> = [
+    {
+      off: new THREE.Vector3(0.07, 0.015, side * 0.07),
+      dir: new THREE.Vector3(0.55, 0.72, side * 0.42).normalize(),
+      len: 0.23,
+    },
+    {
+      off: new THREE.Vector3(-0.06, 0.02, side * 0.06),
+      dir: new THREE.Vector3(-0.3, 0.83, side * 0.46).normalize(),
+      len: 0.2,
+    },
+  ];
+  for (const nailSpec of nailSpecs) {
+    const nail = new THREE.Mesh(
+      createCurvedClawGeo(nailSpec.len * scale, 0.025 * scale, 0.26, 6, 5),
+      clawMat
+    );
+    orientWingClaw(nail, W.clone().addScaledVector(nailSpec.off, scale), nailSpec.dir);
+    nail.castShadow = true;
+    flap.add(nail);
+  }
+
+  // 4 tattered membrane panels: differing trailing lengths + pointed tatters/V-notches
+  const panels: MembranePanelSpec[] = [
+    { a: T1, b: T2, len: 1.02, dip: 0.26, tears: [[0.38, 0.2, 0.085], [0.7, -0.26, 0.075]] },
+    { a: T2, b: T3, len: 0.96, dip: 0.24, tears: [[0.28, -0.22, 0.08], [0.58, 0.22, 0.09]] },
+    { a: T3, b: T4, len: 0.9, dip: 0.28, tears: [[0.4, 0.24, 0.09], [0.72, -0.24, 0.08]] },
+    { a: T4, b: I, len: 0.86, dip: 0.2, tears: [[0.36, 0.2, 0.1], [0.66, -0.2, 0.09]] },
+  ];
+  for (const panel of panels) {
+    const geo = createMembranePanelGeo({
+      wrist: W,
+      tipA: panel.a,
+      tipB: panel.b,
+      len: panel.len,
+      dip: panel.dip,
+      tears: panel.tears,
+      billowDir: new THREE.Vector3(0.34, 0.92, 0),
+      billow: 0.075 * scale,
+      shadeStart: 0.55 * scale,
+      shadeEnd: 1.78 * scale,
+    });
+    const membrane = new THREE.Mesh(geo, membraneMat);
+    membrane.castShadow = true;
+    membrane.receiveShadow = true;
+    flap.add(membrane);
+  }
+
+  const tipNode = new THREE.Object3D();
+  tipNode.position.copy(T1);
+  flap.add(tipNode);
+
+  applyMonstrousWingPose({ root, sweep, flap, elbow, wrist, tipNode }, side, WING_REST_SPREAD, 0, 0);
+  return { root, sweep, flap, elbow, wrist, tipNode };
+}
+
+/**
+ * Poses a third-person wing from the smoothed `spread` (0.28 rest -> 1.0 gliding) and the
+ * downstroke wave `flapWave` (radians, 0..~0.82). Rest: furled back/up over the flanks and
+ * foreshortened; gliding: extended outboard with a slight upward dihedral and slight forward
+ * sweep. Subtle idle sway keeps the furled wings alive.
+ */
+function applyMonstrousWingPose(
+  wing: MonstrousWingHandle,
+  side: -1 | 1,
+  spread: number,
+  flapWave: number,
+  time: number
+): void {
+  const s = THREE.MathUtils.clamp(spread, 0, 1);
+  const idle = 1 - s * 0.55;
+  const yaw =
+    THREE.MathUtils.lerp(-WING_REST_YAW, WING_SPREAD_YAW, s) -
+    0.14 * flapWave +
+    Math.sin(time * 0.85 + side * 0.7) * 0.035 * idle;
+  const roll =
+    THREE.MathUtils.lerp(WING_REST_DROOP, -WING_SPREAD_DIHEDRAL, s) +
+    flapWave +
+    Math.sin(time * 1.25 + side * 0.4) * 0.03 * idle;
+  wing.sweep.rotation.y = side * yaw;
+  wing.flap.rotation.x = side * roll;
+  wing.flap.rotation.z = side * Math.sin(time * 1.05 + side * 1.3) * 0.022 * idle;
+  wing.flap.scale.set(1, 1, THREE.MathUtils.lerp(WING_REST_SCALE_Z, 1, s));
+  wing.root.position.set(
+    0.30 - 0.02 * (1 - s) + Math.sin(time * 0.7 + side * 0.9) * 0.008 * idle,
+    0.10 + 0.11 * (1 - s) + Math.sin(time * 1.1 + side * 0.5) * 0.006 * idle,
+    side * (0.26 + 0.15 * (1 - s))
+  );
+}
+
+/**
+ * First-person monstrous wing edge (one side), authored in camera-local spread coordinates
+ * (outboard = side * X, -Z forward) so the wing frames the lower-left / lower-right edge of
+ * the view: dark arm spar + 2 finger spars with hooks, 2 nails + 1 big curved claw at the
+ * wrist top, a leading thorn, and 2 tattered membrane panels.
+ */
+function buildFirstPersonWing(
+  side: -1 | 1,
+  membraneMat: THREE.Material,
+  armMat: THREE.Material,
+  clawMat: THREE.Material
+): FirstPersonWingHandle {
+  const root = new THREE.Group();
+  root.name = side < 0 ? 'FP_MonstrousWing_L' : 'FP_MonstrousWing_R';
+
+  const P = (out: number, y: number, fwd: number) => new THREE.Vector3(side * out, y, fwd);
+  const S = P(0, 0, 0);
+  const E = P(0.16, 0.15, -0.12);
+  const W = P(0.3, 0.36, -0.26);
+  const T1 = P(0.62, 0.58, -0.36);
+  const T2 = P(0.56, 0.14, -0.42);
+  const I = P(0.1, -0.26, -0.1);
+
+  addWingSegment(root, S, E, 0.072, 0.052, armMat, 7, 7);
+  addWingSegment(root, E, W, 0.052, 0.034, armMat, 7, 6);
+
+  const wristKnuckle = new THREE.Mesh(
+    applyCavityAO(new THREE.DodecahedronGeometry(0.072, 0), (_x, y) => 0.56 + 0.44 * Math.max(0, y / 0.072)),
+    armMat
+  );
+  wristKnuckle.position.copy(W);
+  wristKnuckle.castShadow = true;
+  root.add(wristKnuckle);
+
+  // 2 finger spars framing the edge of the view; the leading spar ends in a hooked claw
+  addWingSegment(root, W, T1, 0.036, 0.012, armMat, 8, 6);
+  addWingSegment(root, W, T2, 0.032, 0.01, armMat, 8, 6);
+  {
+    const dir = T1.clone().sub(W).normalize();
+    const hook = new THREE.Mesh(createCurvedClawGeo(0.2, 0.026, 0.85, 6, 5), clawMat);
+    orientWingClaw(hook, T1.clone().addScaledVector(dir, -0.03), dir);
+    hook.castShadow = true;
+    root.add(hook);
+  }
+
+  // 2 nails + 1 larger curved claw at the wrist
+  const bigClaw = new THREE.Mesh(createCurvedClawGeo(0.4, 0.048, 0.95, 8, 6), clawMat);
+  orientWingClaw(
+    bigClaw,
+    W.clone().add(new THREE.Vector3(0, 0.05, 0)),
+    new THREE.Vector3(side * 0.34, 0.82, -0.42).normalize()
+  );
+  bigClaw.castShadow = true;
+  root.add(bigClaw);
+  const nailSpecs: Array<{ off: THREE.Vector3; dir: THREE.Vector3; len: number; r: number }> = [
+    {
+      off: new THREE.Vector3(side * 0.07, 0.02, -0.02),
+      dir: new THREE.Vector3(side * 0.55, 0.68, -0.44).normalize(),
+      len: 0.22,
+      r: 0.025,
+    },
+    {
+      off: new THREE.Vector3(side * -0.05, 0.03, -0.03),
+      dir: new THREE.Vector3(side * -0.08, 0.86, -0.38).normalize(),
+      len: 0.19,
+      r: 0.022,
+    },
+  ];
+  for (const nailSpec of nailSpecs) {
+    const nail = new THREE.Mesh(createCurvedClawGeo(nailSpec.len, nailSpec.r, 0.28, 6, 5), clawMat);
+    orientWingClaw(nail, W.clone().add(nailSpec.off), nailSpec.dir);
+    nail.castShadow = true;
+    root.add(nail);
+  }
+
+  // Leading-edge thorn on the humerus
+  const thorn = new THREE.Mesh(createCurvedClawGeo(0.24, 0.032, 0.42, 5, 5), armMat);
+  orientWingClaw(
+    thorn,
+    S.clone().lerp(E, 0.62).add(new THREE.Vector3(0, 0.02, 0)),
+    new THREE.Vector3(side * 0.48, 0.82, -0.16).normalize()
+  );
+  thorn.castShadow = true;
+  root.add(thorn);
+
+  // 2 tattered membrane panels fanning from the wrist along the screen edge
+  const panels: MembranePanelSpec[] = [
+    { a: T1, b: T2, len: 0.98, dip: 0.24, tears: [[0.4, 0.2, 0.09], [0.72, -0.24, 0.08]] },
+    { a: T2, b: I, len: 0.94, dip: 0.22, tears: [[0.36, -0.2, 0.09], [0.66, 0.22, 0.09]] },
+  ];
+  for (const panel of panels) {
+    const geo = createMembranePanelGeo({
+      wrist: W,
+      tipA: panel.a,
+      tipB: panel.b,
+      len: panel.len,
+      dip: panel.dip,
+      tears: panel.tears,
+      billowDir: new THREE.Vector3(side * 0.28, 0.82, -0.3),
+      billow: 0.06,
+      shadeStart: 0.3,
+      shadeEnd: 1.18,
+    });
+    const membrane = new THREE.Mesh(geo, membraneMat);
+    membrane.castShadow = true;
+    membrane.receiveShadow = true;
+    root.add(membrane);
+  }
+
+  applyFirstPersonWingPose({ root, side }, 0.22, 0, 0);
+  return { root, side };
+}
+
+/**
+ * Poses a first-person wing: tucked low and near the edge at rest, raised and spread wider
+ * toward the screen edges while gliding, with a quick downstroke/recover on a wing beat.
+ */
+function applyFirstPersonWingPose(
+  wing: FirstPersonWingHandle,
+  spread: number,
+  flapWave: number,
+  time: number
+): void {
+  const side = wing.side;
+  const s = THREE.MathUtils.clamp(spread, 0, 1);
+  const idle = 1 - s * 0.5;
+  wing.root.position.set(
+    side * (0.42 + 0.1 * s + Math.sin(time * 1.7 + side * 0.6) * 0.008 * idle),
+    -0.34 + 0.045 * s - 0.06 * flapWave + Math.sin(time * 1.15 + side * 0.3) * 0.008 * idle,
+    -0.52 - 0.055 * s
+  );
+  wing.root.rotation.set(
+    -0.1 + 0.06 * s + 0.26 * flapWave,
+    side * (0.14 * (1 - s) - 0.16 * s),
+    side * (-0.3 * (1 - s) + 0.22 * s - 0.55 * flapWave)
+  );
+  wing.root.scale.setScalar(0.94 + 0.06 * s);
 }
 
 /**
@@ -2796,21 +3479,48 @@ export function buildXenogorgon3DMesh(
   }
 
   // =========================================================================
-  // 6. RAPTORIAL (2-FINGER) FORELIMBS
+  // 6. FORELIMBS — RAPTORIAL 2-FINGER CLAWS / CLASSIC CLAWS / MONSTROUS WINGS
   // =========================================================================
-  const leftArmHandle =
-    limbCfg.forelimbType === 'raptorial_2finger'
-      ? buildRaptorialForelimb(-1, chitinMat, fleshMat, spikeMat, boneMat, 0.92)
-      : buildLegacyClawAssembly(appearance.clawStyle, chitinMat, fleshMat, spikeMat, 0.92);
-  leftArmHandle.shoulder.position.set(0.32, -0.02, -0.28);
-  bodyGroup.add(leftArmHandle.shoulder);
+  const isWinged = limbCfg.forelimbType === 'monstrous_wings';
+  const wingMembraneMat = isWinged ? createWingMembraneMaterial(textures) : null;
+  const wingArmMat = isWinged ? createWingArmMaterial(textures) : null;
+  let wingLeft: MonstrousWingHandle | null = null;
+  let wingRight: MonstrousWingHandle | null = null;
+  let leftArmHandle: RaptorialArmHandle;
+  let rightArmHandle: RaptorialArmHandle;
 
-  const rightArmHandle =
-    limbCfg.forelimbType === 'raptorial_2finger'
-      ? buildRaptorialForelimb(1, chitinMat, fleshMat, spikeMat, boneMat, 0.92)
-      : buildLegacyClawAssembly(appearance.clawStyle, chitinMat, fleshMat, spikeMat, 0.92);
-  rightArmHandle.shoulder.position.set(0.32, -0.02, 0.28);
-  bodyGroup.add(rightArmHandle.shoulder);
+  if (isWinged && wingMembraneMat && wingArmMat) {
+    // Monstrous Wings replace the clawed forelimbs entirely; the wing roots sit high on the upper back.
+    wingLeft = buildMonstrousWing(-1, wingMembraneMat, wingArmMat, boneMat);
+    wingRight = buildMonstrousWing(1, wingMembraneMat, wingArmMat, boneMat);
+    bodyGroup.add(wingLeft.root, wingRight.root);
+    leftArmHandle = {
+      shoulder: wingLeft.root,
+      elbow: wingLeft.elbow,
+      wrist: wingLeft.wrist,
+      tipNode: wingLeft.tipNode,
+    };
+    rightArmHandle = {
+      shoulder: wingRight.root,
+      elbow: wingRight.elbow,
+      wrist: wingRight.wrist,
+      tipNode: wingRight.tipNode,
+    };
+  } else {
+    leftArmHandle =
+      limbCfg.forelimbType === 'raptorial_2finger'
+        ? buildRaptorialForelimb(-1, chitinMat, fleshMat, spikeMat, boneMat, 0.92)
+        : buildLegacyClawAssembly(appearance.clawStyle, chitinMat, fleshMat, spikeMat, 0.92);
+    leftArmHandle.shoulder.position.set(0.32, -0.02, -0.28);
+    bodyGroup.add(leftArmHandle.shoulder);
+
+    rightArmHandle =
+      limbCfg.forelimbType === 'raptorial_2finger'
+        ? buildRaptorialForelimb(1, chitinMat, fleshMat, spikeMat, boneMat, 0.92)
+        : buildLegacyClawAssembly(appearance.clawStyle, chitinMat, fleshMat, spikeMat, 0.92);
+    rightArmHandle.shoulder.position.set(0.32, -0.02, 0.28);
+    bodyGroup.add(rightArmHandle.shoulder);
+  }
 
   // =========================================================================
   // 7. SPIDER-LIKE MID-LIMBS (LEFT & RIGHT ALONG TORSO + EXTENDED ABDOMEN)
@@ -3144,6 +3854,7 @@ export function buildXenogorgon3DMesh(
   let smoothBroodBoost = 0;
   let smoothHeatGlow = 0;
   let sacPulsePhase = 0;
+  let wingSpread = WING_REST_SPREAD;
   const tailYaw = new Float32Array(tailSegCount);
   const tailYawVel = new Float32Array(tailSegCount);
 
@@ -3183,6 +3894,8 @@ export function buildXenogorgon3DMesh(
       treadmillMode = false,
       previewAnim = 'idle',
       showRigGuides = false,
+      isGliding = false,
+      wingFlap = 0,
     }) => {
       const safeDt = Math.min(0.05, Math.max(0.001, dt));
 
@@ -3600,8 +4313,36 @@ export function buildXenogorgon3DMesh(
           Math.max(0, tailSlamWave) * 0.08;
       }
 
-      // Raptorial Forelimb / Slash animation
-      if (slashTimer > 0) {
+      // Forelimb animation — monstrous wings use spread/fold + wing-beat; claws keep the slash swing
+      if (isWinged && wingLeft && wingRight) {
+        const flapImpulse = THREE.MathUtils.clamp(wingFlap, 0, 1);
+        const flapPhase = 1 - flapImpulse; // 0 at trigger -> 1 when the beat is spent (~0.385 s)
+        // Fast downstroke (first ~38% of the beat) then a softer recover, like a real wing beat.
+        const flapDown =
+          flapPhase < 0.38
+            ? Math.sin((flapPhase / 0.38) * Math.PI * 0.5)
+            : Math.cos(((flapPhase - 0.38) / 0.62) * Math.PI * 0.5);
+        const flapWave = flapImpulse > 0.001 ? flapDown * WING_FLAP_AMP : 0;
+
+        // Rest 0.28 -> 1.0 while gliding; ~0.55 airborne without gliding (detected from the
+        // terrain elevation the engine passes via worldPos + groundHeightAt; editor preview has neither).
+        let wingTarget = isGliding ? 1.0 : WING_REST_SPREAD;
+        if (!isGliding) {
+          let wingElevation = -1;
+          if (worldPos && groundHeightAt) {
+            wingElevation = worldPos.y - groundHeightAt(worldPos.x, worldPos.z);
+          }
+          const airborneWing = treadmillMode && wingElevation > 0.35;
+          if (airborneWing) wingTarget = 0.55;
+        }
+        if (flapImpulse > 0.001) {
+          // A fresh beat snaps the wings open for the downstroke before they settle back.
+          wingTarget = Math.max(wingTarget, 0.55 + 0.45 * Math.min(1, flapImpulse * 1.5));
+        }
+        wingSpread = THREE.MathUtils.damp(wingSpread, wingTarget, 7.5, safeDt);
+        applyMonstrousWingPose(wingLeft, -1, wingSpread, flapWave, time);
+        applyMonstrousWingPose(wingRight, 1, wingSpread, flapWave, time);
+      } else if (slashTimer > 0) {
         const swing = Math.sin((1 - slashTimer / 0.18) * Math.PI);
         if (slashDir >= 0) {
           rightArmHandle.shoulder.rotation.y = swing * 1.1;
@@ -3809,6 +4550,10 @@ export interface FirstPersonRig {
     isSpittingAcid?: boolean;
     eggLayProgress?: number;
     sacTransferStage?: 'idle' | 'transferring' | 'birthing';
+    /** Monstrous Wings: true while gliding (wing edges spread wide toward the screen edges). */
+    isGliding?: boolean;
+    /** Monstrous Wings: 0..1 impulse from a fresh wing beat. */
+    wingFlap?: number;
   }) => void;
   dispose: () => void;
 }
@@ -3870,6 +4615,7 @@ export function buildFirstPersonRig(
 
   const root = new THREE.Group();
   const isRaptorial = appearance.limbs.forelimbType === 'raptorial_2finger';
+  const isWinged = appearance.limbs.forelimbType === 'monstrous_wings';
 
   const makeFPArm = (side: -1 | 1) => {
     const pivot = new THREE.Group();
@@ -3942,9 +4688,25 @@ export function buildFirstPersonRig(
     return pivot;
   };
 
-  const leftArm = makeFPArm(-1);
-  const rightArm = makeFPArm(1);
-  root.add(leftArm, rightArm);
+  let leftArm: THREE.Group;
+  let rightArm: THREE.Group;
+  let fpWingLeft: FirstPersonWingHandle | null = null;
+  let fpWingRight: FirstPersonWingHandle | null = null;
+  if (isWinged) {
+    // Monstrous Wings replace the clawed arms: dark wing spars + tattered membrane frame the view edges.
+    const fpWingMembraneMat = createWingMembraneMaterial(textures);
+    const fpWingArmMat = createWingArmMaterial(textures);
+    fpWingLeft = buildFirstPersonWing(-1, fpWingMembraneMat, fpWingArmMat, clawMat);
+    fpWingRight = buildFirstPersonWing(1, fpWingMembraneMat, fpWingArmMat, clawMat);
+    leftArm = fpWingLeft.root;
+    rightArm = fpWingRight.root;
+    root.add(leftArm, rightArm);
+  } else {
+    leftArm = makeFPArm(-1);
+    rightArm = makeFPArm(1);
+    root.add(leftArm, rightArm);
+  }
+  let fpWingSpread = 0.22;
 
   // Bottom-center Demogorgon lower-petal / mandible rim for Thermal Breath eruption
   const jawGroup = new THREE.Group();
@@ -3979,6 +4741,8 @@ export function buildFirstPersonRig(
       isSpittingAcid = false,
       eggLayProgress = 0,
       sacTransferStage = 'idle',
+      isGliding = false,
+      wingFlap = 0,
     }) => {
       const brace = eggLayProgress > 0 && eggLayProgress < 1 ? Math.sin(eggLayProgress * Math.PI) : 0;
       const bobAmp = (isSprinting ? 0.036 : 0.022) * speedRatio + 0.004;
@@ -3987,27 +4751,47 @@ export function buildFirstPersonRig(
       const bobX = Math.cos(gaitPhase * bobFreq * 0.5) * bobAmp * 0.7;
       const climbPitch = (isClimbing ? 0.35 : 0) - brace * 0.16;
 
-      leftArm.position.set(-0.42 + bobX - brace * 0.06, -0.34 + bobY - brace * 0.05, -0.52);
-      rightArm.position.set(0.42 - bobX + brace * 0.06, -0.34 - bobY * 0.7 - brace * 0.05, -0.52);
-
-      if (slashTimer > 0) {
-        const prog = 1 - slashTimer / 0.18;
-        const lunge = Math.sin(prog * Math.PI);
-        if (slashDir >= 0) {
-          rightArm.position.z = -0.52 - lunge * 0.28;
-          rightArm.position.x = 0.42 - lunge * 0.28;
-          rightArm.rotation.set(lunge * 0.55, lunge * 0.45, lunge * 0.6);
-          leftArm.rotation.set(climbPitch, 0, 0);
-        } else {
-          leftArm.position.z = -0.52 - lunge * 0.28;
-          leftArm.position.x = -0.42 + lunge * 0.28;
-          leftArm.rotation.set(lunge * 0.55, -lunge * 0.45, -lunge * 0.6);
-          rightArm.rotation.set(climbPitch, 0, 0);
+      if (isWinged && fpWingLeft && fpWingRight) {
+        // Monstrous wing edges: tucked low at the screen edges at rest, raised and spread wider
+        // toward the edges while gliding, with a quick downstroke/recover on a wing beat.
+        const fpDt = 1 / 60;
+        const flapImpulse = THREE.MathUtils.clamp(wingFlap, 0, 1);
+        const flapPhase = 1 - flapImpulse;
+        const flapDown =
+          flapPhase < 0.38
+            ? Math.sin((flapPhase / 0.38) * Math.PI * 0.5)
+            : Math.cos(((flapPhase - 0.38) / 0.62) * Math.PI * 0.5);
+        const flapWave = flapImpulse > 0.001 ? flapDown * WING_FLAP_AMP : 0;
+        let wingTarget = isGliding ? 1 : 0.22;
+        if (flapImpulse > 0.001) {
+          wingTarget = Math.max(wingTarget, 0.55 + 0.45 * Math.min(1, flapImpulse * 1.5));
         }
+        fpWingSpread = THREE.MathUtils.damp(fpWingSpread, wingTarget, 8, fpDt);
+        applyFirstPersonWingPose(fpWingLeft, fpWingSpread, flapWave, time);
+        applyFirstPersonWingPose(fpWingRight, fpWingSpread, flapWave, time);
       } else {
-        const idleSway = Math.sin(time * 2.1) * 0.025;
-        leftArm.rotation.set(climbPitch + idleSway, 0, 0);
-        rightArm.rotation.set(climbPitch - idleSway, 0, 0);
+        leftArm.position.set(-0.42 + bobX - brace * 0.06, -0.34 + bobY - brace * 0.05, -0.52);
+        rightArm.position.set(0.42 - bobX + brace * 0.06, -0.34 - bobY * 0.7 - brace * 0.05, -0.52);
+
+        if (slashTimer > 0) {
+          const prog = 1 - slashTimer / 0.18;
+          const lunge = Math.sin(prog * Math.PI);
+          if (slashDir >= 0) {
+            rightArm.position.z = -0.52 - lunge * 0.28;
+            rightArm.position.x = 0.42 - lunge * 0.28;
+            rightArm.rotation.set(lunge * 0.55, lunge * 0.45, lunge * 0.6);
+            leftArm.rotation.set(climbPitch, 0, 0);
+          } else {
+            leftArm.position.z = -0.52 - lunge * 0.28;
+            leftArm.position.x = -0.42 + lunge * 0.28;
+            leftArm.rotation.set(lunge * 0.55, -lunge * 0.45, -lunge * 0.6);
+            rightArm.rotation.set(climbPitch, 0, 0);
+          }
+        } else {
+          const idleSway = Math.sin(time * 2.1) * 0.025;
+          leftArm.rotation.set(climbPitch + idleSway, 0, 0);
+          rightArm.rotation.set(climbPitch - idleSway, 0, 0);
+        }
       }
 
       const mawOpen = isBreathing || isSpittingAcid;

@@ -6,7 +6,7 @@ export type ClawStyle = 'triple' | 'scythe' | 'crusher';
 export type MawState = 'closed' | 'splayed' | 'open';
 export type BroodSacContents = 'empty' | 'egg_sac' | 'hatching';
 export type EggTextureStyle = 'smooth' | 'veined' | 'crystalline';
-export type ForelimbType = 'raptorial_2finger' | 'legacy';
+export type ForelimbType = 'raptorial_2finger' | 'legacy' | 'monstrous_wings';
 export type HindLegType = 'digitigrade' | 'plantigrade';
 export type NonSlipPadTexture = 'ridged' | 'hex' | 'suction';
 export type EvolutionCategory = 'Thermal/Offense' | 'Mobility/Stealth' | 'Brood/Armor';
@@ -227,6 +227,8 @@ export interface ComputedMatriarchStats {
   leapDamageMultiplier: number;
   leapStunSec: number;
   reflectRatio: number;
+  /** True when the forelimbs are the monstrous wings: they replace the claws and grant Wing Glide. */
+  hasMonstrousWings: boolean;
 }
 
 export interface AppearancePreset {
@@ -519,7 +521,7 @@ export function sanitizeAppearance(raw: unknown): CharacterAppearance {
   const validMaw: MawState[] = ['closed', 'splayed', 'open'];
   const validContents: BroodSacContents[] = ['empty', 'egg_sac', 'hatching'];
   const validEggTex: EggTextureStyle[] = ['smooth', 'veined', 'crystalline'];
-  const validForelimb: ForelimbType[] = ['raptorial_2finger', 'legacy'];
+  const validForelimb: ForelimbType[] = ['raptorial_2finger', 'legacy', 'monstrous_wings'];
   const validHindLeg: HindLegType[] = ['digitigrade', 'plantigrade'];
   const validPadTex: NonSlipPadTexture[] = ['ridged', 'hex', 'suction'];
 
@@ -981,6 +983,7 @@ export function computeMatriarchStats(
   const noiseMultiplier = isStalker ? 0 : Math.max(0.25, 1 - state.mobilityBranch * 0.25);
   const silentMovement = isStalker;
   const instantWoodDestruction = isPyre;
+  const hasMonstrousWings = appearance.limbs.forelimbType === 'monstrous_wings';
 
   return {
     evolvedForm,
@@ -1002,5 +1005,6 @@ export function computeMatriarchStats(
     noiseMultiplier,
     silentMovement,
     instantWoodDestruction,
+    hasMonstrousWings,
   };
 }

@@ -123,6 +123,9 @@ const INITIAL_HUD: HudSnapshot = {
   lifeChoice: null,
   lifeForm: null,
   lineage: null,
+  hasWings: false,
+  wingFlapReady: false,
+  airborne: false,
 };
 
 export default function App() {
@@ -226,6 +229,9 @@ export default function App() {
     const choiceParam = params.get('choice');
     if (choiceParam) {
       engine.debugOpenChoice(choiceParam);
+    }
+    if (params.get('wings') === '1') {
+      engine.debugSetWings(true);
     }
 
     engine.startLoop();

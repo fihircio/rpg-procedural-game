@@ -473,3 +473,20 @@ export function getWeatherModifiers(weather: WeatherKind, intensity: number): We
     label: 'Clear',
   };
 }
+
+// ---------------------------------------------------------------------------
+// Monstrous Wings — the wing forelimb's Wing Glide capability
+// ---------------------------------------------------------------------------
+
+/** How high above the ground a wing-glide can start (the plain canopy glide needs 35). */
+export const WING_GLIDE_MIN_HEIGHT = 8;
+/** Gravity while wing-gliding (the plain canopy glide uses 190). */
+export const WING_GLIDE_FALL_ACCEL = 150;
+/** Fastest a wing-glide can sink (the plain canopy glide caps the sink at 85). */
+export const WING_GLIDE_MAX_FALL_SPEED = 40;
+/** Forward speed bonus while wing-gliding (the plain canopy glide gives 1.28). */
+export const WING_GLIDE_SPEED_MULT = 1.55;
+/** Upward launch speed of one wing beat. */
+export const WING_FLAP_IMPULSE = 85;
+/** Seconds between wing beats. */
+export const WING_FLAP_COOLDOWN = 1.6;

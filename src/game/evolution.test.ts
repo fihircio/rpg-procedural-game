@@ -21,7 +21,12 @@ import {
   resolveEvolvedForm,
   sanitizeAppearance,
 } from './evolution';
-import type { AffinityPath, EvolutionState } from './evolution';
+import type {
+  AffinityPath,
+  CharacterAppearance,
+  EvolutionState,
+  ForelimbType,
+} from './evolution';
 
 test('evolution upgrade purchases spend biomass, respect max caps, and reject insufficient biomass', () => {
   let state = createInitialEvolutionState();
@@ -788,6 +793,94 @@ test('getUpgradeBlockReason reports lineage at the rival apex tier, and affinity
   const broodCommitted: EvolutionState = { ...createInitialEvolutionState(), lineage: 'brood', thermalBranch: 2 };
   assert.equal(getUpgradeBlockReason(broodCommitted, rich, 'thermalBranch'), 'lineage');
   assert.notEqual(getUpgradeBlockReason(broodCommitted, rich, 'broodBranch'), 'lineage');
+});
+
+// ---------------------------------------------------------------------------
+// Monstrous Wings: a forelimb capability, not a stat package.
+// ---------------------------------------------------------------------------
+
+test('default appearance uses raptorial forelimbs and grants no monstrous wings', () => {
+  const appearance = createDefaultAppearance();
+  assert.equal(appearance.limbs.forelimbType, 'raptorial_2finger');
+
+  const stats = computeMatriarchStats(createInitialEvolutionState(), appearance);
+  assert.equal(stats.hasMonstrousWings, false);
+});
+
+test('sanitizeAppearance round-trips every forelimb type and falls back to raptorial for unknown values', () => {
+  const base = JSON.parse(JSON.stringify(createDefaultAppearance())) as CharacterAppearance;
+
+  for (const forelimbType of ['monstrous_wings', 'legacy', 'raptorial_2finger'] as const) {
+    const raw = JSON.parse(JSON.stringify(base)) as CharacterAppearance;
+    raw.limbs.forelimbType = forelimbType;
+    assert.equal(
+      sanitizeAppearance(raw).limbs.forelimbType,
+      forelimbType,
+      `${forelimbType} must survive sanitization`
+    );
+  }
+
+  // Unknown strings are not trusted; the sanitizer falls back to the default forelimbs.
+  const unknownForelimb = JSON.parse(JSON.stringify(base)) as { limbs: { forelimbType: string } };
+  unknownForelimb.limbs.forelimbType = 'dragon';
+  assert.equal(sanitizeAppearance(unknownForelimb).limbs.forelimbType, 'raptorial_2finger');
+});
+
+test('hasMonstrousWings tracks only the forelimb type and no other matriarch stat changes with it', () => {
+  const states: EvolutionState[] = [
+    createInitialEvolutionState(),
+    {
+      ...createInitialEvolutionState(),
+      bodyGrowth: 2,
+      thermalBranch: 3,
+      thermalOverdrive: 2,
+      spikedCarapace: 1,
+      activeForm: 'pyre_maw',
+    },
+    {
+      ...createInitialEvolutionState(),
+      bodyGrowth: 1,
+      mobilityBranch: 3,
+      glacierLeap: 2,
+      activeForm: 'stalker_arachnid',
+    },
+    {
+      ...createInitialEvolutionState(),
+      broodBranch: 3,
+      spikedCarapace: 2,
+      activeForm: 'brood_matriarch',
+    },
+  ];
+  const base = createDefaultAppearance();
+  const withForelimb = (forelimbType: ForelimbType): CharacterAppearance => ({
+    ...base,
+    limbs: { ...base.limbs, forelimbType },
+  });
+
+  for (const state of states) {
+    const wings = computeMatriarchStats(state, withForelimb('monstrous_wings'));
+    const legacy = computeMatriarchStats(state, withForelimb('legacy'));
+    const raptorial = computeMatriarchStats(state, withForelimb('raptorial_2finger'));
+    const label = state.activeForm;
+
+    assert.equal(wings.hasMonstrousWings, true, `${label}: wings report the capability`);
+    assert.equal(legacy.hasMonstrousWings, false, `${label}: legacy forelimbs do not`);
+    assert.equal(raptorial.hasMonstrousWings, false, `${label}: raptorial forelimbs do not`);
+
+    // Normalising only the flag and deep-comparing the full stat objects proves the wings
+    // are a capability, not a stat package: every other field must be identical.
+    assert.deepEqual(
+      { ...wings, hasMonstrousWings: false },
+      legacy,
+      `${label}: wings must not change any stat vs legacy`
+    );
+    assert.deepEqual(
+      { ...wings, hasMonstrousWings: false },
+      raptorial,
+      `${label}: wings must not change any stat vs raptorial`
+    );
+    assert.deepEqual(legacy, raptorial, `${label}: legacy and raptorial stats must match`);
+  }
 });
 
 

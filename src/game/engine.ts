@@ -169,6 +169,12 @@ import {
   stepSurvivalResources,
   THERMAL_HALF_ANGLE,
   THIRD_PERSON_ZOOM_DEFAULT,
+  WING_FLAP_COOLDOWN,
+  WING_FLAP_IMPULSE,
+  WING_GLIDE_FALL_ACCEL,
+  WING_GLIDE_MAX_FALL_SPEED,
+  WING_GLIDE_MIN_HEIGHT,
+  WING_GLIDE_SPEED_MULT,
 } from './rules';
 import {
   AcidCrater,
@@ -478,6 +484,9 @@ export class GameEngine {
   private lastPlayerX = 0;
   private lastPlayerY = 0;
   private thermalAffinityTicks = 0;
+  // Wing Glide: cooldown between wing beats, and a short animation impulse for the rig.
+  private wingFlapCooldown = 0;
+  private wingFlapAnim = 0;
 
   // Lifecycle: a run starts as an egg and grows through the stages in lifecycle.ts.
   private lifeStage: LifeStage = 'egg';
@@ -960,6 +969,25 @@ export class GameEngine {
     this.enterLifeStage('facehugger');
     this.spawnFloatingText(this.player.x, this.player.y, 'HATCHED', '#fde047', 1.6, '🥚', 'alert');
     this.emitHud();
+  }
+
+  /** True when the current body actually has the monstrous wings (adult-stage body + wing forelimb). */
+  private hasWingsActive(): boolean {
+    return (
+      computeMatriarchStats(this.evolution, this.appearance).hasMonstrousWings &&
+      getLifeStageDef(this.lifeStage).body === 'matriarch'
+    );
+  }
+
+  /** Test hook (URL parameter): switch the forelimbs to (or off) the monstrous wings. */
+  public debugSetWings(on: boolean): void {
+    this.setAppearance({
+      ...this.appearance,
+      limbs: {
+        ...this.appearance.limbs,
+        forelimbType: on ? 'monstrous_wings' : 'raptorial_2finger',
+      },
+    });
   }
 
   /** Test hook, only reachable from URL parameters: jump straight to a life stage. */
@@ -2211,6 +2239,8 @@ export class GameEngine {
     this.runBiomesDiscovered = new Set<BiomeId>();
     this.upgradesPurchased = 0;
     this.mobilityDistanceAccum = 0;
+    this.wingFlapCooldown = 0;
+    this.wingFlapAnim = 0;
     this.biomeCheckTimer = 0;
     this.victoryTriggered = false;
     this.lastPlayerX = 0;
@@ -3400,6 +3430,8 @@ export class GameEngine {
     this.mouseLeftBuffered = Math.max(0, this.mouseLeftBuffered - dt);
     this.portalCooldown = Math.max(0, this.portalCooldown - dt);
     this.echoPulseTimer = Math.max(0, this.echoPulseTimer - dt);
+    this.wingFlapCooldown = Math.max(0, this.wingFlapCooldown - dt);
+    this.wingFlapAnim = Math.max(0, this.wingFlapAnim - dt * 2.6);
 
     // The egg beat: no movement, no attacks, just hatching.
     if (this.lifeStage === 'egg') {
@@ -3630,12 +3662,13 @@ export class GameEngine {
     }
 
     p.isSprinting = isMoving && !isBracingForDrop && (this.keysHeld.has('ShiftLeft') || this.keysHeld.has('ShiftRight'));
+    const hasWings = matStats.hasMonstrousWings && getLifeStageDef(this.lifeStage).body === 'matriarch';
     const weatherMods =
       this.currentLayer === 'cavern'
         ? { moveSpeedMultiplier: 1, rainTintAlpha: 0, visibilityFogAlpha: 0, label: 'Clear' }
         : getWeatherModifiers(this.activeWeatherVisual, this.weatherIntensity);
     const sprintMult = p.isSprinting ? 1.38 : 1.0;
-    const glideMult = p.isGliding ? 1.28 : 1.0;
+    const glideMult = p.isGliding ? (hasWings ? WING_GLIDE_SPEED_MULT : 1.28) : 1.0;
     const baseSpeed =
       (p.isBreathing ? 210 : 275) *
       matStats.moveSpeedMultiplier *
@@ -3704,6 +3737,33 @@ export class GameEngine {
         p.velZ = 205;
         p.onGround = false;
         footZ = Math.max(footZ, nextSupport + 1.5);
+      } else if (hasWings && !p.inUpdraft && this.wingFlapCooldown <= 0) {
+        // Wing beat: a fresh mid-air press drives the monstrous wings down for a burst of height.
+        p.velZ = Math.max(p.velZ, WING_FLAP_IMPULSE);
+        p.onGround = false;
+        p.isGliding = false;
+        this.wingFlapCooldown = WING_FLAP_COOLDOWN;
+        this.wingFlapAnim = 1;
+        this.audio.playWingFlap();
+        this.emitAcousticRipple(p.x, p.y, 260, 70, '#fbbf24', false, undefined, footZ);
+        for (let i = 0; i < 12; i++) {
+          const a = Math.random() * Math.PI * 2;
+          this.spawnParticle({
+            x: p.x + Math.cos(a) * 26,
+            y: p.y + Math.sin(a) * 26,
+            z: Math.max(6, footZ - curSurfZ + 10),
+            vx: Math.cos(a) * 95,
+            vy: Math.sin(a) * 95,
+            vz: -18 + Math.random() * 34,
+            size: 3 + Math.random() * 3,
+            color: i % 2 === 0 ? '#fbbf24' : '#fb923c',
+            alpha: 0.8,
+            maxLife: 0.42,
+            gravity: 45,
+            kind: 'spark',
+          });
+        }
+        this.spawnFloatingText(p.x, p.y, 'WING BEAT', '#fbbf24', 0.95, '🪽');
       }
     }
 
@@ -3742,13 +3802,15 @@ export class GameEngine {
 
     const surfZAfter = this.getLayerGroundHeight2D(p.x, p.y, this.currentLayer);
     const heightAboveSurf = footZ - surfZAfter;
+    // Monstrous Wings: a wing glide can start lower, sinks slower and runs faster than the canopy glide.
+    const wingGlideMinHeight = hasWings ? WING_GLIDE_MIN_HEIGHT : 35;
     const wantGlide =
       !p.onGround &&
       !p.inUpdraft &&
       !p.isLeaping &&
       this.keysHeld.has('Space') &&
       p.velZ < 0 &&
-      heightAboveSurf > 35;
+      heightAboveSurf > wingGlideMinHeight;
     p.isGliding = wantGlide;
 
     const supportZ =
@@ -3758,9 +3820,9 @@ export class GameEngine {
 
     if (!p.onGround || footZ > supportZ + 0.5) {
       if (!updraft) {
-        p.velZ -= (wantGlide ? 190 : 490) * dt;
+        p.velZ -= (wantGlide ? (hasWings ? WING_GLIDE_FALL_ACCEL : 190) : 490) * dt;
         if (wantGlide) {
-          p.velZ = Math.max(p.velZ, -85);
+          p.velZ = Math.max(p.velZ, hasWings ? -WING_GLIDE_MAX_FALL_SPEED : -85);
         }
       }
       footZ += p.velZ * dt;
@@ -7284,6 +7346,9 @@ export class GameEngine {
       inUpdraft: Boolean(p.inUpdraft),
       inOverhang: Boolean(p.inOverhang),
       isGliding: Boolean(p.isGliding),
+      hasWings: this.hasWingsActive(),
+      wingFlapReady: this.wingFlapCooldown <= 0,
+      airborne: !p.onGround,
       birthingSacEnabled: this.appearance.abdomen.birthingSacEnabled,
       sacTransferStage:
         p.eggLayTimer > 0
@@ -8198,6 +8263,8 @@ export class GameEngine {
       sacTransferMode: activeTransferMode,
       broodGlowBoost,
       heatGlowFactor,
+      isGliding: p.isGliding,
+      wingFlap: this.wingFlapAnim,
       treadmillMode: this.phase === 'title' || !p.onGround || p.isLeaping,
     });
 
@@ -8307,6 +8374,8 @@ export class GameEngine {
         isSpittingAcid: p.acidSpitTimer > 0,
         eggLayProgress,
         sacTransferStage: activeTransferStage,
+        isGliding: p.isGliding,
+        wingFlap: this.wingFlapAnim,
       });
     } else {
       // Third-Person Predator View (zoomable in/out to inspect full body, extended torso/tail & Evolution morphs!)

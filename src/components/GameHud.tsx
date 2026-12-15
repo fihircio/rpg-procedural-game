@@ -672,8 +672,18 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <span className="text-[#7dd3fc] font-semibold">Updraft Lift · Rising</span>
               )}
               {hud.isGliding && (
-                <span className="text-[#bae6fd] font-semibold">Canopy Glide [Space]</span>
+                <span className="text-[#bae6fd] font-semibold">
+                  {hud.hasWings ? 'Wing Glide' : 'Canopy Glide'}
+                  {hud.hasWings && hud.wingFlapReady ? ' · Space to flap' : ''}
+                </span>
               )}
+              {hud.hasWings &&
+                hud.airborne &&
+                !hud.isGliding &&
+                !hud.inUpdraft &&
+                hud.wingFlapReady && (
+                  <span className="text-[#bae6fd] font-semibold">Wing beat [Space]</span>
+                )}
               {hud.inOverhang && (
                 <span className="text-[#5eead4] font-semibold">Overhang Shelter</span>
               )}

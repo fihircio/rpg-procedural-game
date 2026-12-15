@@ -1033,6 +1033,44 @@ export class SoundEngine {
     osc.stop(now + 0.28);
   }
 
+  /** One beat of the monstrous wings: a low thump under a broad airy whoosh. */
+  public playWingFlap(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Broad air displaced by the membrane
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(this.pitchJitter(520), now);
+    filter.frequency.exponentialRampToValueAtTime(170, now + 0.3);
+    filter.Q.value = 0.9;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.42, now + 0.035);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.36);
+
+    // Heavy wing-root thump
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(this.pitchJitter(96), now);
+    osc.frequency.exponentialRampToValueAtTime(46, now + 0.2);
+    const oGain = this.ctx.createGain();
+    oGain.gain.setValueAtTime(0.3, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(oGain);
+    oGain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.26);
+  }
+
   public playPounceLand(): void {
     this.unlock();
     if (!this.ctx || !this.masterGain || this.muted) return;

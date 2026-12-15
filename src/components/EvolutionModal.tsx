@@ -2232,7 +2232,9 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
               {showSection('limbs') && (
                 <section className="rounded-lg bg-[#0f1f18] border border-[#223e30] p-4 space-y-3.5">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-[#67e8f9]">
-                    7. Raptorial Forelimbs & Digitigrade Hind Legs
+                    {appearance.limbs.forelimbType === 'monstrous_wings'
+                      ? '7. Monstrous Wings & Digitigrade Hind Legs'
+                      : '7. Raptorial Forelimbs & Digitigrade Hind Legs'}
                   </h3>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -2240,11 +2242,12 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                       <div className="text-xs font-semibold text-[#d2e7da] mb-1.5">
                         Forelimb Structure
                       </div>
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <div className="grid grid-cols-3 gap-1.5">
                         {(
                           [
                             { id: 'raptorial_2finger', label: 'Raptorial 2-Finger' },
                             { id: 'legacy', label: 'Classic Claws' },
+                            { id: 'monstrous_wings', label: 'Monstrous Wings' },
                           ] as { id: ForelimbType; label: string }[]
                         ).map((opt) => (
                           <button
@@ -2290,6 +2293,21 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                       </div>
                     </div>
                   </div>
+
+                  {appearance.limbs.forelimbType === 'monstrous_wings' && (
+                    <div className="rounded-lg bg-[#11231b] border border-[#264736] p-3">
+                      <div className="text-xs font-semibold text-[#d2e7da] mb-1">
+                        Wing Glide
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-[#9ec2ad]">
+                        The wings replace the claw forelimbs. Hold{' '}
+                        <strong className="font-semibold text-[#f0fdf4]">Space</strong> in the
+                        air to glide — lower, slower and faster than the canopy glide — and tap{' '}
+                        <strong className="font-semibold text-[#f0fdf4]">Space</strong> mid-air to
+                        beat the wings for a burst of height (1.6 s cooldown).
+                      </p>
+                    </div>
+                  )}
 
                   {appearance.limbs.forelimbType === 'legacy' && (
                     <div>

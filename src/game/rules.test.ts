@@ -28,6 +28,12 @@ import {
   THIRD_PERSON_ZOOM_MAX,
   clampThirdPersonZoom,
   computeThirdPersonCameraFrame,
+  WING_GLIDE_MIN_HEIGHT,
+  WING_GLIDE_FALL_ACCEL,
+  WING_GLIDE_MAX_FALL_SPEED,
+  WING_GLIDE_SPEED_MULT,
+  WING_FLAP_IMPULSE,
+  WING_FLAP_COOLDOWN,
 } from './rules';
 import { WorldProp } from './types';
 
@@ -338,6 +344,40 @@ test('3rd-person zoom clamps cleanly and pulls camera back smoothly for full-bod
     pitch: 0,
   });
   assert.ok(elongated.dist > baseline.dist, 'larger and longer Xenogorgon builds frame slightly wider automatically');
+});
+
+// ---------------------------------------------------------------------------
+// Monstrous Wings — Wing Glide constants
+// ---------------------------------------------------------------------------
+
+test('Wing Glide is strictly better than the base canopy glide on every axis', () => {
+  // Base canopy glide numbers are engine literals, deliberately not imported:
+  // min height 35, fall accel 190, max fall speed 85, speed mult 1.28.
+  assert.ok(WING_GLIDE_MIN_HEIGHT < 35, 'wing glide can launch from lower than the base 35');
+  assert.ok(WING_GLIDE_FALL_ACCEL < 190, 'wing glide accelerates downward less than the base 190');
+  assert.ok(WING_GLIDE_MAX_FALL_SPEED < 85, 'wing glide sinks slower than the base 85');
+  assert.ok(WING_GLIDE_SPEED_MULT > 1.28, 'wing glide is faster than the base 1.28 multiplier');
+});
+
+test('Wing Glide and wing-flap constants are finite positive numbers', () => {
+  const constants = {
+    WING_GLIDE_MIN_HEIGHT,
+    WING_GLIDE_FALL_ACCEL,
+    WING_GLIDE_MAX_FALL_SPEED,
+    WING_GLIDE_SPEED_MULT,
+    WING_FLAP_IMPULSE,
+    WING_FLAP_COOLDOWN,
+  };
+
+  for (const [name, value] of Object.entries(constants)) {
+    assert.equal(typeof value, 'number', `${name} must be a number`);
+    assert.ok(Number.isFinite(value), `${name} must be finite, got ${value}`);
+    assert.ok(value > 0, `${name} must be positive, got ${value}`);
+  }
+
+  assert.ok(WING_FLAP_IMPULSE > 0, 'a wing beat launches upward');
+  assert.ok(WING_FLAP_COOLDOWN > 0, 'wing beats are rate-limited');
+  assert.ok(WING_GLIDE_MIN_HEIGHT > 0, 'a wing glide needs positive height');
 });
 
 
