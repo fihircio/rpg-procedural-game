@@ -5036,14 +5036,45 @@ function buildPropInstances(
   return mesh;
 }
 
-/** Shifts the prop's children so its lowest vertex sits exactly on y = 0. */
+/** True lowest vertex of a subtree, including InstancedMesh instances. */
+function lowestPropVertexY(root: THREE.Object3D): number {
+  root.updateWorldMatrix(true, true);
+  const v = new THREE.Vector3();
+  const im = new THREE.Matrix4();
+  const wm = new THREE.Matrix4();
+  let minY = Infinity;
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!(mesh as unknown as { isMesh?: boolean }).isMesh) return;
+    const position = mesh.geometry?.getAttribute('position');
+    if (!position) return;
+    const inst = child as unknown as THREE.InstancedMesh;
+    const isInst = !!(inst as unknown as { isInstancedMesh?: boolean }).isInstancedMesh;
+    const count = isInst ? inst.count : 1;
+    for (let i = 0; i < count; i++) {
+      wm.copy(mesh.matrixWorld);
+      if (isInst) {
+        inst.getMatrixAt(i, im);
+        wm.multiply(im);
+      }
+      for (let p = 0; p < position.count; p++) {
+        v.fromBufferAttribute(position as THREE.BufferAttribute, p).applyMatrix4(wm);
+        if (v.y < minY) minY = v.y;
+      }
+    }
+  });
+  return minY;
+}
+
+/**
+ * Grounds the prop exactly: any child dipping below y = 0 (moss, shards, a
+ * cable) is nudged up on its own, so the plinth/foot stays planted at y = 0.
+ */
 function settlePropOnGround(group: THREE.Group): void {
   group.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(group);
-  if (!Number.isFinite(box.min.y)) return;
-  const lift = -box.min.y;
-  if (Math.abs(lift) > 0.0005) {
-    for (const child of group.children) child.position.y += lift;
+  for (const child of group.children) {
+    const minY = lowestPropVertexY(child);
+    if (Number.isFinite(minY) && minY < -0.0005) child.position.y -= minY;
   }
   group.updateMatrixWorld(true);
 }
@@ -5882,12 +5913,12 @@ export function buildProp3D(
     const boltMat = new THREE.MeshStandardMaterial({ color: '#68757a', roughness: 0.44, metalness: 0.72 });
     const rubberMat = new THREE.MeshStandardMaterial({ color: '#1b211f', roughness: 0.72, metalness: 0.14 });
     const sealMat = new THREE.MeshStandardMaterial({
-      color: '#6a5f4a',
+      color: '#5c5343',
       bumpMap: textures.rockBump,
       bumpScale: 0.04,
       roughnessMap: textures.rockRough,
-      roughness: 0.62,
-      metalness: 0.38,
+      roughness: 0.68,
+      metalness: 0.32,
     });
     const mossMat = new THREE.MeshStandardMaterial({
       color: '#3f784a',
@@ -5929,18 +5960,18 @@ export function buildProp3D(
     });
     ownPropTextures(glassMat, glassTextures.map, glassTextures.alpha);
     const redLampMat = new THREE.MeshStandardMaterial({
-      color: '#ff5a44',
-      emissive: '#ff2418',
-      emissiveIntensity: 1.75,
+      color: '#c22014',
+      emissive: '#ff0f00',
+      emissiveIntensity: 1.45,
       roughness: 0.26,
       metalness: 0.0,
     });
     const sootMat = new THREE.MeshStandardMaterial({
-      color: '#0f0d0b',
+      color: '#0b0908',
       roughness: 1.0,
       metalness: 0.0,
       transparent: true,
-      opacity: 0.62,
+      opacity: 0.76,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
@@ -6022,11 +6053,12 @@ export function buildProp3D(
     // --- shattered glass cylinder: jagged rim, deep bite at the front-right ---
     const tubeTop = (a: number): number => {
       const back = 0.5 - 0.5 * Math.cos(a);
-      let h = 1.62 + 1.52 * back;
-      h += 0.11 * Math.sin(a * 7 + 0.8) + 0.06 * Math.sin(a * 13 + 2.1);
+      let h = 1.62 + 1.48 * back;
+      h += 0.2 * Math.sin(a * 7 + 0.8) + 0.11 * Math.sin(a * 13 + 2.1) + 0.05 * Math.sin(a * 3 + 0.4);
       const biteA = Math.exp(-Math.pow((a - 0.85) / 0.25, 2));
       const biteB = Math.exp(-Math.pow((a - 4.55) / 0.26, 2));
-      h -= biteA * 0.95 + biteB * 0.52;
+      const biteC = Math.exp(-Math.pow((a - 2.1) / 0.17, 2));
+      h -= biteA * 0.95 + biteB * 0.52 + biteC * 0.5;
       return Math.max(0.8, h);
     };
     const segs = 40;
@@ -6063,12 +6095,12 @@ export function buildProp3D(
     // thin slivers of glass still clinging to the rim
     const rimSpikeGeo = new THREE.ConeGeometry(0.06, 1, 4);
     const rimSpikes: Array<[number, number, number]> = [
-      [2.45, 0.32, 0.95],
-      [2.9, 0.26, 1.05],
-      [3.35, 0.36, 0.9],
-      [5.05, 0.3, 0.85],
-      [5.55, 0.24, 0.95],
-      [0.25, 0.4, 0.8],
+      [2.45, 0.3, 0.95],
+      [2.9, 0.24, 1.05],
+      [3.35, 0.24, 0.9],
+      [5.05, 0.28, 0.85],
+      [5.55, 0.22, 0.95],
+      [0.25, 0.36, 0.8],
     ];
     for (const [a, len, thick] of rimSpikes) {
       const spike = new THREE.Mesh(rimSpikeGeo, glassMat);
@@ -6150,15 +6182,15 @@ export function buildProp3D(
     group.add(lampCage);
 
     // --- scorch marks on the ground where the blast hit ---
-    const scorchOuter = new THREE.Mesh(new THREE.CircleGeometry(0.62, 9), sootMat);
+    const scorchOuter = new THREE.Mesh(new THREE.CircleGeometry(0.66, 9), sootMat);
     scorchOuter.rotation.x = -Math.PI / 2;
-    scorchOuter.position.set(0.28, 0.022, 0.9);
-    scorchOuter.scale.set(1.15, 0.88, 1);
+    scorchOuter.position.set(0.26, 0.022, 0.92);
+    scorchOuter.scale.set(1.12, 0.86, 1);
     group.add(scorchOuter);
-    const scorchInner = new THREE.Mesh(new THREE.CircleGeometry(0.4, 8), sootMat);
+    const scorchInner = new THREE.Mesh(new THREE.CircleGeometry(0.42, 8), sootMat);
     scorchInner.rotation.x = -Math.PI / 2;
-    scorchInner.position.set(0.34, 0.026, 0.95);
-    scorchInner.scale.set(1.1, 0.9, 1);
+    scorchInner.position.set(0.3, 0.026, 0.95);
+    scorchInner.scale.set(1.08, 0.9, 1);
     group.add(scorchInner);
     const sootShellMat = new THREE.MeshStandardMaterial({
       color: '#17130f',
@@ -6639,9 +6671,9 @@ export function buildProp3D(
     });
     ownPropTextures(hazardMat, hazardTex);
     const amberMat = new THREE.MeshStandardMaterial({
-      color: '#ffe08a',
+      color: '#ffb43c',
       emissive: '#f59e0b',
-      emissiveIntensity: 2.4,
+      emissiveIntensity: 1.05,
       roughness: 0.3,
       metalness: 0.0,
     });
@@ -6772,12 +6804,21 @@ export function buildProp3D(
     group.add(buildPropInstances(new THREE.IcosahedronGeometry(0.024, 0), boltMat, boltInstances));
 
     // --- a little jungle creep at the foot ---
-    const moss = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 6), mossMat);
-    moss.position.set(-0.36, 0.09, 0.14);
-    moss.scale.set(0.22, 0.085, 0.16);
-    moss.castShadow = true;
-    moss.receiveShadow = true;
-    group.add(moss);
+    const mossLumpGeo = new THREE.DodecahedronGeometry(1, 0);
+    const moss1 = new THREE.Mesh(mossLumpGeo, mossMat);
+    moss1.position.set(-0.36, 0.085, 0.14);
+    moss1.rotation.set(0.15, 0.4, 0.1);
+    moss1.scale.set(0.21, 0.085, 0.15);
+    moss1.castShadow = true;
+    moss1.receiveShadow = true;
+    group.add(moss1);
+    const moss2 = new THREE.Mesh(mossLumpGeo, mossMat);
+    moss2.position.set(-0.47, 0.065, 0.2);
+    moss2.rotation.set(0.2, 1.7, 0.15);
+    moss2.scale.set(0.13, 0.065, 0.1);
+    moss2.castShadow = true;
+    moss2.receiveShadow = true;
+    group.add(moss2);
     const frondInstances: PropInstance[] = [
       { p: [-0.44, 0.15, 0.18], r: [0.9, 0.4, 0.7], s: [1.4, 1.0, 0.4] },
       { p: [-0.34, 0.17, 0.24], r: [1.1, 2.0, 0.5], s: [1.5, 1.1, 0.42] },

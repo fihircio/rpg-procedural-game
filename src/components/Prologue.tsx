@@ -308,9 +308,14 @@ const SiteArt: React.FC = () => (
       <ellipse cx="4" cy="102" rx="56" ry="42" />
       <ellipse cx="82" cy="88" rx="48" ry="30" />
       <ellipse cx="154" cy="64" rx="36" ry="24" />
-      <ellipse cx="122" cy="232" rx="40" ry="20" />
-      <ellipse cx="154" cy="252" rx="30" ry="16" />
-      <ellipse cx="96" cy="250" rx="26" ry="15" />
+      {/* foliage along the left branch */}
+      <ellipse cx="126" cy="234" rx="28" ry="13" />
+      <ellipse cx="150" cy="244" rx="24" ry="12" />
+      <ellipse cx="110" cy="248" rx="22" ry="11" />
+      <ellipse cx="138" cy="258" rx="22" ry="10" />
+      <ellipse cx="164" cy="260" rx="16" ry="8" />
+      <path d="M 158 236 C 178 226 192 214 198 202 C 184 206 166 218 152 230 Z" />
+      <path d="M 92 248 C 78 238 66 224 62 210 C 74 214 88 226 100 240 Z" />
     </g>
     <path d="M 22 480 L 26 252 C 28 208 18 172 2 146 L 22 138 C 42 168 52 208 50 250 L 58 480 Z" fill="#05110c" />
     <path d="M 40 288 C 72 262 102 250 134 246" fill="none" stroke="#05110c" strokeWidth="10" strokeLinecap="round" />
@@ -319,10 +324,16 @@ const SiteArt: React.FC = () => (
     <g fill="#04100c">
       <ellipse cx="572" cy="30" rx="76" ry="44" />
       <ellipse cx="506" cy="20" rx="46" ry="28" />
-      <ellipse cx="596" cy="102" rx="48" ry="40" />
+      <ellipse cx="600" cy="98" rx="46" ry="38" />
       <ellipse cx="524" cy="74" rx="36" ry="24" />
-      <ellipse cx="486" cy="234" rx="38" ry="18" />
-      <ellipse cx="516" cy="252" rx="28" ry="15" />
+      {/* foliage along the right branch */}
+      <ellipse cx="486" cy="218" rx="26" ry="12" />
+      <ellipse cx="462" cy="228" rx="22" ry="11" />
+      <ellipse cx="502" cy="238" rx="22" ry="10" />
+      <ellipse cx="476" cy="248" rx="20" ry="9" />
+      <ellipse cx="452" cy="244" rx="16" ry="8" />
+      <path d="M 458 218 C 440 208 424 198 418 186 C 434 190 450 200 466 212 Z" />
+      <path d="M 500 244 C 516 238 532 228 540 216 C 526 218 510 228 494 238 Z" />
     </g>
     <path d="M 566 480 L 560 230 C 558 186 572 150 590 124 L 604 132 C 588 156 580 196 582 238 L 588 480 Z" fill="#05110c" />
     <path d="M 574 262 C 542 238 512 228 480 228" fill="none" stroke="#05110c" strokeWidth="8" strokeLinecap="round" />
@@ -330,7 +341,9 @@ const SiteArt: React.FC = () => (
     {/* hanging vines */}
     <g fill="none" stroke="#0a1e17" strokeWidth="1.6" strokeLinecap="round">
       <path d="M 118 0 C 112 46 126 82 118 124 C 112 156 122 178 116 200" />
-      <path d="M 436 0 C 446 50 432 92 444 140 C 450 166 444 184 450 204" />
+      <path d="M 330 0 C 338 46 326 82 338 124 C 344 150 338 168 344 188" />
+      <ellipse cx="121" cy="164" rx="6" ry="3" fill="#0a1e17" stroke="none" transform="rotate(-32 121 164)" />
+      <ellipse cx="336" cy="158" rx="6" ry="3" fill="#0a1e17" stroke="none" transform="rotate(28 336 158)" />
     </g>
 
     {/* the lab building */}
@@ -469,18 +482,18 @@ const DodoArt: React.FC = () => (
 
     {/* target-morphology projection ring behind the bird */}
     <g fill="none">
-      <circle cx="196" cy="262" r="142" stroke="#67e8f9" strokeOpacity="0.13" strokeWidth="1" strokeDasharray="2 8" />
-      <circle cx="196" cy="262" r="126" stroke="#fbbf24" strokeOpacity="0.2" strokeWidth="1" strokeDasharray="1 6" />
+      <circle cx="196" cy="262" r="142" stroke="#67e8f9" strokeOpacity="0.22" strokeWidth="1" strokeDasharray="2 8" />
+      <circle cx="196" cy="262" r="126" stroke="#fbbf24" strokeOpacity="0.28" strokeWidth="1" strokeDasharray="1 6" />
       <path
         d="M 62 262 L 78 262 M 314 262 L 330 262 M 196 128 L 196 144 M 196 380 L 196 396"
         stroke="#67e8f9"
-        strokeOpacity="0.35"
+        strokeOpacity="0.45"
         strokeWidth="1"
       />
       <path
         d="M 74 160 L 86 172 M 306 352 L 318 364 M 74 364 L 86 352 M 306 172 L 318 160"
         stroke="#67e8f9"
-        strokeOpacity="0.25"
+        strokeOpacity="0.32"
         strokeWidth="1"
       />
     </g>
@@ -551,11 +564,11 @@ const DodoArt: React.FC = () => (
         d="M 160 214 C 180 201 198 197 212 191 C 214 173 220 155 234 143 C 247 132 267 127 283 134"
         fill="none"
         stroke="#67e8f9"
-        strokeOpacity="0.38"
-        strokeWidth="1.8"
+        strokeOpacity="0.5"
+        strokeWidth="2"
         strokeLinecap="round"
       />
-      <path d="M 302 172 L 334 189" fill="none" stroke="#fbbf24" strokeOpacity="0.45" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M 302 172 L 334 189" fill="none" stroke="#fbbf24" strokeOpacity="0.55" strokeWidth="2" strokeLinecap="round" />
       {/* eye */}
       <circle cx="284" cy="158" r="3.4" fill="#fbbf24" />
       <circle cx="285" cy="157" r="1.1" fill="#fffbe6" />
@@ -1483,9 +1496,9 @@ const ClutchArt: React.FC = () => (
         <stop offset="100%" stopColor="#f97316" />
       </linearGradient>
       <linearGradient id="xg-clutch-egg-dim" x1="0" y1="0" x2="0.4" y2="1">
-        <stop offset="0%" stopColor="#ffe7ad" />
-        <stop offset="45%" stopColor="#e5a044" />
-        <stop offset="100%" stopColor="#8f4f1f" />
+        <stop offset="0%" stopColor="#fff0cd" />
+        <stop offset="48%" stopColor="#eeb85f" />
+        <stop offset="100%" stopColor="#a25d26" />
       </linearGradient>
       <linearGradient id="xg-clutch-ground" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" stopColor="#071610" />
@@ -1619,18 +1632,18 @@ const ClutchArt: React.FC = () => (
       {/* left egg */}
       <g transform="rotate(-16 262 362)">
         <ellipse cx="262" cy="362" rx="19" ry="26" fill="url(#xg-clutch-egg-dim)" />
-        <ellipse cx="255" cy="350" rx="8" ry="12" fill="#fff3c4" opacity="0.16" />
-        <circle cx="258" cy="356" r="1.8" fill="#8a4a1c" opacity="0.5" />
-        <circle cx="268" cy="368" r="1.6" fill="#8a4a1c" opacity="0.45" />
-        <circle cx="260" cy="374" r="1.3" fill="#8a4a1c" opacity="0.4" />
+        <ellipse cx="255" cy="350" rx="8" ry="12" fill="#fffbe8" opacity="0.24" />
+        <circle cx="258" cy="356" r="1.8" fill="#8a4a1c" opacity="0.42" />
+        <circle cx="268" cy="368" r="1.6" fill="#8a4a1c" opacity="0.38" />
+        <circle cx="260" cy="374" r="1.3" fill="#8a4a1c" opacity="0.34" />
       </g>
 
       {/* right egg */}
       <g transform="rotate(18 340 364)">
         <ellipse cx="340" cy="364" rx="18" ry="25" fill="url(#xg-clutch-egg-dim)" />
-        <ellipse cx="334" cy="352" rx="7" ry="11" fill="#fff3c4" opacity="0.16" />
-        <circle cx="336" cy="358" r="1.6" fill="#8a4a1c" opacity="0.5" />
-        <circle cx="346" cy="370" r="1.5" fill="#8a4a1c" opacity="0.45" />
+        <ellipse cx="334" cy="352" rx="7" ry="11" fill="#fffbe8" opacity="0.24" />
+        <circle cx="336" cy="358" r="1.6" fill="#8a4a1c" opacity="0.42" />
+        <circle cx="346" cy="370" r="1.5" fill="#8a4a1c" opacity="0.38" />
       </g>
 
       {/* the last egg — you */}
@@ -1984,7 +1997,7 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
               <span className="min-w-0">
                 Fig. {String(safeIndex + 1).padStart(2, '0')} — {caption}
               </span>
-              <span aria-hidden="true" className="shrink-0 text-[#4b6b58]">
+              <span aria-hidden="true" className="hidden shrink-0 text-[#4b6b58] lg:inline">
                 Site-501
               </span>
             </div>
