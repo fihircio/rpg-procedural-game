@@ -6671,9 +6671,9 @@ export function buildProp3D(
     });
     ownPropTextures(hazardMat, hazardTex);
     const amberMat = new THREE.MeshStandardMaterial({
-      color: '#ffb43c',
-      emissive: '#f59e0b',
-      emissiveIntensity: 1.05,
+      color: '#ff9f26',
+      emissive: '#ff8a00',
+      emissiveIntensity: 1.15,
       roughness: 0.3,
       metalness: 0.0,
     });

@@ -1778,6 +1778,29 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
       const { key, code } = event;
+      const root = rootRef.current;
+
+      // Keep Tab cycling inside the dialog so focus never lands on the title screen underneath.
+      if (key === 'Tab' || code === 'Tab') {
+        if (!root) return;
+        const focusables = Array.from(root.querySelectorAll<HTMLElement>('button:not([disabled])'));
+        if (focusables.length === 0) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const activeEl = document.activeElement;
+        const inside = activeEl instanceof HTMLElement && root.contains(activeEl);
+        event.stopPropagation();
+        if (event.shiftKey ? !inside || activeEl === first || activeEl === root : !inside || activeEl === last) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+        return;
+      }
+
       const isAdvance =
         key === 'ArrowRight' ||
         code === 'ArrowRight' ||
@@ -1790,10 +1813,14 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
       const isEscape = key === 'Escape' || code === 'Escape';
       if (!isAdvance && !isBack && !isEscape) return;
 
-      // Keyboard-focused buttons keep native Enter/Space activation (Skip, Back, Next).
+      // Keyboard-focused prologue buttons keep native Enter/Space activation (Skip, Back, Next).
       const active = document.activeElement;
-      const buttonHasFocus = active instanceof HTMLElement && active.tagName === 'BUTTON';
-      if (buttonHasFocus && (key === 'Enter' || key === ' ' || code === 'Enter' || code === 'NumpadEnter' || code === 'Space')) {
+      const buttonHasFocus =
+        active instanceof HTMLElement && active.tagName === 'BUTTON' && !!root?.contains(active);
+      if (
+        buttonHasFocus &&
+        (key === 'Enter' || key === ' ' || code === 'Enter' || code === 'NumpadEnter' || code === 'Space')
+      ) {
         return;
       }
 
@@ -1825,7 +1852,6 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
   const isLast = safeIndex === total - 1;
   const Art = ART_COMPONENTS[panel.art];
   const caption = PANEL_CAPTIONS[panel.id] ?? 'Site-501';
-  const progressLabel = `${String(safeIndex + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
 
   return (
     <div
@@ -1878,7 +1904,7 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
       />
 
       {/* header: brand + skip */}
-      <header className="relative z-10 flex shrink-0 items-center justify-between gap-4 px-5 pt-5 sm:px-8 md:px-10 md:pt-7 lg:px-14">
+      <header className="relative z-10 flex shrink-0 items-center justify-between gap-4 px-5 pt-5 max-[360px]:pt-3 sm:px-8 md:px-10 md:pt-7 lg:px-14">
         <div className="flex min-w-0 items-center gap-3">
           <span aria-hidden="true" className="flex shrink-0 items-center gap-[3px]">
             <span className="h-1.5 w-1.5 rounded-full bg-[#fb923c]" />
@@ -1886,7 +1912,11 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
             <span className="h-1.5 w-1.5 rounded-full bg-[#a78bfa]" />
           </span>
           <span className="truncate font-mono-tabular text-[10px] font-semibold uppercase tracking-[0.28em] text-[#9ec2ad] sm:text-[11px]">
-            Site-501 <span className="text-[#4b755c]">/</span> Prologue
+            Site-501
+            <span className="hidden min-[380px]:inline">
+              {' '}
+              <span className="text-[#4b755c]">/</span> Prologue
+            </span>
           </span>
         </div>
 
@@ -1907,14 +1937,15 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
       </header>
 
       {/* stage */}
-      <main className="xg-main relative z-10 flex min-h-0 flex-1 items-center overflow-x-hidden overflow-y-auto px-5 py-5 sm:px-8 sm:py-6 md:px-10 md:py-8 lg:px-14">
-        <div
-          key={panel.id}
-          data-dir={direction}
-          data-testid="prologue-panel"
-          data-panel-id={panel.id}
-          className="xg-panel mx-auto grid w-full max-w-6xl grid-cols-1 items-center gap-6 sm:gap-8 md:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] md:gap-8 xl:gap-14"
-        >
+      <main className="xg-main relative z-10 min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-5 py-4 max-[360px]:py-2.5 sm:px-8 sm:py-6 md:px-10 md:py-8 lg:px-14">
+        <div className="flex min-h-full w-full items-center">
+          <div
+            key={panel.id}
+            data-dir={direction}
+            data-testid="prologue-panel"
+            data-panel-id={panel.id}
+            className="xg-panel mx-auto grid w-full max-w-6xl grid-cols-1 items-center gap-5 max-[360px]:gap-3 sm:gap-8 md:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] md:gap-8 xl:gap-14"
+          >
           {/* text */}
           <div className="order-2 min-w-0 md:order-1" aria-live="polite" aria-atomic="true">
             <div className="xg-rise flex items-center gap-3" style={{ animationDelay: '70ms' }}>
@@ -1935,7 +1966,7 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
             <h2
               id="prologue-title"
               data-testid="prologue-title"
-              className="xg-rise mt-4 bg-gradient-to-br from-[#f9fdfa] via-[#eef8f1] to-[#a6d4bd] bg-clip-text font-display text-[clamp(2rem,5vw,4.25rem)] font-extrabold leading-[1.02] tracking-[-0.035em] text-transparent text-balance sm:mt-5"
+              className="xg-rise mt-4 bg-gradient-to-br from-[#f9fdfa] via-[#eef8f1] to-[#a6d4bd] bg-clip-text font-display text-[clamp(1.9rem,5vw,4.25rem)] font-extrabold leading-[1.02] tracking-[-0.035em] text-transparent text-balance sm:mt-5"
               style={{ animationDelay: '130ms' }}
             >
               {panel.title}
@@ -1947,7 +1978,7 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
               style={{ background: `linear-gradient(90deg, ${accent}, rgba(255, 255, 255, 0.04) 70%, transparent)` }}
             />
 
-            <div className="mt-5 space-y-3 sm:mt-6 sm:space-y-3.5">
+            <div className="mt-5 space-y-2.5 sm:mt-6 sm:space-y-3.5">
               {panel.lines.map((line, lineIndex) => (
                 <p
                   key={lineIndex}
@@ -1966,7 +1997,7 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
 
           {/* illustration */}
           <div className="xg-motif order-1 min-w-0 md:order-2">
-            <div className="relative mx-auto w-full max-w-[250px] sm:max-w-[360px] md:max-w-[420px] lg:max-w-[460px] xl:max-w-[540px]">
+            <div className="relative mx-auto w-full max-w-[250px] max-[360px]:max-w-[190px] sm:max-w-[360px] md:max-w-[420px] lg:max-w-[460px] xl:max-w-[540px]">
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 rounded-full opacity-80 blur-2xl"
@@ -2003,10 +2034,11 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
             </div>
           </div>
         </div>
+        </div>
       </main>
 
       {/* footer: controls + progress */}
-      <footer className="relative z-10 shrink-0 px-5 pb-4 sm:px-8 sm:pb-5 md:px-10 md:pb-7 lg:px-14">
+      <footer className="relative z-10 shrink-0 px-5 pb-3 max-[360px]:pb-2 sm:px-8 sm:pb-5 md:px-10 md:pb-7 lg:px-14">
         <div className="mx-auto w-full max-w-6xl">
           <div
             aria-hidden="true"
