@@ -1821,17 +1821,17 @@ function buildFirstPersonWing(
 
   const P = (out: number, y: number, fwd: number) => new THREE.Vector3(side * out, y, fwd);
   const S = P(0, 0, 0);
-  const E = P(0.16, 0.15, -0.12);
-  const W = P(0.3, 0.36, -0.26);
-  const T1 = P(0.62, 0.58, -0.36);
-  const T2 = P(0.56, 0.14, -0.42);
-  const I = P(0.1, -0.26, -0.1);
+  const E = P(0.15, 0.14, -0.11);
+  const W = P(0.27, 0.33, -0.24);
+  const T1 = P(0.66, 0.62, -0.4);
+  const T2 = P(0.58, 0.16, -0.42);
+  const I = P(0.08, -0.3, -0.08);
 
-  addWingSegment(root, S, E, 0.072, 0.052, armMat, 7, 7);
-  addWingSegment(root, E, W, 0.052, 0.034, armMat, 7, 6);
+  addWingSegment(root, S, E, 0.05, 0.036, armMat, 7, 7);
+  addWingSegment(root, E, W, 0.036, 0.024, armMat, 7, 6);
 
   const wristKnuckle = new THREE.Mesh(
-    applyCavityAO(new THREE.DodecahedronGeometry(0.072, 0), (_x, y) => 0.56 + 0.44 * Math.max(0, y / 0.072)),
+    applyCavityAO(new THREE.DodecahedronGeometry(0.052, 0), (_x, y) => 0.56 + 0.44 * Math.max(0, y / 0.052)),
     armMat
   );
   wristKnuckle.position.copy(W);
@@ -1839,37 +1839,37 @@ function buildFirstPersonWing(
   root.add(wristKnuckle);
 
   // 2 finger spars framing the edge of the view; the leading spar ends in a hooked claw
-  addWingSegment(root, W, T1, 0.036, 0.012, armMat, 8, 6);
-  addWingSegment(root, W, T2, 0.032, 0.01, armMat, 8, 6);
+  addWingSegment(root, W, T1, 0.028, 0.009, armMat, 8, 6);
+  addWingSegment(root, W, T2, 0.024, 0.008, armMat, 8, 6);
   {
     const dir = T1.clone().sub(W).normalize();
-    const hook = new THREE.Mesh(createCurvedClawGeo(0.2, 0.026, 0.85, 6, 5), clawMat);
+    const hook = new THREE.Mesh(createCurvedClawGeo(0.22, 0.024, 0.85, 6, 5), clawMat);
     orientWingClaw(hook, T1.clone().addScaledVector(dir, -0.03), dir);
     hook.castShadow = true;
     root.add(hook);
   }
 
   // 2 nails + 1 larger curved claw at the wrist
-  const bigClaw = new THREE.Mesh(createCurvedClawGeo(0.4, 0.048, 0.95, 8, 6), clawMat);
+  const bigClaw = new THREE.Mesh(createCurvedClawGeo(0.44, 0.042, 0.95, 8, 6), clawMat);
   orientWingClaw(
     bigClaw,
-    W.clone().add(new THREE.Vector3(0, 0.05, 0)),
+    W.clone().add(new THREE.Vector3(0, 0.04, 0)),
     new THREE.Vector3(side * 0.34, 0.82, -0.42).normalize()
   );
   bigClaw.castShadow = true;
   root.add(bigClaw);
   const nailSpecs: Array<{ off: THREE.Vector3; dir: THREE.Vector3; len: number; r: number }> = [
     {
-      off: new THREE.Vector3(side * 0.07, 0.02, -0.02),
+      off: new THREE.Vector3(side * 0.06, 0.02, -0.02),
       dir: new THREE.Vector3(side * 0.55, 0.68, -0.44).normalize(),
       len: 0.22,
-      r: 0.025,
+      r: 0.022,
     },
     {
       off: new THREE.Vector3(side * -0.05, 0.03, -0.03),
       dir: new THREE.Vector3(side * -0.08, 0.86, -0.38).normalize(),
       len: 0.19,
-      r: 0.022,
+      r: 0.02,
     },
   ];
   for (const nailSpec of nailSpecs) {
@@ -1880,7 +1880,7 @@ function buildFirstPersonWing(
   }
 
   // Leading-edge thorn on the humerus
-  const thorn = new THREE.Mesh(createCurvedClawGeo(0.24, 0.032, 0.42, 5, 5), armMat);
+  const thorn = new THREE.Mesh(createCurvedClawGeo(0.22, 0.028, 0.42, 5, 5), armMat);
   orientWingClaw(
     thorn,
     S.clone().lerp(E, 0.62).add(new THREE.Vector3(0, 0.02, 0)),
@@ -1913,7 +1913,7 @@ function buildFirstPersonWing(
     root.add(membrane);
   }
 
-  applyFirstPersonWingPose({ root, side }, 0.22, 0, 0);
+  applyFirstPersonWingPose({ root, side }, 0, 0, 0);
   return { root, side };
 }
 
@@ -1931,14 +1931,14 @@ function applyFirstPersonWingPose(
   const s = THREE.MathUtils.clamp(spread, 0, 1);
   const idle = 1 - s * 0.5;
   wing.root.position.set(
-    side * (0.42 + 0.1 * s + Math.sin(time * 1.7 + side * 0.6) * 0.008 * idle),
-    -0.34 + 0.045 * s - 0.06 * flapWave + Math.sin(time * 1.15 + side * 0.3) * 0.008 * idle,
-    -0.52 - 0.055 * s
+    side * (0.42 + 0.12 * s + Math.sin(time * 1.7 + side * 0.6) * 0.008 * idle),
+    -0.34 + 0.05 * s - 0.06 * flapWave + Math.sin(time * 1.15 + side * 0.3) * 0.008 * idle,
+    -0.52 - 0.06 * s
   );
   wing.root.rotation.set(
     -0.1 + 0.06 * s + 0.26 * flapWave,
-    side * (0.14 * (1 - s) - 0.16 * s),
-    side * (-0.3 * (1 - s) + 0.22 * s - 0.55 * flapWave)
+    side * (0.14 * (1 - s) - 0.22 * s),
+    side * (-0.3 * (1 - s) + 0.3 * s - 0.55 * flapWave)
   );
   wing.root.scale.setScalar(0.94 + 0.06 * s);
 }
@@ -3854,7 +3854,7 @@ export function buildXenogorgon3DMesh(
   let smoothBroodBoost = 0;
   let smoothHeatGlow = 0;
   let sacPulsePhase = 0;
-  let wingSpread = WING_REST_SPREAD;
+  let monstrousWingSpread = WING_REST_SPREAD;
   const tailYaw = new Float32Array(tailSegCount);
   const tailYawVel = new Float32Array(tailSegCount);
 
@@ -3873,7 +3873,7 @@ export function buildXenogorgon3DMesh(
     legPairs,
     animate: ({
       time,
-      dt = 0.016,
+      dt = 1 / 60,
       gaitPhase,
       tailPhase,
       speedRatio,
@@ -4339,9 +4339,9 @@ export function buildXenogorgon3DMesh(
           // A fresh beat snaps the wings open for the downstroke before they settle back.
           wingTarget = Math.max(wingTarget, 0.55 + 0.45 * Math.min(1, flapImpulse * 1.5));
         }
-        wingSpread = THREE.MathUtils.damp(wingSpread, wingTarget, 7.5, safeDt);
-        applyMonstrousWingPose(wingLeft, -1, wingSpread, flapWave, time);
-        applyMonstrousWingPose(wingRight, 1, wingSpread, flapWave, time);
+        monstrousWingSpread = THREE.MathUtils.damp(monstrousWingSpread, wingTarget, 7.5, safeDt);
+        applyMonstrousWingPose(wingLeft, -1, monstrousWingSpread, flapWave, time);
+        applyMonstrousWingPose(wingRight, 1, monstrousWingSpread, flapWave, time);
       } else if (slashTimer > 0) {
         const swing = Math.sin((1 - slashTimer / 0.18) * Math.PI);
         if (slashDir >= 0) {
@@ -4706,7 +4706,7 @@ export function buildFirstPersonRig(
     rightArm = makeFPArm(1);
     root.add(leftArm, rightArm);
   }
-  let fpWingSpread = 0.22;
+  let fpWingSpread = 0;
 
   // Bottom-center Demogorgon lower-petal / mandible rim for Thermal Breath eruption
   const jawGroup = new THREE.Group();
@@ -4762,7 +4762,7 @@ export function buildFirstPersonRig(
             ? Math.sin((flapPhase / 0.38) * Math.PI * 0.5)
             : Math.cos(((flapPhase - 0.38) / 0.62) * Math.PI * 0.5);
         const flapWave = flapImpulse > 0.001 ? flapDown * WING_FLAP_AMP : 0;
-        let wingTarget = isGliding ? 1 : 0.22;
+        let wingTarget = isGliding ? 1 : 0;
         if (flapImpulse > 0.001) {
           wingTarget = Math.max(wingTarget, 0.55 + 0.45 * Math.min(1, flapImpulse * 1.5));
         }
