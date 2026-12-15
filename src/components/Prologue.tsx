@@ -1813,7 +1813,8 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
       const isEscape = key === 'Escape' || code === 'Escape';
       if (!isAdvance && !isBack && !isEscape) return;
 
-      // Keyboard-focused prologue buttons keep native Enter/Space activation (Skip, Back, Next).
+      // Keyboard-focused prologue buttons activate on Enter/Space. We claim the key and click
+      // the focused control ourselves so the event never bubbles out to the game's listeners.
       const active = document.activeElement;
       const buttonHasFocus =
         active instanceof HTMLElement && active.tagName === 'BUTTON' && !!root?.contains(active);
@@ -1821,6 +1822,11 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
         buttonHasFocus &&
         (key === 'Enter' || key === ' ' || code === 'Enter' || code === 'NumpadEnter' || code === 'Space')
       ) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) {
+          (active as HTMLButtonElement).click();
+        }
         return;
       }
 
@@ -1923,6 +1929,7 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
         <button
           type="button"
           data-testid="prologue-skip"
+          aria-keyshortcuts="Escape"
           onClick={(event) => {
             event.currentTarget.blur();
             skip();
@@ -1930,7 +1937,10 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
           className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-white/[0.035] px-2.5 py-1.5 font-mono-tabular text-[10px] font-semibold uppercase tracking-[0.2em] text-[#9ec2ad] transition-colors hover:border-white/20 hover:bg-white/[0.06] hover:text-[#f0fdf4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#67e8f9] sm:px-3 sm:text-[11px]"
         >
           Skip
-          <kbd className="rounded border border-white/15 bg-white/[0.04] px-1.5 py-0.5 font-mono-tabular text-[9px] font-medium tracking-[0.12em] text-[#c6dfd0]">
+          <kbd
+            aria-hidden="true"
+            className="rounded border border-white/15 bg-white/[0.04] px-1.5 py-0.5 font-mono-tabular text-[9px] font-medium tracking-[0.12em] text-[#c6dfd0]"
+          >
             Esc
           </kbd>
         </button>
@@ -2050,6 +2060,7 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
               <button
                 type="button"
                 data-testid="prologue-back"
+                aria-keyshortcuts="ArrowLeft"
                 disabled={safeIndex === 0}
                 onClick={(event) => {
                   event.currentTarget.blur();
@@ -2119,13 +2130,14 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
               <button
                 type="button"
                 data-testid="prologue-next"
+                aria-keyshortcuts="ArrowRight Space Enter"
                 onClick={(event) => {
                   event.currentTarget.blur();
                   goNext();
                 }}
                 className="group inline-flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg bg-[#22d3ee] px-5 py-2.5 font-display text-[15px] font-bold tracking-wide text-[#051519] shadow-[0_6px_24px_rgba(34,211,238,0.25)] transition-colors hover:bg-[#67e8f9] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#67e8f9] sm:px-6 sm:py-3 sm:text-base"
               >
-                {isLast ? 'Begin' : 'Next'}
+                {isLast ? 'Begin' : 'Next'}{' '}
                 <span aria-hidden="true" className="inline-block transition-transform duration-200 group-hover:translate-x-0.5">
                   →
                 </span>

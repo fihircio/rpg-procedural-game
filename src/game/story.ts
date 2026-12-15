@@ -33,9 +33,19 @@ export const PROLOGUE_PANELS: ProloguePanel[] = [
     title: 'The sample did not become a dodo.',
     lines: [
       'The tank clouded. The room went quiet.',
-      'Then the glass bulged from the inside.',
+      'In the projection ring, the dodo they were promised never appeared.',
     ],
     art: 'dodo',
+  },
+  {
+    id: 'reaction',
+    kicker: 'THE REACTION',
+    title: 'The glass bulged from the inside.',
+    lines: [
+      'Once. Twice. The lights in the room went amber.',
+      'Something in the sample was not going to wait for the protocol.',
+    ],
+    art: 'trial',
   },
   {
     id: 'tongues',
