@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateChunk, getBiomeAt, getCaveEntrances, isNearAnySinkhole, SINKHOLE_CLEAR_RADIUS } from './worldGen';
+import {
+  generateChunk,
+  getBiomeAt,
+  getCaveEntrances,
+  getPerimeterLocation,
+  getSiteLocation,
+  isNearAnySinkhole,
+  SINKHOLE_CLEAR_RADIUS,
+} from './worldGen';
 import { generateCavernChunk, resolveCavernWallPush, sampleCavernField } from './cavern';
 import {
   generateSkyChunk,
@@ -153,4 +161,165 @@ test('generateSkyChunk deterministically creates walkable plateaus, ramps, updra
   assert.equal(getHighAltitudeZone(20), 'surface');
   assert.equal(getHighAltitudeZone(160), 'high_canopy');
   assert.equal(getHighAltitudeZone(320), 'sky_ledges');
+});
+
+// --- Backstory layer: Site-501 and the perimeter post ---
+
+const SITE_ARCHIVE_IDS = ['mandate', 'specimen', 'trial', 'breach', 'prime'];
+const PERIMETER_ARCHIVE_IDS = ['clutch', 'recovery'];
+const ALL_ARCHIVE_IDS = [...PERIMETER_ARCHIVE_IDS, ...SITE_ARCHIVE_IDS];
+
+function makeNextId(): () => number {
+  let id = 1;
+  return () => id++;
+}
+
+test('getSiteLocation is deterministic, lands in the ruins biome and stays out of the spawn ring', () => {
+  const seeds = [482917, 123456, 999999, 777777, 100000];
+  const sites = seeds.map((seed) => getSiteLocation(seed));
+
+  for (let i = 0; i < seeds.length; i++) {
+    const seed = seeds[i];
+    const site = sites[i];
+    assert.deepEqual(getSiteLocation(seed), site, `site for seed ${seed} is deterministic`);
+    assert.equal(getBiomeAt(site.x, site.y, seed), 'ruins', `site for seed ${seed} is in the ruins biome`);
+    assert.ok(site.dist >= 1050, `site for seed ${seed} lies on the ruins ring (dist ${site.dist})`);
+    assert.ok(
+      Math.hypot(site.x, site.y) >= 1000,
+      `site for seed ${seed} is not within 1000 of the spawn origin`
+    );
+  }
+
+  const distinctSites = new Set(sites.map((site) => `${site.x},${site.y}`));
+  assert.ok(distinctSites.size >= 3, 'different seeds place the site in different ruins spots');
+});
+
+test('getPerimeterLocation is deterministic and sits in the outer ring beyond the spawn safe radius', () => {
+  for (const seed of [482917, 123456, 999999, 777777, 100000]) {
+    const post = getPerimeterLocation(seed);
+    assert.deepEqual(getPerimeterLocation(seed), post, `perimeter for seed ${seed} is deterministic`);
+
+    const dist = Math.hypot(post.x, post.y);
+    assert.ok(dist >= 540 && dist <= 640, `perimeter for seed ${seed} is ~560-620 from origin (got ${dist})`);
+    assert.ok(dist > SPAWN_SAFE_RADIUS, `perimeter for seed ${seed} is outside the spawn safe radius`);
+  }
+});
+
+test('Site-501 landmarks appear around the site with all five site archive logs', () => {
+  const seed = 482917;
+  const site = getSiteLocation(seed);
+  const siteCx = Math.floor(site.x / CHUNK_SIZE);
+  const siteCy = Math.floor(site.y / CHUNK_SIZE);
+  const nextId = makeNextId();
+
+  // The site's own chunk holds the shattered tube and the tank door.
+  const siteChunk = generateChunk(siteCx, siteCy, seed, nextId);
+  assert.ok(siteChunk.props.some((p) => p.kind === 'lab_tube'), 'lab_tube is in the site chunk');
+  assert.ok(siteChunk.props.some((p) => p.kind === 'lab_tank'), 'lab_tank is in the site chunk');
+
+  // Console offsets can straddle chunk borders, so gather the 3x3 chunks around the site.
+  const siteProps = [...siteChunk.props];
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      if (dx === 0 && dy === 0) continue;
+      siteProps.push(...generateChunk(siteCx + dx, siteCy + dy, seed, nextId).props);
+    }
+  }
+
+  const consoleLogIds = siteProps
+    .filter((p) => p.kind === 'lab_console' && p.logId !== undefined)
+    .map((p) => p.logId as string);
+  assert.deepEqual(
+    [...new Set(consoleLogIds)].sort(),
+    [...SITE_ARCHIVE_IDS].sort(),
+    'site consoles carry exactly the five site archive log ids'
+  );
+  for (const expected of SITE_ARCHIVE_IDS) {
+    assert.ok(consoleLogIds.includes(expected), `site neighbourhood contains the ${expected} console`);
+  }
+  for (const prop of siteProps) {
+    if (prop.kind === 'lab_console') {
+      assert.ok(prop.logId !== undefined, 'every site lab_console carries a logId');
+    }
+  }
+});
+
+test('perimeter landmarks appear in the chunk containing the perimeter with both perimeter archive logs', () => {
+  const seed = 482917;
+  const post = getPerimeterLocation(seed);
+  const postCx = Math.floor(post.x / CHUNK_SIZE);
+  const postCy = Math.floor(post.y / CHUNK_SIZE);
+  const chunk = generateChunk(postCx, postCy, seed, makeNextId());
+
+  const logIds = chunk.props.filter((p) => p.kind === 'lab_console').map((p) => p.logId);
+  for (const expected of PERIMETER_ARCHIVE_IDS) {
+    assert.ok(logIds.includes(expected), `perimeter chunk contains the ${expected} console`);
+  }
+  assert.equal(new Set(logIds).size, logIds.length, 'perimeter consoles carry distinct logs');
+  assert.ok(chunk.props.some((p) => p.kind === 'outpost'), 'perimeter chunk contains an outpost');
+});
+
+test('all seven archive logs are placed exactly once across the world', () => {
+  const seed = 482917;
+  const anchors = [getSiteLocation(seed), getPerimeterLocation(seed)];
+
+  // A one-chunk margin around both landmark neighbourhoods (site chunk and perimeter chunk +/- 1),
+  // deduped by chunk key so overlapping neighbourhoods are only generated once.
+  const chunkKeys = new Set<string>();
+  for (const anchor of anchors) {
+    const bx = Math.floor(anchor.x / CHUNK_SIZE);
+    const by = Math.floor(anchor.y / CHUNK_SIZE);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        chunkKeys.add(`${bx + dx},${by + dy}`);
+      }
+    }
+  }
+
+  const nextId = makeNextId();
+  const seenPropIds = new Map<number, string>();
+  const placements: Array<{ propId: number; logId: string; chunk: string }> = [];
+
+  for (const key of chunkKeys) {
+    const [cx, cy] = key.split(',').map(Number);
+    const chunk = generateChunk(cx, cy, seed, nextId);
+    for (const prop of chunk.props) {
+      if (prop.kind !== 'lab_console' || prop.logId === undefined) continue;
+      assert.ok(
+        !seenPropIds.has(prop.id),
+        `prop id ${prop.id} (${prop.logId}) was collected from more than one chunk`
+      );
+      seenPropIds.set(prop.id, prop.logId);
+      placements.push({ propId: prop.id, logId: prop.logId, chunk: key });
+    }
+  }
+
+  assert.equal(
+    new Set(seenPropIds.values()).size,
+    seenPropIds.size,
+    'no archive log id appears on two different props'
+  );
+  assert.equal(placements.length, ALL_ARCHIVE_IDS.length, 'exactly seven archive consoles exist');
+  assert.deepEqual(
+    placements.map((placement) => placement.logId).sort(),
+    [...ALL_ARCHIVE_IDS].sort(),
+    'the world contains every archive log id exactly once'
+  );
+});
+
+test('landmark props never spawn inside the spawn safe zone', () => {
+  let landmarksSeen = 0;
+  for (const seed of [1337, 482917, 123456, 999999, 777777, 100000]) {
+    const originChunk = generateChunk(0, 0, seed, makeNextId());
+    for (const prop of originChunk.props) {
+      if (prop.kind !== 'lab_console' && prop.kind !== 'lab_tube' && prop.kind !== 'lab_tank') continue;
+      landmarksSeen++;
+      const dist = Math.hypot(prop.x, prop.y);
+      assert.ok(
+        dist >= SPAWN_SAFE_RADIUS,
+        `landmark ${prop.kind} for seed ${seed} spawned ${dist.toFixed(1)} from origin inside the safe zone`
+      );
+    }
+  }
+  assert.ok(landmarksSeen > 0, 'the spawn chunk scan covered at least one landmark prop');
 });

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BestiaryModal } from './components/BestiaryModal';
+import { ArchiveModal } from './components/ArchiveModal';
 import { EvolutionChoiceModal } from './components/EvolutionChoiceModal';
 import { EvolutionModal, EvolutionTab } from './components/EvolutionModal';
+import { Prologue } from './components/Prologue';
 import { GameHud } from './components/GameHud';
 import { StatusModal } from './components/StatusModal';
 import { TitleOverlay } from './components/TitleOverlay';
@@ -126,6 +128,10 @@ const INITIAL_HUD: HudSnapshot = {
   hasWings: false,
   wingFlapReady: false,
   airborne: false,
+  nearbyLogId: null,
+  nearbyLogTitle: null,
+  archiveRead: [],
+  archiveTotal: 7,
 };
 
 export default function App() {
@@ -146,6 +152,9 @@ export default function App() {
   const [appearance, setAppearance] = useState<CharacterAppearance>(() => createDefaultAppearance());
   const [evolutionOpen, setEvolutionOpen] = useState(false);
   const [evolutionTab, setEvolutionTab] = useState<EvolutionTab>('upgrades');
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiveEntryId, setArchiveEntryId] = useState<string | null>(null);
+  const [prologueOpen, setPrologueOpen] = useState(false);
   const [floatingTexts, setFloatingTexts] = useState<ProjectedFloatText[]>([]);
   const [acousticCues, setAcousticCues] = useState<AcousticCue[]>([]);
 
@@ -187,8 +196,21 @@ export default function App() {
       onAppearanceChange: (nextApp) => {
         setAppearance(nextApp);
       },
+      onArchiveLog: (entryId) => {
+        setArchiveEntryId(entryId);
+        setArchiveOpen(true);
+      },
     });
     engineRef.current = engine;
+
+    // First visit: offer the prologue before the title screen.
+    try {
+      if (window.localStorage.getItem('xenogorgon_prologue_seen_v1') !== '1') {
+        setPrologueOpen(true);
+      }
+    } catch {
+      // ignore
+    }
 
     const params = new URLSearchParams(window.location.search);
     const weatherParam = params.get('weather');
@@ -233,6 +255,15 @@ export default function App() {
     if (params.get('wings') === '1') {
       engine.debugSetWings(true);
     }
+    const siteParam = params.get('site');
+    if (siteParam === '1' || siteParam === 'site') {
+      engine.debugTeleportToSite('site');
+    } else if (siteParam === 'perimeter') {
+      engine.debugTeleportToSite('perimeter');
+    }
+    if (params.get('prologue') === '1') {
+      setPrologueOpen(true);
+    }
 
     engine.startLoop();
 
@@ -252,11 +283,12 @@ export default function App() {
   }, [phase]);
 
   useEffect(() => {
-    engineRef.current?.setModalFrozen(bestiaryOpen || evolutionOpen);
-  }, [bestiaryOpen, evolutionOpen]);
+    engineRef.current?.setModalFrozen(bestiaryOpen || evolutionOpen || archiveOpen || prologueOpen);
+  }, [bestiaryOpen, evolutionOpen, archiveOpen, prologueOpen]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (prologueOpen || archiveOpen) return;
       if (e.code === 'KeyG') {
         e.preventDefault();
         setEvolutionOpen(false);
@@ -274,7 +306,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [bestiaryOpen, evolutionOpen, phase]);
+  }, [bestiaryOpen, evolutionOpen, phase, prologueOpen, archiveOpen]);
 
   const handleStart = useCallback(() => {
     setBestiaryOpen(false);
@@ -342,6 +374,37 @@ export default function App() {
   const handleChooseLifeForm = useCallback((id: string) => {
     engineRef.current?.chooseLifeForm(id);
   }, []);
+
+  const handleOpenArchive = useCallback(() => {
+    setArchiveEntryId(null);
+    setArchiveOpen(true);
+  }, []);
+
+  const handleCloseArchive = useCallback(() => {
+    setArchiveOpen(false);
+    setArchiveEntryId(null);
+  }, []);
+
+  const handleOpenPrologue = useCallback(() => {
+    setPrologueOpen(true);
+  }, []);
+
+  const markPrologueSeen = useCallback(() => {
+    try {
+      window.localStorage.setItem('xenogorgon_prologue_seen_v1', '1');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleClosePrologue = useCallback(() => {
+    markPrologueSeen();
+    setPrologueOpen(false);
+  }, [markPrologueSeen]);
+
+  const handlePrologueFinished = useCallback(() => {
+    markPrologueSeen();
+  }, [markPrologueSeen]);
 
   const handleSelectForm = useCallback((form: EvolvedForm) => {
     engineRef.current?.setActiveEvolvedForm(form);
@@ -416,10 +479,14 @@ export default function App() {
         <TitleOverlay
           seed={hud.seed}
           bestScore={hud.bestScore}
+          archiveRead={hud.archiveRead.length}
+          archiveTotal={hud.archiveTotal}
           onStart={handleStart}
           onNewSeed={handleNewSeedTitle}
           onOpenBestiary={handleOpenBestiary}
           onOpenCharacter={() => handleOpenEvolution('editor')}
+          onOpenPrologue={handleOpenPrologue}
+          onOpenArchive={handleOpenArchive}
         />
       )}
 
@@ -455,6 +522,7 @@ export default function App() {
           phase={phase}
           seed={hud.seed}
           summary={summary}
+          archiveRead={hud.archiveRead}
           onResume={phase === 'victory' ? handleContinueAfterVictory : handleTogglePause}
           onRestart={handleRestart}
           onNewSeed={handleNewSeedAndStart}
@@ -488,6 +556,15 @@ export default function App() {
       )}
 
       <EvolutionChoiceModal lifeChoice={hud.lifeChoice} onChoose={handleChooseLifeForm} />
+
+      <ArchiveModal
+        open={archiveOpen}
+        read={hud.archiveRead}
+        initialEntryId={archiveEntryId}
+        onClose={handleCloseArchive}
+      />
+
+      <Prologue open={prologueOpen} onClose={handleClosePrologue} onFinished={handlePrologueFinished} />
     </main>
   );
 }

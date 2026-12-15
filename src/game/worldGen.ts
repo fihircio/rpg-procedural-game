@@ -135,6 +135,60 @@ export function isNearAnySinkhole(
   return false;
 }
 
+export interface SiteLocation {
+  x: number;
+  y: number;
+  angle: number;
+  dist: number;
+}
+
+/**
+ * Site-501: the lab, at a fixed spot in the Overgrown Ruins for a given seed.
+ * Searched deterministically so it always lands in the ruins ring, clear of sinkholes.
+ */
+export function getSiteLocation(seed: number): SiteLocation {
+  const rng = createSeededRng((seed * 7919 + 501) | 0);
+  const sinkholes = getCaveEntrances(seed);
+  const rings = [1160, 1310, 1460];
+  for (let r = 0; r < rings.length; r++) {
+    const dist = rings[r];
+    const baseAngle = rng() * Math.PI * 2;
+    for (let step = 0; step < 32; step++) {
+      const angle = baseAngle + (step / 32) * Math.PI * 2;
+      const x = Math.round(Math.cos(angle) * dist);
+      const y = Math.round(Math.sin(angle) * dist);
+      if (getBiomeAt(x, y, seed) !== 'ruins') continue;
+      if (isNearAnySinkhole(x, y, sinkholes, 220)) continue;
+      return { x, y, angle, dist };
+    }
+  }
+  // Last resort: any ruins spot on a wider ring.
+  for (let step = 0; step < 72; step++) {
+    const angle = (step / 72) * Math.PI * 2;
+    const x = Math.round(Math.cos(angle) * 1200);
+    const y = Math.round(Math.sin(angle) * 1200);
+    if (getBiomeAt(x, y, seed) === 'ruins') return { x, y, angle, dist: 1200 };
+  }
+  return { x: 1200, y: 0, angle: 0, dist: 1200 };
+}
+
+/** The perimeter post: a small lab outpost a short walk from the clearing. */
+export function getPerimeterLocation(seed: number): SiteLocation {
+  const rng = createSeededRng((seed * 104729 + 17) | 0);
+  const sinkholes = getCaveEntrances(seed);
+  const dist = 560 + rng() * 60;
+  const baseAngle = rng() * Math.PI * 2;
+  for (let step = 0; step < 24; step++) {
+    const angle = baseAngle + (step / 24) * Math.PI * 2;
+    const x = Math.round(Math.cos(angle) * dist);
+    const y = Math.round(Math.sin(angle) * dist);
+    if (Math.hypot(x, y) < SPAWN_SAFE_RADIUS + 280) continue;
+    if (isNearAnySinkhole(x, y, sinkholes, 150)) continue;
+    return { x, y, angle, dist };
+  }
+  return { x: 0, y: Math.round(dist), angle: Math.PI / 2, dist };
+}
+
 export function generateChunk(
   cx: number,
   cy: number,
@@ -190,6 +244,67 @@ export function generateChunk(
     }
     return true;
   };
+
+  // --- Site-501 landmarks: the lab in the ruins and the perimeter post near the clearing ---
+  const site = getSiteLocation(seed);
+  const perimeter = getPerimeterLocation(seed);
+  const inChunk = (wx: number, wy: number): boolean =>
+    wx >= baseX && wx < baseX + CHUNK_SIZE && wy >= baseY && wy < baseY + CHUNK_SIZE;
+
+  type LandmarkSpec = [PropKind, number, number, number, number, { logId?: string; variant?: number }?];
+  const addLandmark = (originX: number, originY: number, spec: LandmarkSpec) => {
+    const [kind, ox, oy, radius, height, extra] = spec;
+    const x = originX + ox;
+    const y = originY + oy;
+    if (!inChunk(x, y)) return;
+    props.push({
+      id: nextId(),
+      kind,
+      x,
+      y,
+      radius,
+      height,
+      hp: 999,
+      maxHp: 999,
+      destructible: false,
+      solid: true,
+      rotation: (ox * 0.017 + oy * 0.013) % (Math.PI * 2),
+      variant: extra?.variant ?? 0,
+      hitFlash: 0,
+      swayPhase: 0,
+      logId: extra?.logId,
+    });
+  };
+
+  // Site-501 proper: the shattered tube, the tank door, five terminals, a containment pedestal
+  // and the collapsed outbuildings around them.
+  const siteLandmarks: LandmarkSpec[] = [
+    ['lab_tube', 0, 0, 34, 84],
+    ['lab_tank', 0, -190, 38, 88],
+    ['lab_console', -150, 80, 14, 20, { logId: 'mandate' }],
+    ['lab_console', 75, 150, 14, 20, { logId: 'specimen' }],
+    ['lab_console', 160, 40, 14, 20, { logId: 'trial' }],
+    ['lab_console', 120, -110, 14, 20, { logId: 'breach' }],
+    ['lab_console', -100, -130, 14, 20, { logId: 'prime' }],
+    ['altar', 0, 120, 28, 34],
+    ['outpost', -250, -10, 32, 36, { variant: 1 }],
+    ['outpost', 230, 160, 32, 36],
+    ['crate', -60, 190, 20, 24],
+    ['crate', 200, -40, 20, 24],
+    ['barricade', -200, 160, 24, 26],
+    ['barricade', 170, 190, 24, 26],
+  ];
+  for (const spec of siteLandmarks) addLandmark(site.x, site.y, spec);
+
+  // The perimeter post: where the field note and the recovery order were left behind.
+  const perimeterLandmarks: LandmarkSpec[] = [
+    ['lab_console', 0, 0, 14, 20, { logId: 'clutch' }],
+    ['lab_console', 70, 45, 14, 20, { logId: 'recovery' }],
+    ['outpost', -70, 20, 32, 36],
+    ['crate', 40, -55, 20, 24],
+    ['barricade', -30, 80, 24, 26],
+  ];
+  for (const spec of perimeterLandmarks) addLandmark(perimeter.x, perimeter.y, spec);
 
   // Generate obstacle & flora props
   const candidates = 26;

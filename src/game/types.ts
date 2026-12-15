@@ -38,7 +38,10 @@ export type PropKind =
   | 'cave_pillar'
   | 'sky_overhang'
   | 'updraft_vent'
-  | 'wind_spire';
+  | 'wind_spire'
+  | 'lab_tube'
+  | 'lab_tank'
+  | 'lab_console';
 
 export type PickupKind =
   | 'berry'
@@ -206,6 +209,8 @@ export interface WorldProp {
   layer?: WorldLayer;
   echoHighlightTimer?: number;
   altZ2D?: number;
+  /** For lab_console props: which archive entry this terminal holds. */
+  logId?: string;
 }
 
 export interface PickupItem {
@@ -647,6 +652,12 @@ export interface HudSnapshot {
   lifeForm: string | null;
   /** The lineage the run committed to at the nymph, if it has chosen yet. */
   lineage: AffinityPath | null;
+  /** The archive terminal the player is standing at, if any. */
+  nearbyLogId: string | null;
+  nearbyLogTitle: string | null;
+  /** Archive entries already read (persisted between runs). */
+  archiveRead: string[];
+  archiveTotal: number;
 }
 
 export interface RunSummary {

@@ -3,19 +3,27 @@ import React from 'react';
 interface TitleOverlayProps {
   seed: number;
   bestScore: number;
+  archiveRead: number;
+  archiveTotal: number;
   onStart: () => void;
   onNewSeed: () => void;
   onOpenBestiary: () => void;
   onOpenCharacter: () => void;
+  onOpenPrologue: () => void;
+  onOpenArchive: () => void;
 }
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   seed,
   bestScore,
+  archiveRead,
+  archiveTotal,
   onStart,
   onNewSeed,
   onOpenBestiary,
   onOpenCharacter,
+  onOpenPrologue,
+  onOpenArchive,
 }) => {
   return (
     <div className="fixed inset-0 z-20 flex flex-col justify-between p-8 md:p-12 pointer-events-none">
@@ -31,6 +39,10 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
       {/* Left-third negative-space title lockup */}
       <div className="relative z-10 max-w-lg pt-6 md:pt-12 pointer-events-auto">
+        <div className="font-mono-tabular text-[10px] md:text-[11px] font-semibold uppercase tracking-[0.24em] leading-relaxed text-[#fbbf24] mb-3">
+          SITE-501 · PROJECT DODO — CONTAINMENT FAILED
+        </div>
+
         <svg
           viewBox="0 0 420 118"
           className="w-full max-w-[400px] h-auto mb-5 drop-shadow-[0_6px_18px_rgba(0,0,0,0.65)]"
@@ -76,8 +88,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         </svg>
 
         <p className="text-[15px] leading-relaxed text-[#c6dfd0] max-w-md mb-7">
-          Hunt across a procedural jungle canopy, sear armored foes with thermal breath, forage to
-          sustain your hunger, and incubate brood hatchlings to swarm the wilds.
+          They came to bring back a dodo. Something older came out of the tank instead — and her
+          last egg is loose in the jungle. Hunt, grow a brood, and take the ruins back.
         </p>
 
         <div className="flex flex-wrap items-center gap-3 mb-5">
@@ -125,6 +137,30 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           >
             Character
           </button>
+
+          <button
+            type="button"
+            data-testid="title-prologue-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenPrologue();
+            }}
+            className="px-5 py-3 rounded-lg bg-[#11241c] hover:bg-[#193529] text-[#d9efe2] border border-[#2d5742] font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#67e8f9] whitespace-nowrap shrink-0"
+          >
+            Prologue
+          </button>
+
+          <button
+            type="button"
+            data-testid="title-archive-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenArchive();
+            }}
+            className="px-5 py-3 rounded-lg bg-[#11241c] hover:bg-[#193529] text-[#d9efe2] border border-[#2d5742] font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#67e8f9] whitespace-nowrap shrink-0"
+          >
+            Archive {archiveRead}/{archiveTotal}
+          </button>
         </div>
 
         <div className="flex items-center gap-3 text-xs text-[#8cb59d] font-mono-tabular">
@@ -157,6 +193,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         <span>Tab / C Editor</span>
         <span className="text-[#4b755c]" aria-hidden="true">·</span>
         <span>B Nest · R Roar · G Bestiary</span>
+        <span className="text-[#4b755c]" aria-hidden="true">·</span>
+        <span>J Read Log</span>
       </div>
     </div>
   );

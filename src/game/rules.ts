@@ -276,7 +276,7 @@ export function getBiomeDisplayName(id: BiomeId): string {
     case 'fernglade':
       return 'Sunlit Fernglade';
     case 'ruins':
-      return 'Overgrown Ruins';
+      return 'Site-501 Ruins';
     case 'caldera':
       return 'Thermal Caldera';
     case 'glacier':

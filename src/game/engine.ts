@@ -44,6 +44,7 @@ import {
   QuestLog,
   QuestMetric,
 } from './quests';
+import { ARCHIVE_ENTRIES, getArchiveEntry, readArchiveEntry } from './story';
 import {
   COCOON_DAMAGE_REDUCTION,
   COCOON_SECONDS,
@@ -221,7 +222,7 @@ import {
   WorldLayer,
   WorldProp,
 } from './types';
-import { generateChunk, getBiomeAt, getCaveEntrances } from './worldGen';
+import { generateChunk, getBiomeAt, getCaveEntrances, getPerimeterLocation, getSiteLocation } from './worldGen';
 
 const PARTICLE_POOL_SIZE = 240;
 const FLOAT_TEXT_POOL_SIZE = 44;
@@ -231,6 +232,7 @@ const BESTIARY_STORAGE_KEY = 'xenogorgon_bestiary_v1';
 const APPEARANCE_STORAGE_KEY = 'xenogorgon_appearance_v1';
 const BIOMES_STORAGE_KEY = 'xenogorgon_biomes_v1';
 const ASCENSION_STORAGE_KEY = 'xenogorgon_ascensions_v1';
+const ARCHIVE_STORAGE_KEY = 'xenogorgon_archive_v1';
 
 /** All nine biome ids, used for the discovery strip's total. */
 const BIOME_TOTAL = 9;
@@ -290,6 +292,8 @@ export interface EngineCallbacks {
   onBestiaryUnlock?: (entry: BestiaryEntry) => void;
   onEvolutionChange?: (evolution: EvolutionState, biomass: number) => void;
   onAppearanceChange?: (appearance: CharacterAppearance) => void;
+  /** Fired when the player reads a lab terminal; the app opens the archive on that entry. */
+  onArchiveLog?: (entryId: string) => void;
 }
 
 interface PropVisualEntry {
@@ -488,6 +492,10 @@ export class GameEngine {
   private wingFlapCooldown = 0;
   private wingFlapAnim = 0;
 
+  // Site-501 archive: lab logs read from terminals (kept between runs).
+  private archiveRead: string[] = [];
+  private nearbyLogProp: WorldProp | null = null;
+
   // Lifecycle: a run starts as an egg and grows through the stages in lifecycle.ts.
   private lifeStage: LifeStage = 'egg';
   private biomassEarned = 0;
@@ -528,6 +536,7 @@ export class GameEngine {
     this.appearance = this.loadAppearance();
     this.biomesDiscovered = this.loadBiomesDiscovered();
     this.ascensions = this.loadAscensions();
+    this.archiveRead = this.loadArchiveRead();
 
     // Probe software WebGL renderer before creating main renderer
     const probeCanvas = document.createElement('canvas');
@@ -988,6 +997,23 @@ export class GameEngine {
         forelimbType: on ? 'monstrous_wings' : 'raptorial_2finger',
       },
     });
+  }
+
+  /** Test hook (URL parameter): put the player at Site-501 or the perimeter post. */
+  public debugTeleportToSite(which: 'site' | 'perimeter'): void {
+    const loc = which === 'site' ? getSiteLocation(this.seed) : getPerimeterLocation(this.seed);
+    this.player.x = loc.x;
+    this.player.y = loc.y;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.elev = 0;
+    this.player.velZ = 0;
+    this.player.onGround = true;
+    this.player.altZ2D = this.getGroundHeight2D(loc.x, loc.y);
+    this.lastPlayerX = loc.x;
+    this.lastPlayerY = loc.y;
+    this.ensureChunksAround(loc.x, loc.y);
+    this.emitHud();
   }
 
   /** Test hook, only reachable from URL parameters: jump straight to a life stage. */
@@ -2061,6 +2087,73 @@ export class GameEngine {
     }
   }
 
+  private loadArchiveRead(): string[] {
+    try {
+      const raw = localStorage.getItem(ARCHIVE_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const known = new Set(ARCHIVE_ENTRIES.map((entry) => entry.id));
+      return parsed.filter((id): id is string => typeof id === 'string' && known.has(id));
+    } catch {
+      return [];
+    }
+  }
+
+  private saveArchiveRead(read: string[]): void {
+    try {
+      localStorage.setItem(ARCHIVE_STORAGE_KEY, JSON.stringify(read));
+    } catch {
+      // ignore
+    }
+  }
+
+  /** The lab terminal the player is close enough to read, if any. */
+  private updateNearbyLog(): void {
+    const p = this.player;
+    let found: WorldProp | null = null;
+    for (const chunk of this.getActiveLayerChunks()) {
+      for (const prop of chunk.props) {
+        if (prop.kind !== 'lab_console' || !prop.logId) continue;
+        if (Math.hypot(prop.x - p.x, prop.y - p.y) <= prop.radius + 88) {
+          found = prop;
+          break;
+        }
+      }
+      if (found) break;
+    }
+    if (found !== this.nearbyLogProp) {
+      this.nearbyLogProp = found;
+      this.emitHud();
+    }
+  }
+
+  /** Reads the terminal the player is standing at and opens it in the archive. */
+  public readNearbyLog(): boolean {
+    const prop = this.nearbyLogProp;
+    if (!prop?.logId) return false;
+    const entry = getArchiveEntry(prop.logId);
+    if (!entry) return false;
+    const before = this.archiveRead.length;
+    this.archiveRead = readArchiveEntry(this.archiveRead, prop.logId);
+    if (this.archiveRead.length !== before) {
+      this.saveArchiveRead(this.archiveRead);
+      this.audio.playNestClaim();
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y,
+        `ARCHIVE · ${entry.title}`,
+        '#67e8f9',
+        1.1,
+        '📄',
+        'alert'
+      );
+    }
+    this.emitHud();
+    this.callbacks.onArchiveLog?.(prop.logId);
+    return true;
+  }
+
   private initPools(): void {
     this.particles = Array.from({ length: PARTICLE_POOL_SIZE }, () => ({
       active: false,
@@ -2241,6 +2334,7 @@ export class GameEngine {
     this.mobilityDistanceAccum = 0;
     this.wingFlapCooldown = 0;
     this.wingFlapAnim = 0;
+    this.nearbyLogProp = null;
     this.biomeCheckTimer = 0;
     this.victoryTriggered = false;
     this.lastPlayerX = 0;
@@ -3135,6 +3229,7 @@ export class GameEngine {
     if (this.biomeCheckTimer <= 0) {
       this.biomeCheckTimer = 0.4;
       this.trackBiomeDiscovery();
+      this.updateNearbyLog();
       if (this.currentLayer === 'surface' && (this.player.skyZone ?? 'surface') !== 'surface') {
         this.advanceQuest('skyVisited', 1);
       }
@@ -3995,6 +4090,9 @@ export class GameEngine {
     }
     if (this.justPressed.has('KeyH')) {
       this.reinforceNest();
+    }
+    if (this.justPressed.has('KeyJ')) {
+      this.readNearbyLog();
     }
   }
 
@@ -7387,6 +7485,12 @@ export class GameEngine {
       lifeChoice: this.buildLifeChoiceView(),
       lifeForm: this.currentForm()?.name ?? null,
       lineage: this.evolution.lineage,
+      nearbyLogId: this.nearbyLogProp?.logId ?? null,
+      nearbyLogTitle: this.nearbyLogProp?.logId
+        ? getArchiveEntry(this.nearbyLogProp.logId)?.title ?? null
+        : null,
+      archiveRead: this.archiveRead,
+      archiveTotal: ARCHIVE_ENTRIES.length,
       latched: this.latchTarget !== null,
       latchPrompt: this.latchTarget ? null : this.latchPromptKind,
       latchKind: this.latchTarget ? this.latchTarget.kind : null,

@@ -1,10 +1,12 @@
 import React from 'react';
 import { GamePhase, RunSummary } from '../game/types';
+import { ARCHIVE_TOTAL, ascensionEpilogue } from '../game/story';
 
 interface StatusModalProps {
   phase: GamePhase;
   seed: number;
   summary: RunSummary | null;
+  archiveRead: string[];
   onResume: () => void;
   onRestart: () => void;
   onNewSeed: () => void;
@@ -17,6 +19,7 @@ export const StatusModal: React.FC<StatusModalProps> = ({
   phase,
   seed,
   summary,
+  archiveRead,
   onResume,
   onRestart,
   onNewSeed,
@@ -54,6 +57,17 @@ export const StatusModal: React.FC<StatusModalProps> = ({
               ? `Defeated by ${summary.causeOfDeath} in ${summary.biomeName} as a ${summary.lifeStage}.`
               : 'Take a breath beneath the canopy before resuming the hunt.'}
         </p>
+
+        {isVictory && (
+          <div className="mb-6 border-l-2 border-[#67e8f9]/50 pl-3">
+            <p className="text-[13px] leading-relaxed text-[#c6dfd0]">
+              {ascensionEpilogue(archiveRead)}
+            </p>
+            <div className="mt-1.5 text-[11px] font-mono-tabular text-[#8bb59b]">
+              Archive {archiveRead.length}/{ARCHIVE_TOTAL} logs recovered
+            </div>
+          </div>
+        )}
 
         {showSummary && summary && (
           <div className="grid grid-cols-3 gap-3 mb-6">

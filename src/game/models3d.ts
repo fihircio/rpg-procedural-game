@@ -4929,6 +4929,537 @@ export function buildTree3D(
   };
 }
 
+// ---------------------------------------------------------------------------
+// Site-501 lab props — local helpers only (no existing prop is touched).
+// Canvas textures are created per prop and disposed through the material that
+// owns them when the engine's disposeObject3D() runs, so nothing leaks.
+// ---------------------------------------------------------------------------
+
+function propRand(seed: number): () => number {
+  let s = (seed >>> 0) || 1;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function makePropCanvasTexture(
+  width: number,
+  height: number,
+  draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+  repeatX = 1,
+  repeatY = 1,
+  srgb = true
+): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  draw(ctx, width, height);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.anisotropy = 4;
+  if (repeatX !== 1 || repeatY !== 1) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+  }
+  return tex;
+}
+
+/** Centres `text` on (cx, cy), shrinking the font until it fits maxWidth. */
+function fillPropText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  cx: number,
+  cy: number,
+  maxWidth: number,
+  preferredPx: number,
+  fontFamily: string,
+  weight = 900
+): void {
+  let px = preferredPx;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  while (px > 10) {
+    ctx.font = `${weight} ${px}px ${fontFamily}`;
+    if (ctx.measureText(text).width <= maxWidth) break;
+    px -= 2;
+  }
+  ctx.fillText(text, cx, cy);
+}
+
+/** Makes a material dispose the per-prop canvas textures it owns as well. */
+function ownPropTextures(
+  material: THREE.Material,
+  ...owned: Array<THREE.Texture | null | undefined>
+): void {
+  const list = owned.filter((t): t is THREE.Texture => !!t);
+  if (!list.length) return;
+  const baseDispose = material.dispose.bind(material);
+  material.dispose = () => {
+    baseDispose();
+    for (const tex of list) tex.dispose();
+  };
+}
+
+interface PropInstance {
+  p: [number, number, number];
+  r?: [number, number, number];
+  s?: number | [number, number, number];
+}
+
+/** One InstancedMesh for repeated bolts, ice shards, leaves or keys. */
+function buildPropInstances(
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material,
+  instances: PropInstance[],
+  castShadow = false
+): THREE.InstancedMesh {
+  const mesh = new THREE.InstancedMesh(geometry, material, instances.length);
+  const dummy = new THREE.Object3D();
+  instances.forEach((inst, i) => {
+    dummy.position.set(inst.p[0], inst.p[1], inst.p[2]);
+    if (inst.r) dummy.rotation.set(inst.r[0], inst.r[1], inst.r[2]);
+    else dummy.rotation.set(0, 0, 0);
+    if (typeof inst.s === 'number') dummy.scale.setScalar(inst.s);
+    else if (inst.s) dummy.scale.set(inst.s[0], inst.s[1], inst.s[2]);
+    else dummy.scale.setScalar(1);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.castShadow = castShadow;
+  mesh.receiveShadow = false;
+  return mesh;
+}
+
+/** Shifts the prop's children so its lowest vertex sits exactly on y = 0. */
+function settlePropOnGround(group: THREE.Group): void {
+  group.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(group);
+  if (!Number.isFinite(box.min.y)) return;
+  const lift = -box.min.y;
+  if (Math.abs(lift) > 0.0005) {
+    for (const child of group.children) child.position.y += lift;
+  }
+  group.updateMatrixWorld(true);
+}
+
+/** Worn amber/black hazard striping; 4 stripe pairs per tile. */
+function makePropHazardTexture(repeatX = 4, repeatY = 1): THREE.CanvasTexture | null {
+  return makePropCanvasTexture(
+    256,
+    64,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#131817';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#d8a128';
+      const stripe = 32;
+      for (let x = -h; x < w + h; x += stripe * 2) {
+        ctx.beginPath();
+        ctx.moveTo(x, h);
+        ctx.lineTo(x + stripe, h);
+        ctx.lineTo(x + stripe + h, 0);
+        ctx.lineTo(x + h, 0);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // chipped, dirty paint
+      const rnd = propRand(5011);
+      for (let i = 0; i < 34; i++) {
+        const x = rnd() * w;
+        const y = rnd() * h;
+        const rw = 6 + rnd() * 34;
+        const rh = 2 + rnd() * 8;
+        ctx.fillStyle = `rgba(18, 21, 20, ${0.18 + rnd() * 0.38})`;
+        ctx.fillRect(x - rw / 2, y - rh / 2, rw, rh);
+      }
+      const edge = ctx.createLinearGradient(0, 0, 0, h);
+      edge.addColorStop(0, 'rgba(8, 10, 9, 0.6)');
+      edge.addColorStop(0.28, 'rgba(8, 10, 9, 0)');
+      edge.addColorStop(0.74, 'rgba(8, 10, 9, 0)');
+      edge.addColorStop(1, 'rgba(8, 10, 9, 0.62)');
+      ctx.fillStyle = edge;
+      ctx.fillRect(0, 0, w, h);
+    },
+    repeatX,
+    repeatY
+  );
+}
+
+/** Stencilled steel plate: "SCP-50109802" (main line) + vault sub-line. */
+function makePropStencilTexture(): THREE.CanvasTexture | null {
+  return makePropCanvasTexture(1024, 256, (ctx, w, h) => {
+    const plate = ctx.createLinearGradient(0, 0, 0, h);
+    plate.addColorStop(0, '#3a4345');
+    plate.addColorStop(0.5, '#283032');
+    plate.addColorStop(1, '#1c2224');
+    ctx.fillStyle = plate;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#938c6d';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(14, 14, w - 28, h - 28);
+    ctx.strokeStyle = 'rgba(12, 14, 13, 0.85)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(25, 25, w - 50, h - 50);
+
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = 6;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = '#eee7cd';
+    fillPropText(
+      ctx,
+      'SCP-50109802',
+      w / 2,
+      h * 0.43,
+      w * 0.86,
+      154,
+      '"Stencil", "Stencil Std", Impact, "Arial Black", "Arial Narrow", sans-serif',
+      900
+    );
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.fillStyle = '#c9a94e';
+    fillPropText(
+      ctx,
+      'SPECIMEN VAULT  //  SITE-501',
+      w / 2,
+      h * 0.79,
+      w * 0.8,
+      46,
+      '"Arial Narrow", "Arial Black", Arial, sans-serif',
+      700
+    );
+
+    // weathered paint: streaks, chipped spots and a couple of scratches
+    const rnd = propRand(50109802);
+    for (let i = 0; i < 26; i++) {
+      const x = rnd() * w;
+      const y = rnd() * h;
+      ctx.fillStyle = `rgba(15, 18, 17, ${0.1 + rnd() * 0.22})`;
+      ctx.fillRect(x, y, 12 + rnd() * 80, 2 + rnd() * 6);
+    }
+    for (let i = 0; i < 5; i++) {
+      ctx.strokeStyle = `rgba(200, 204, 190, ${0.12 + rnd() * 0.16})`;
+      ctx.lineWidth = 1 + rnd() * 1.5;
+      ctx.beginPath();
+      const sx = rnd() * w;
+      const sy = rnd() * h;
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + 20 + rnd() * 60, sy + (rnd() - 0.5) * 18);
+      ctx.stroke();
+    }
+    // painted-on corner rivets
+    for (const cx of [38, w - 38]) {
+      for (const cy of [38, h - 38]) {
+        ctx.fillStyle = '#6d6c5e';
+        ctx.beginPath();
+        ctx.arc(cx, cy, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(10, 12, 11, 0.6)';
+        ctx.beginPath();
+        ctx.arc(cx + 2, cy + 2, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  });
+}
+
+/** Angled teal archive screen: the unread log waiting at a field terminal. */
+function makePropScreenTexture(): THREE.CanvasTexture | null {
+  return makePropCanvasTexture(640, 360, (ctx, w, h) => {
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#062a2c');
+    bg.addColorStop(0.55, '#031a1c');
+    bg.addColorStop(1, '#032427');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y += 4) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
+      ctx.fillRect(0, y, w, 2);
+    }
+    ctx.save();
+    ctx.shadowColor = '#2dd4bf';
+    ctx.shadowBlur = 16;
+    ctx.strokeStyle = '#2dd4bf';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(10, 10, w - 20, h - 20);
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(45, 212, 191, 0.42)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(22, 22, w - 44, h - 44);
+
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.font = '700 22px "Consolas", "Courier New", monospace';
+    ctx.fillStyle = '#5eead4';
+    ctx.fillText('SITE-501', 40, 46);
+    ctx.textAlign = 'right';
+    ctx.font = '700 18px "Consolas", "Courier New", monospace';
+    ctx.fillStyle = '#2dd4bf';
+    ctx.fillText('FIELD TERMINAL / 04', w - 40, 46);
+    ctx.strokeStyle = 'rgba(45, 212, 191, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(40, 66);
+    ctx.lineTo(w - 40, 66);
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.save();
+    ctx.shadowColor = '#5eead4';
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = '#d9fffb';
+    ctx.font = '900 48px "Consolas", "Courier New", monospace';
+    ctx.fillText('> UNREAD LOG', 40, 112);
+    ctx.restore();
+
+    ctx.save();
+    ctx.shadowColor = '#2dd4bf';
+    ctx.shadowBlur = 8;
+    ctx.font = '700 24px "Consolas", "Courier New", monospace';
+    ctx.fillStyle = '#8ff5eb';
+    ctx.fillText('SPECIMEN 50109802', 48, 160);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillText('REVIVAL TRIAL: REACTIVE', 48, 196);
+    ctx.fillStyle = '#fb7185';
+    ctx.fillText('CONTAINMENT: BREACHED', 48, 232);
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(45, 212, 191, 0.17)';
+    ctx.fillRect(40, 272, 372, 48);
+    ctx.strokeStyle = '#2dd4bf';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(40, 272, 372, 48);
+    ctx.fillStyle = '#d9fffb';
+    ctx.font = '700 23px "Consolas", "Courier New", monospace';
+    ctx.fillText('PRESS [J] TO READ', 62, 297);
+    ctx.fillStyle = '#5eead4';
+    ctx.fillRect(384, 282, 11, 28);
+
+    // signal bars on the right of the button row
+    for (let b = 0; b < 4; b++) {
+      ctx.fillStyle = b < 3 ? 'rgba(94, 234, 212, 0.8)' : 'rgba(94, 234, 212, 0.25)';
+      ctx.fillRect(554 + b * 12, 304 - b * 7, 7, 16 + b * 7);
+    }
+
+    const sheen = ctx.createLinearGradient(0, 0, w, h);
+    sheen.addColorStop(0, 'rgba(255, 255, 255, 0.1)');
+    sheen.addColorStop(0.4, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, 0, w, h);
+  });
+}
+
+/** Pale, cracked frost seen through the vault porthole. */
+function makePropFrostTexture(): THREE.CanvasTexture | null {
+  return makePropCanvasTexture(256, 256, (ctx, w, h) => {
+    const base = ctx.createRadialGradient(w * 0.5, h * 0.46, 6, w * 0.5, h * 0.5, w * 0.64);
+    base.addColorStop(0, '#a6d9e6');
+    base.addColorStop(0.4, '#74b3c8');
+    base.addColorStop(0.75, '#417f97');
+    base.addColorStop(1, '#28566b');
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, w, h);
+    const rnd = propRand(1027);
+    for (let i = 0; i < 24; i++) {
+      const x = rnd() * w;
+      const y = rnd() * h;
+      const r = 8 + rnd() * 34;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, 'rgba(235, 252, 255, 0.5)');
+      g.addColorStop(1, 'rgba(235, 252, 255, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // angular ice crystals clustered around the rim
+    for (let i = 0; i < 10; i++) {
+      const a = rnd() * Math.PI * 2;
+      const rr = 26 + rnd() * 74;
+      const cx = w / 2 + Math.cos(a) * rr;
+      const cy = h * 0.48 + Math.sin(a) * rr;
+      const s = 9 + rnd() * 20;
+      ctx.fillStyle = i % 2 ? 'rgba(235, 253, 255, 0.62)' : 'rgba(28, 78, 98, 0.5)';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - s);
+      ctx.lineTo(cx + s * 0.72, cy);
+      ctx.lineTo(cx, cy + s);
+      ctx.lineTo(cx - s * 0.72, cy);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // radiating ice needles
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 26; i++) {
+      const a = (i / 26) * Math.PI * 2 + (rnd() - 0.5) * 0.2;
+      const r0 = 10 + rnd() * 22;
+      const r1 = 62 + rnd() * 62;
+      ctx.strokeStyle = `rgba(255, 255, 255, ${0.28 + rnd() * 0.4})`;
+      ctx.lineWidth = 1 + rnd() * 2.4;
+      ctx.beginPath();
+      ctx.moveTo(w / 2 + Math.cos(a) * r0, h * 0.48 + Math.sin(a) * r0);
+      ctx.lineTo(w / 2 + Math.cos(a) * r1, h * 0.48 + Math.sin(a) * r1);
+      ctx.stroke();
+    }
+    // darker fracture lines
+    for (let i = 0; i < 7; i++) {
+      let x = w * 0.18 + rnd() * w * 0.64;
+      let y = h * 0.16 + rnd() * h * 0.68;
+      ctx.strokeStyle = 'rgba(28, 74, 92, 0.42)';
+      ctx.lineWidth = 1.2 + rnd() * 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      for (let s = 0; s < 4; s++) {
+        x += (rnd() - 0.5) * 34;
+        y += 14 + rnd() * 26;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    // frost creeping in from the rim
+    const rim = ctx.createRadialGradient(w / 2, h / 2, w * 0.3, w / 2, h / 2, w * 0.52);
+    rim.addColorStop(0, 'rgba(235, 252, 255, 0)');
+    rim.addColorStop(1, 'rgba(220, 248, 255, 0.4)');
+    ctx.fillStyle = rim;
+    ctx.fillRect(0, 0, w, h);
+  });
+}
+
+/** Cracked-glass colour + alpha pair for the shattered containment tube. */
+function makePropGlassCrackTextures(): {
+  map: THREE.CanvasTexture | null;
+  alpha: THREE.CanvasTexture | null;
+} {
+  const draw = (alphaMode: boolean) => (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+    if (alphaMode) {
+      ctx.fillStyle = '#787878';
+      ctx.fillRect(0, 0, w, h);
+    } else {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, '#8fd8d8');
+      g.addColorStop(0.35, '#6cc3c6');
+      g.addColorStop(0.8, '#469ea6');
+      g.addColorStop(1, '#35848d');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    }
+    const rnd = propRand(50109802);
+    // frosted, cloudy patches
+    for (let i = 0; i < 26; i++) {
+      const x = rnd() * w;
+      const y = 100 + rnd() * 400;
+      const r = 18 + rnd() * 70;
+      const rg = ctx.createRadialGradient(x, y, 0, x, y, r);
+      if (alphaMode) {
+        rg.addColorStop(0, 'rgba(255, 255, 255, 0.4)');
+        rg.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      } else {
+        rg.addColorStop(0, 'rgba(225, 252, 252, 0.24)');
+        rg.addColorStop(1, 'rgba(225, 252, 252, 0)');
+      }
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const strokePath = (pts: Array<[number, number]>, width: number) => {
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      if (!alphaMode) {
+        ctx.strokeStyle = 'rgba(16, 62, 68, 0.55)';
+        ctx.lineWidth = width + 2.4;
+        ctx.stroke();
+      }
+      ctx.strokeStyle = alphaMode ? '#ffffff' : 'rgba(240, 255, 255, 0.96)';
+      ctx.lineWidth = width;
+      ctx.stroke();
+    };
+    const growCrack = (
+      x: number,
+      y: number,
+      angle: number,
+      length: number,
+      width: number,
+      depth: number
+    ) => {
+      const pts: Array<[number, number]> = [[x, y]];
+      let px = x;
+      let py = y;
+      let a = angle;
+      const steps = 4 + Math.floor(rnd() * 4);
+      for (let s = 0; s < steps; s++) {
+        a += (rnd() - 0.5) * 0.8;
+        const step = length / steps;
+        px += Math.cos(a) * step;
+        py += Math.sin(a) * step;
+        pts.push([px, py]);
+        if (depth < 2 && rnd() < 0.26) {
+          growCrack(
+            px,
+            py,
+            a + (rnd() < 0.5 ? 1 : -1) * (0.55 + rnd() * 0.5),
+            length * 0.44,
+            Math.max(0.9, width * 0.65),
+            depth + 1
+          );
+        }
+      }
+      strokePath(pts, width);
+    };
+    // long cracks running down from the broken rim
+    for (let i = 0; i < 10; i++) {
+      const x = ((i + 0.5) / 10) * w + (rnd() - 0.5) * 22;
+      growCrack(x, 0, Math.PI / 2 + (rnd() - 0.5) * 1.1, 110 + rnd() * 190, 2.4, 0);
+    }
+    // impact star where the front-right of the tube blew out
+    for (let i = 0; i < 8; i++) {
+      growCrack(69, 68, rnd() * Math.PI * 2, 38 + rnd() * 78, 2.2, 0);
+    }
+    // secondary fracture at the back-left notch
+    for (let i = 0; i < 5; i++) {
+      growCrack(371, 92, rnd() * Math.PI * 2, 30 + rnd() * 64, 1.8, 0);
+    }
+    // small chipped facets near the rim
+    for (let i = 0; i < 8; i++) {
+      const x = rnd() * w;
+      const y = rnd() * 70;
+      const r = 7 + rnd() * 18;
+      ctx.fillStyle = alphaMode ? '#ffffff' : 'rgba(230, 255, 255, 0.8)';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + r, y + r * 0.45);
+      ctx.lineTo(x + r * 0.35, y + r * 1.15);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // blast soot smeared around the front-right break
+    const soot = ctx.createRadialGradient(69, 46, 4, 69, 76, 128);
+    if (alphaMode) {
+      soot.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+      soot.addColorStop(0.55, 'rgba(255, 255, 255, 0.42)');
+      soot.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    } else {
+      soot.addColorStop(0, 'rgba(14, 12, 10, 0.82)');
+      soot.addColorStop(0.55, 'rgba(24, 22, 16, 0.36)');
+      soot.addColorStop(1, 'rgba(24, 22, 16, 0)');
+    }
+    ctx.fillStyle = soot;
+    ctx.fillRect(0, 0, 220, 230);
+  };
+  return {
+    map: makePropCanvasTexture(512, 512, draw(false)),
+    alpha: makePropCanvasTexture(512, 512, draw(true), 1, 1, false),
+  };
+}
+
 export function buildProp3D(
   kind: PropKind,
   radiusMeters: number,
@@ -5318,6 +5849,943 @@ export function buildProp3D(
     ring.rotation.x = Math.PI * 0.5;
     ring.position.y = Math.max(2.2, heightMeters) * 0.65;
     group.add(ring);
+  } else if (kind === 'lab_tube') {
+    // Site-501 centrepiece: the containment tube SCP-50109802 broke out of.
+    // World slot: r 1.7 m, h 4.2 m. Everything is a child of `group` so the
+    // engine's disposeObject3D(), hit, melt and echo passes see the whole prop.
+    const tubeR = 0.72;
+    const glassBaseY = 0.58;
+
+    const concreteMat = new THREE.MeshStandardMaterial({
+      color: '#565b53',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.07,
+      roughnessMap: textures.rockRough,
+      roughness: 0.93,
+      metalness: 0.04,
+    });
+    const plinthSteelMat = new THREE.MeshStandardMaterial({
+      color: '#394349',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.035,
+      roughnessMap: textures.rockRough,
+      roughness: 0.58,
+      metalness: 0.55,
+    });
+    const darkMetalMat = new THREE.MeshStandardMaterial({
+      color: '#232b30',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.025,
+      roughness: 0.52,
+      metalness: 0.62,
+    });
+    const boltMat = new THREE.MeshStandardMaterial({ color: '#68757a', roughness: 0.44, metalness: 0.72 });
+    const rubberMat = new THREE.MeshStandardMaterial({ color: '#1b211f', roughness: 0.72, metalness: 0.14 });
+    const sealMat = new THREE.MeshStandardMaterial({
+      color: '#6a5f4a',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.04,
+      roughnessMap: textures.rockRough,
+      roughness: 0.62,
+      metalness: 0.38,
+    });
+    const mossMat = new THREE.MeshStandardMaterial({
+      color: '#3f784a',
+      map: textures.foliage,
+      roughnessMap: textures.foliageRough,
+      roughness: 0.86,
+      flatShading: true,
+    });
+    const leafMat = new THREE.MeshStandardMaterial({
+      color: '#4d8a44',
+      map: textures.foliage,
+      roughness: 0.8,
+    });
+    const hazardTex = makePropHazardTexture(4);
+    const hazardMat = new THREE.MeshStandardMaterial({
+      map: hazardTex,
+      bumpMap: textures.rockBump,
+      bumpScale: 0.03,
+      roughnessMap: textures.rockRough,
+      roughness: 0.74,
+      metalness: 0.22,
+    });
+    ownPropTextures(hazardMat, hazardTex);
+    const glassTextures = makePropGlassCrackTextures();
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: '#ffffff',
+      map: glassTextures.map,
+      alphaMap: glassTextures.alpha,
+      emissive: '#1b6469',
+      emissiveIntensity: 0.24,
+      transparent: true,
+      opacity: 0.66,
+      roughness: 0.06,
+      metalness: 0.0,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    ownPropTextures(glassMat, glassTextures.map, glassTextures.alpha);
+    const redLampMat = new THREE.MeshStandardMaterial({
+      color: '#ff5a44',
+      emissive: '#ff2418',
+      emissiveIntensity: 1.75,
+      roughness: 0.26,
+      metalness: 0.0,
+    });
+    const sootMat = new THREE.MeshStandardMaterial({
+      color: '#0f0d0b',
+      roughness: 1.0,
+      metalness: 0.0,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const addBox = (
+      w: number,
+      h: number,
+      d: number,
+      x: number,
+      y: number,
+      z: number,
+      mat: THREE.Material,
+      ry = 0,
+      cast = true,
+      receive = true
+    ): THREE.Mesh => {
+      const mesh = new THREE.Mesh(unitBox, mat);
+      mesh.scale.set(w, h, d);
+      mesh.position.set(x, y, z);
+      mesh.rotation.y = ry;
+      mesh.castShadow = cast;
+      mesh.receiveShadow = receive;
+      group.add(mesh);
+      return mesh;
+    };
+
+    // --- heavy two-step concrete plinth with hazard band and steel collar ---
+    const foundation = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.08, 0.16, 12), concreteMat);
+    foundation.position.y = 0.08;
+    foundation.rotation.y = Math.PI / 12;
+    foundation.castShadow = true;
+    foundation.receiveShadow = true;
+    group.add(foundation);
+
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.94, 0.98, 0.28, 12), concreteMat);
+    drum.position.y = 0.3;
+    drum.rotation.y = Math.PI / 12;
+    drum.castShadow = true;
+    drum.receiveShadow = true;
+    group.add(drum);
+
+    const hazardBand = new THREE.Mesh(new THREE.CylinderGeometry(0.962, 0.985, 0.13, 24, 1, true), hazardMat);
+    hazardBand.position.y = 0.305;
+    hazardBand.receiveShadow = true;
+    group.add(hazardBand);
+
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.86, 0.18, 20), plinthSteelMat);
+    collar.position.y = 0.53;
+    collar.castShadow = true;
+    collar.receiveShadow = true;
+    group.add(collar);
+
+    const gasket = new THREE.Mesh(new THREE.TorusGeometry(0.735, 0.03, 6, 24), rubberMat);
+    gasket.rotation.x = Math.PI / 2;
+    gasket.position.y = 0.622;
+    group.add(gasket);
+
+    const boltInstances: PropInstance[] = [];
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + 0.31;
+      boltInstances.push({
+        p: [Math.sin(a) * 0.855, 0.53, Math.cos(a) * 0.855],
+        r: [i * 0.6, i * 1.1, i * 0.4],
+      });
+    }
+    for (let i = 0; i < 4; i++) {
+      const a = Math.PI / 4 + i * (Math.PI / 2);
+      boltInstances.push({
+        p: [Math.sin(a) * 1.0, 0.175, Math.cos(a) * 1.0],
+        r: [i * 0.8, i * 0.5, i * 0.3],
+        s: 0.9,
+      });
+    }
+    group.add(buildPropInstances(new THREE.IcosahedronGeometry(0.038, 0), boltMat, boltInstances));
+
+    // --- shattered glass cylinder: jagged rim, deep bite at the front-right ---
+    const tubeTop = (a: number): number => {
+      const back = 0.5 - 0.5 * Math.cos(a);
+      let h = 1.62 + 1.52 * back;
+      h += 0.11 * Math.sin(a * 7 + 0.8) + 0.06 * Math.sin(a * 13 + 2.1);
+      const biteA = Math.exp(-Math.pow((a - 0.85) / 0.25, 2));
+      const biteB = Math.exp(-Math.pow((a - 4.55) / 0.26, 2));
+      h -= biteA * 0.95 + biteB * 0.52;
+      return Math.max(0.8, h);
+    };
+    const segs = 40;
+    const rows = 3;
+    const yMid = glassBaseY + 0.72;
+    const tubePositions: number[] = [];
+    const tubeUvs: number[] = [];
+    const tubeIndices: number[] = [];
+    for (let i = 0; i <= segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const topY = glassBaseY + tubeTop(a);
+      const sx = Math.sin(a) * tubeR;
+      const sz = Math.cos(a) * tubeR;
+      const vMid = (yMid - glassBaseY) / (topY - glassBaseY);
+      tubePositions.push(sx, glassBaseY, sz, sx, yMid, sz, sx, topY, sz);
+      tubeUvs.push(i / segs, 0, i / segs, vMid, i / segs, 1);
+    }
+    for (let i = 0; i < segs; i++) {
+      const a0 = i * rows;
+      const a1 = (i + 1) * rows;
+      tubeIndices.push(a0, a1, a0 + 1, a1, a1 + 1, a0 + 1);
+      tubeIndices.push(a0 + 1, a1 + 1, a0 + 2, a1 + 1, a1 + 2, a0 + 2);
+    }
+    const tubeGeo = new THREE.BufferGeometry();
+    tubeGeo.setAttribute('position', new THREE.Float32BufferAttribute(tubePositions, 3));
+    tubeGeo.setAttribute('uv', new THREE.Float32BufferAttribute(tubeUvs, 2));
+    tubeGeo.setIndex(tubeIndices);
+    tubeGeo.computeVertexNormals();
+    const tubeGlass = new THREE.Mesh(tubeGeo, glassMat);
+    tubeGlass.castShadow = false;
+    tubeGlass.receiveShadow = false;
+    group.add(tubeGlass);
+
+    // thin slivers of glass still clinging to the rim
+    const rimSpikeGeo = new THREE.ConeGeometry(0.06, 1, 4);
+    const rimSpikes: Array<[number, number, number]> = [
+      [2.45, 0.32, 0.95],
+      [2.9, 0.26, 1.05],
+      [3.35, 0.36, 0.9],
+      [5.05, 0.3, 0.85],
+      [5.55, 0.24, 0.95],
+      [0.25, 0.4, 0.8],
+    ];
+    for (const [a, len, thick] of rimSpikes) {
+      const spike = new THREE.Mesh(rimSpikeGeo, glassMat);
+      spike.scale.set(thick, len, thick);
+      spike.position.set(
+        Math.sin(a) * tubeR,
+        glassBaseY + tubeTop(a) + len * 0.3,
+        Math.cos(a) * tubeR
+      );
+      spike.rotation.x = Math.cos(a) * 0.16;
+      spike.rotation.z = -Math.sin(a) * 0.16;
+      spike.castShadow = false;
+      group.add(spike);
+    }
+
+    // --- torn seal ring and torn strip around the collar ---
+    const sealArc = Math.PI * 1.42;
+    const sealRing = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.058, 8, 32, sealArc), sealMat);
+    sealRing.rotation.order = 'YXZ';
+    sealRing.rotation.x = Math.PI / 2;
+    // centre the gap on the front-right (the direction of the blow-out)
+    sealRing.rotation.y = (sealArc + Math.PI * 2) / 2 - Math.PI / 4;
+    sealRing.position.y = 0.638;
+    sealRing.castShadow = true;
+    group.add(sealRing);
+    // loose torn end lying in the gap on the collar top
+    const tornEnd = addBox(0.27, 0.045, 0.085, 0.69, 0.668, 0.19, sealMat, -1.8);
+    tornEnd.rotation.z = 0.16;
+
+    // --- scattered glass shards on the plinth and ground ---
+    const longShardGeo = new THREE.ConeGeometry(0.13, 0.7, 3);
+    const chipShardGeo = new THREE.ConeGeometry(0.085, 0.34, 4);
+    const addShard = (
+      geo: THREE.BufferGeometry,
+      x: number,
+      y: number,
+      z: number,
+      rx: number,
+      ry: number,
+      rz: number,
+      sx: number,
+      sy: number,
+      sz: number
+    ): void => {
+      const shard = new THREE.Mesh(geo, glassMat);
+      shard.position.set(x, y, z);
+      shard.rotation.set(rx, ry, rz);
+      shard.scale.set(sx, sy, sz);
+      shard.castShadow = false;
+      group.add(shard);
+    };
+    addShard(longShardGeo, 0.85, 0.16, 0.9, 0.12, 0.55, 1.5, 1.0, 1.0, 0.9);
+    addShard(longShardGeo, -0.7, 0.15, 1.0, 0.15, -0.5, 1.62, 0.95, 0.92, 0.82);
+    addShard(longShardGeo, 0.05, 0.14, 1.25, -0.1, 1.3, 1.55, 0.9, 0.86, 0.8);
+    addShard(longShardGeo, -1.05, 0.15, 0.42, 0.2, 0.9, 1.4, 0.92, 0.9, 0.8);
+    addShard(longShardGeo, 1.12, 0.15, 0.0, -0.15, 2.0, 1.65, 0.85, 0.82, 0.78);
+    // two shards still leaning on the plinth where they were blown out
+    addShard(longShardGeo, 0.86, 0.34, 0.62, 0.25, 0.3, 0.95, 0.95, 0.95, 0.82);
+    addShard(longShardGeo, -0.82, 0.32, 0.64, 0.2, -0.25, -0.88, 0.9, 0.9, 0.8);
+    // chips resting on the foundation step and the plinth top
+    addShard(chipShardGeo, 0.66, 0.215, 0.68, 0.3, 0.8, 1.4, 0.7, 0.7, 0.7);
+    addShard(chipShardGeo, -0.72, 0.215, 0.6, 0.2, -0.7, 1.5, 0.65, 0.65, 0.65);
+    addShard(chipShardGeo, 0.87, 0.475, 0.16, 0.1, 0.4, 1.5, 0.55, 0.55, 0.55);
+    addShard(chipShardGeo, -0.84, 0.475, 0.2, 0.2, -0.5, 1.6, 0.5, 0.5, 0.5);
+
+    // --- emergency beacon on the plinth (front-left) ---
+    const lampX = -0.705;
+    const lampZ = 0.537;
+    const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.092, 0.16, 10), darkMetalMat);
+    lampBase.position.set(lampX, 0.52, lampZ);
+    lampBase.castShadow = true;
+    group.add(lampBase);
+    const lampLens = new THREE.Mesh(new THREE.SphereGeometry(0.064, 12, 10), redLampMat);
+    lampLens.position.set(lampX, 0.662, lampZ);
+    group.add(lampLens);
+    const lampCage = new THREE.Mesh(new THREE.TorusGeometry(0.076, 0.009, 5, 16), darkMetalMat);
+    lampCage.rotation.x = Math.PI / 2;
+    lampCage.position.set(lampX, 0.674, lampZ);
+    group.add(lampCage);
+
+    // --- scorch marks on the ground where the blast hit ---
+    const scorchOuter = new THREE.Mesh(new THREE.CircleGeometry(0.62, 9), sootMat);
+    scorchOuter.rotation.x = -Math.PI / 2;
+    scorchOuter.position.set(0.28, 0.022, 0.9);
+    scorchOuter.scale.set(1.15, 0.88, 1);
+    group.add(scorchOuter);
+    const scorchInner = new THREE.Mesh(new THREE.CircleGeometry(0.4, 8), sootMat);
+    scorchInner.rotation.x = -Math.PI / 2;
+    scorchInner.position.set(0.34, 0.026, 0.95);
+    scorchInner.scale.set(1.1, 0.9, 1);
+    group.add(scorchInner);
+    const sootShellMat = new THREE.MeshStandardMaterial({
+      color: '#17130f',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.04,
+      roughness: 0.92,
+      metalness: 0.28,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    const sootShell = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.835, 0.868, 0.2, 18, 1, true, -0.35, 1.9),
+      sootShellMat
+    );
+    sootShell.position.y = 0.53;
+    group.add(sootShell);
+
+    // --- limp cable spilling off the collar, over the plinth, onto the ground ---
+    const cableCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.74, 0.58, -0.43),
+      new THREE.Vector3(0.92, 0.5, -0.52),
+      new THREE.Vector3(1.02, 0.22, -0.45),
+      new THREE.Vector3(1.16, 0.065, -0.25),
+      new THREE.Vector3(1.34, 0.032, 0.05),
+      new THREE.Vector3(1.33, 0.028, 0.4),
+      new THREE.Vector3(1.16, 0.035, 0.62),
+    ]);
+    const cable = new THREE.Mesh(new THREE.TubeGeometry(cableCurve, 28, 0.028, 6, false), rubberMat);
+    cable.castShadow = true;
+    group.add(cable);
+    addBox(0.14, 0.08, 0.09, 1.15, 0.067, 0.66, darkMetalMat, -0.25);
+
+    // --- moss and creep around the base (chunky low-poly clumps) ---
+    const mossGeo = new THREE.DodecahedronGeometry(1, 0);
+    const mossInstances: PropInstance[] = [
+      { p: [0.95, 0.13, -0.62], r: [0.2, 0.4, 0.1], s: [0.34, 0.13, 0.26] },
+      { p: [0.74, 0.09, -0.53], r: [0.1, 1.3, 0.2], s: [0.2, 0.09, 0.16] },
+      { p: [1.12, 0.09, -0.7], r: [0.2, 2.4, 0.1], s: [0.18, 0.08, 0.15] },
+      { p: [-0.97, 0.12, 0.68], r: [0.2, 0.7, 0.1], s: [0.3, 0.11, 0.24] },
+      { p: [-1.12, 0.08, 0.55], r: [0.1, 1.7, 0.2], s: [0.18, 0.08, 0.15] },
+      { p: [-0.78, 0.09, 0.8], r: [0.2, 2.9, 0.1], s: [0.17, 0.08, 0.14] },
+      { p: [0.96, 0.2, 0.22], r: [0.1, 0.9, 0.1], s: [0.26, 0.08, 0.2] },
+      { p: [0.86, 0.19, 0.36], r: [0.2, 2.1, 0.2], s: [0.16, 0.06, 0.13] },
+      { p: [-0.86, 0.46, 0.14], r: [0.1, 0.5, 0.1], s: [0.16, 0.055, 0.13] },
+      { p: [-0.76, 0.46, 0.26], r: [0.2, 1.9, 0.2], s: [0.11, 0.05, 0.1] },
+    ];
+    group.add(buildPropInstances(mossGeo, mossMat, mossInstances, true));
+    const leafGeo = new THREE.ConeGeometry(0.05, 0.26, 4);
+    const leafInstances: PropInstance[] = [
+      { p: [0.78, 0.16, -0.76], r: [1.2, 0.4, 0.2], s: [1.4, 1.0, 0.4] },
+      { p: [0.92, 0.2, -0.82], r: [1.0, 1.7, 0.4], s: [1.3, 1.0, 0.4] },
+      { p: [1.06, 0.16, -0.73], r: [1.3, 2.8, -0.2], s: [1.4, 0.95, 0.4] },
+      { p: [0.85, 0.18, -0.55], r: [1.1, 4.0, 0.3], s: [1.2, 0.9, 0.38] },
+      { p: [-0.82, 0.16, 0.8], r: [1.2, 0.7, 0.3], s: [1.4, 1.0, 0.4] },
+      { p: [-0.96, 0.2, 0.84], r: [1.0, 2.1, 0.2], s: [1.3, 0.95, 0.4] },
+      { p: [-1.08, 0.15, 0.74], r: [1.25, 3.3, -0.3], s: [1.4, 1.0, 0.4] },
+      { p: [-0.88, 0.17, 0.56], r: [1.15, 4.6, 0.25], s: [1.25, 0.9, 0.38] },
+      { p: [0.86, 0.28, 0.32], r: [0.9, 1.3, 0.5], s: [1.15, 0.85, 0.36] },
+      { p: [1.04, 0.27, 0.3], r: [1.0, 3.0, 0.3], s: [1.1, 0.85, 0.36] },
+      { p: [-0.94, 0.58, 0.2], r: [1.0, 0.9, 0.5], s: [1.1, 0.8, 0.35] },
+    ];
+    group.add(buildPropInstances(leafGeo, leafMat, leafInstances, true));
+
+    settlePropOnGround(group);
+  } else if (kind === 'lab_tank') {
+    // Site-501 specimen vault: the bulkhead and vault door SCP-50109802 was kept behind.
+    // World slot: r 1.9 m, h 4.4 m. Door assembly is ~2.3 m wide; the vault body
+    // tops out at ~4.1 m, with overgrowth to ~4.4 m.
+    const concreteMat = new THREE.MeshStandardMaterial({
+      color: '#4f544d',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.07,
+      roughnessMap: textures.rockRough,
+      roughness: 0.92,
+      metalness: 0.05,
+    });
+    const paintMat = new THREE.MeshStandardMaterial({
+      color: '#435046',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.055,
+      roughnessMap: textures.rockRough,
+      roughness: 0.74,
+      metalness: 0.3,
+    });
+    const doorMat = new THREE.MeshStandardMaterial({
+      color: '#2e393f',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.035,
+      roughnessMap: textures.rockRough,
+      roughness: 0.52,
+      metalness: 0.62,
+    });
+    const panelMat = new THREE.MeshStandardMaterial({
+      color: '#3c484e',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.03,
+      roughnessMap: textures.rockRough,
+      roughness: 0.48,
+      metalness: 0.66,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: '#1f272b',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.02,
+      roughness: 0.5,
+      metalness: 0.6,
+    });
+    const wheelMat = new THREE.MeshStandardMaterial({
+      color: '#4c463b',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.025,
+      roughness: 0.5,
+      metalness: 0.58,
+    });
+    const boltMat = new THREE.MeshStandardMaterial({ color: '#6b777b', roughness: 0.42, metalness: 0.74 });
+    const hazardTex = makePropHazardTexture(4);
+    const hazardMat = new THREE.MeshStandardMaterial({
+      map: hazardTex,
+      bumpMap: textures.rockBump,
+      bumpScale: 0.03,
+      roughnessMap: textures.rockRough,
+      roughness: 0.74,
+      metalness: 0.22,
+    });
+    ownPropTextures(hazardMat, hazardTex);
+    const stencilTex = makePropStencilTexture();
+    const stencilMat = new THREE.MeshStandardMaterial({
+      map: stencilTex,
+      emissiveMap: stencilTex,
+      emissive: '#ffffff',
+      emissiveIntensity: 0.34,
+      roughness: 0.62,
+      metalness: 0.22,
+      bumpMap: textures.rockBump,
+      bumpScale: 0.02,
+    });
+    ownPropTextures(stencilMat, stencilTex);
+    const frostTex = makePropFrostTexture();
+    const frostMat = new THREE.MeshStandardMaterial({
+      map: frostTex,
+      emissiveMap: frostTex,
+      emissive: '#a9dcea',
+      emissiveIntensity: 0.32,
+      roughness: 0.34,
+      metalness: 0.0,
+      bumpMap: textures.rockBump,
+      bumpScale: 0.06,
+    });
+    ownPropTextures(frostMat, frostTex);
+    const iceCrystalMat = new THREE.MeshPhysicalMaterial({
+      color: '#e2fbff',
+      emissive: '#7fd3e6',
+      emissiveIntensity: 0.45,
+      roughness: 0.08,
+      metalness: 0.0,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+    });
+    const portGlassMat = new THREE.MeshPhysicalMaterial({
+      color: '#cfeef4',
+      transparent: true,
+      opacity: 0.2,
+      roughness: 0.04,
+      metalness: 0.0,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const deadLampMat = new THREE.MeshStandardMaterial({
+      color: '#3c1514',
+      emissive: '#5c1717',
+      emissiveIntensity: 0.32,
+      roughness: 0.3,
+      metalness: 0.1,
+    });
+    const cableMat = new THREE.MeshStandardMaterial({
+      color: '#1b2024',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.02,
+      roughness: 0.8,
+      metalness: 0.15,
+    });
+    const mossMat = new THREE.MeshStandardMaterial({
+      color: '#3f784a',
+      map: textures.foliage,
+      roughnessMap: textures.foliageRough,
+      roughness: 0.86,
+      flatShading: true,
+    });
+    const vineMat = new THREE.MeshStandardMaterial({
+      color: '#7d9a5f',
+      map: textures.foliage,
+      bumpMap: textures.barkBump,
+      bumpScale: 0.02,
+      roughness: 0.86,
+    });
+    const leafMat = new THREE.MeshStandardMaterial({
+      color: '#4d8a44',
+      map: textures.foliage,
+      roughness: 0.8,
+    });
+
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const addBox = (
+      w: number,
+      h: number,
+      d: number,
+      x: number,
+      y: number,
+      z: number,
+      mat: THREE.Material,
+      ry = 0,
+      cast = true,
+      receive = true
+    ): THREE.Mesh => {
+      const mesh = new THREE.Mesh(unitBox, mat);
+      mesh.scale.set(w, h, d);
+      mesh.position.set(x, y, z);
+      mesh.rotation.y = ry;
+      mesh.castShadow = cast;
+      mesh.receiveShadow = receive;
+      group.add(mesh);
+      return mesh;
+    };
+
+    // --- bulkhead: concrete threshold, painted steel pillars, header and cap ---
+    addBox(2.34, 0.22, 1.0, 0, 0.11, 0, concreteMat);
+    addBox(0.36, 3.42, 0.62, -1.0, 1.93, 0, paintMat);
+    addBox(0.36, 3.42, 0.62, 1.0, 1.93, 0, paintMat);
+    addBox(2.36, 0.46, 0.68, 0, 3.87, 0, paintMat);
+    addBox(2.44, 0.08, 0.76, 0, 4.14, 0, trimMat);
+
+    // --- single vault door, raised face panel, stencilled plate ---
+    addBox(1.64, 3.42, 0.26, 0, 1.93, 0.1, doorMat);
+    addBox(1.46, 3.2, 0.06, 0, 1.93, 0.26, panelMat);
+    const faceZ = 0.29;
+    addBox(1.46, 0.44, 0.045, 0, 3.08, faceZ + 0.0225, trimMat);
+    const stencilMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.35), stencilMat);
+    stencilMesh.position.set(0, 3.08, faceZ + 0.048);
+    stencilMesh.castShadow = false;
+    stencilMesh.receiveShadow = false;
+    group.add(stencilMesh);
+
+    // --- hinges on the left edge ---
+    const hingeGeo = new THREE.CylinderGeometry(0.07, 0.07, 0.42, 8);
+    for (const hy of [0.7, 1.93, 3.16]) {
+      const hinge = new THREE.Mesh(hingeGeo, trimMat);
+      hinge.position.set(-0.86, hy, 0.24);
+      hinge.castShadow = true;
+      group.add(hinge);
+    }
+
+    // --- round porthole with pale frost inside ---
+    const portholeY = 2.36;
+    const portOuter = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.075, 8, 28), trimMat);
+    portOuter.position.set(0, portholeY, faceZ + 0.05);
+    portOuter.castShadow = true;
+    group.add(portOuter);
+    const portInner = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.035, 8, 24), panelMat);
+    portInner.position.set(0, portholeY, faceZ + 0.068);
+    portInner.castShadow = true;
+    group.add(portInner);
+    const frostDisc = new THREE.Mesh(new THREE.CircleGeometry(0.36, 28), frostMat);
+    frostDisc.position.set(0, portholeY, faceZ + 0.012);
+    group.add(frostDisc);
+    const portGlass = new THREE.Mesh(new THREE.CircleGeometry(0.36, 28), portGlassMat);
+    portGlass.position.set(0, portholeY, faceZ + 0.078);
+    portGlass.renderOrder = 2;
+    group.add(portGlass);
+    const iceInstances: PropInstance[] = [];
+    for (let k = 0; k < 6; k++) {
+      const th = Math.PI + ((k + 0.5) / 6) * Math.PI;
+      const rr = 0.27 + (k % 2) * 0.02;
+      iceInstances.push({
+        p: [Math.cos(th) * rr, portholeY + Math.sin(th) * rr, faceZ + 0.05],
+        r: [0, 0, th + Math.PI / 2],
+        s: [0.9, 0.85 + (k % 3) * 0.2, 0.9],
+      });
+    }
+    group.add(buildPropInstances(new THREE.ConeGeometry(0.052, 0.22, 4), iceCrystalMat, iceInstances));
+
+    // --- vault wheel + lock hub below the porthole ---
+    const wheelY = 1.35;
+    const wheelZ = faceZ + 0.09;
+    const wheelRing = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.032, 8, 24), wheelMat);
+    wheelRing.position.set(0, wheelY, wheelZ);
+    wheelRing.castShadow = true;
+    group.add(wheelRing);
+    addBox(0.52, 0.065, 0.05, 0, wheelY, wheelZ, wheelMat);
+    addBox(0.065, 0.52, 0.05, 0, wheelY, wheelZ, wheelMat);
+    const wheelHub = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 0.11, 12), wheelMat);
+    wheelHub.rotation.x = Math.PI / 2;
+    wheelHub.position.set(0, wheelY, faceZ + 0.045);
+    wheelHub.castShadow = true;
+    group.add(wheelHub);
+
+    // --- hazard bands ---
+    addBox(1.5, 0.22, 0.03, 0, 3.87, 0.355, hazardMat, 0, false, true);
+    addBox(1.9, 0.16, 0.03, 0, 0.11, 0.515, hazardMat, 0, false, true);
+    addBox(1.36, 0.16, 0.02, 0, 0.62, 0.3, hazardMat, 0, false, true);
+
+    // --- dead status light, conduit and junction box on the right side ---
+    addBox(0.22, 0.13, 0.07, 0.93, 3.87, 0.365, trimMat, 0, false, true);
+    const statusLens = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), deadLampMat);
+    statusLens.position.set(0.93, 3.87, 0.405);
+    group.add(statusLens);
+    const conduit = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.6, 8), trimMat);
+    conduit.position.set(1.04, 1.95, 0.35);
+    conduit.castShadow = true;
+    group.add(conduit);
+    addBox(0.17, 0.24, 0.09, 1.04, 3.32, 0.355, trimMat, 0, true, true);
+
+    // --- cables: one drops from the junction box, one hangs off the left pillar ---
+    const cableCurveA = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(1.05, 3.2, 0.39),
+      new THREE.Vector3(1.12, 2.8, 0.37),
+      new THREE.Vector3(1.06, 2.2, 0.35),
+      new THREE.Vector3(1.1, 1.6, 0.36),
+      new THREE.Vector3(1.08, 0.95, 0.36),
+      new THREE.Vector3(1.04, 0.6, 0.38),
+      new THREE.Vector3(1.1, 0.32, 0.5),
+      new THREE.Vector3(1.25, 0.12, 0.62),
+      new THREE.Vector3(1.36, 0.045, 0.8),
+      new THREE.Vector3(1.36, 0.03, 0.95),
+    ]);
+    const cableA = new THREE.Mesh(new THREE.TubeGeometry(cableCurveA, 26, 0.028, 6, false), cableMat);
+    cableA.castShadow = true;
+    group.add(cableA);
+    const cableCurveB = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-1.2, 2.15, 0.24),
+      new THREE.Vector3(-1.24, 1.6, 0.29),
+      new THREE.Vector3(-1.23, 1.0, 0.33),
+      new THREE.Vector3(-1.28, 0.55, 0.4),
+      new THREE.Vector3(-1.36, 0.22, 0.52),
+      new THREE.Vector3(-1.46, 0.07, 0.68),
+      new THREE.Vector3(-1.5, 0.035, 0.84),
+      new THREE.Vector3(-1.42, 0.03, 0.98),
+    ]);
+    const cableB = new THREE.Mesh(new THREE.TubeGeometry(cableCurveB, 24, 0.028, 6, false), cableMat);
+    cableB.castShadow = true;
+    group.add(cableB);
+
+    // --- overgrowth: chunky moss clumps, climbing vines, leaves ---
+    const mossGeo = new THREE.DodecahedronGeometry(1, 0);
+    const mossInstances: PropInstance[] = [
+      { p: [-1.32, 0.13, 0.62], r: [0.2, 0.4, 0.1], s: [0.36, 0.13, 0.27] },
+      { p: [-1.52, 0.09, 0.48], r: [0.1, 1.3, 0.2], s: [0.22, 0.09, 0.17] },
+      { p: [-1.13, 0.08, 0.79], r: [0.2, 2.4, 0.1], s: [0.2, 0.08, 0.15] },
+      { p: [0.98, 0.32, 0.42], r: [0.1, 0.7, 0.1], s: [0.3, 0.12, 0.21] },
+      { p: [1.1, 0.31, 0.32], r: [0.2, 1.8, 0.2], s: [0.18, 0.08, 0.14] },
+      { p: [0.86, 0.3, 0.48], r: [0.1, 2.7, 0.1], s: [0.16, 0.07, 0.12] },
+      { p: [-0.98, 4.26, 0.16], r: [0.1, 0.5, 0.1], s: [0.34, 0.1, 0.25] },
+      { p: [-0.72, 4.25, 0.22], r: [0.2, 1.6, 0.2], s: [0.2, 0.08, 0.15] },
+      { p: [-1.2, 4.24, 0.06], r: [0.2, 2.8, 0.1], s: [0.16, 0.07, 0.12] },
+    ];
+    group.add(buildPropInstances(mossGeo, mossMat, mossInstances, true));
+    const vineCurves: THREE.Vector3[][] = [
+      [
+        new THREE.Vector3(-1.3, 0.05, 0.55),
+        new THREE.Vector3(-1.22, 0.42, 0.44),
+        new THREE.Vector3(-1.15, 0.9, 0.35),
+        new THREE.Vector3(-1.1, 1.5, 0.34),
+        new THREE.Vector3(-1.04, 2.2, 0.34),
+        new THREE.Vector3(-1.1, 2.9, 0.34),
+      ],
+      [
+        new THREE.Vector3(1.3, 0.045, 0.5),
+        new THREE.Vector3(1.24, 0.5, 0.38),
+        new THREE.Vector3(1.2, 1.1, 0.24),
+        new THREE.Vector3(1.2, 1.8, 0.1),
+        new THREE.Vector3(1.18, 2.5, 0.06),
+        new THREE.Vector3(1.12, 3.1, 0.12),
+        new THREE.Vector3(1.04, 3.55, 0.24),
+        new THREE.Vector3(0.92, 3.92, 0.34),
+      ],
+      [
+        new THREE.Vector3(-0.92, 4.1, 0.36),
+        new THREE.Vector3(-0.96, 3.6, 0.38),
+        new THREE.Vector3(-0.9, 3.1, 0.37),
+        new THREE.Vector3(-0.95, 2.6, 0.36),
+        new THREE.Vector3(-0.9, 2.2, 0.35),
+      ],
+    ];
+    for (const pts of vineCurves) {
+      const vine = new THREE.Mesh(
+        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 20, 0.027, 6, false),
+        vineMat
+      );
+      vine.castShadow = true;
+      group.add(vine);
+    }
+    const leafGeo = new THREE.ConeGeometry(0.06, 0.26, 4);
+    const leafInstances: PropInstance[] = [
+      { p: [-1.14, 1.15, 0.41], r: [0.7, 0.4, 0.9], s: [1.4, 1.0, 0.4] },
+      { p: [-1.03, 1.85, 0.4], r: [1.0, 1.6, 0.6], s: [1.5, 1.1, 0.42] },
+      { p: [-1.12, 2.55, 0.39], r: [0.6, 2.8, 1.0], s: [1.3, 0.95, 0.38] },
+      { p: [1.26, 0.75, 0.36], r: [0.8, 0.9, 0.8], s: [1.4, 1.0, 0.4] },
+      { p: [1.24, 1.55, 0.22], r: [1.0, 2.2, 0.5], s: [1.5, 1.1, 0.42] },
+      { p: [1.14, 2.95, 0.17], r: [0.7, 3.5, 0.9], s: [1.3, 0.95, 0.38] },
+      { p: [-0.88, 3.45, 0.41], r: [1.1, 0.4, 0.4], s: [1.3, 0.95, 0.38] },
+      { p: [-0.93, 2.82, 0.4], r: [0.8, 2.0, 0.8], s: [1.4, 1.0, 0.4] },
+      { p: [-1.28, 0.24, 0.72], r: [0.7, 0.5, 1.1], s: [1.5, 1.05, 0.42] },
+      { p: [-1.14, 0.2, 0.83], r: [0.9, 1.9, 0.6], s: [1.4, 0.95, 0.4] },
+      { p: [1.06, 0.27, 0.5], r: [0.8, 2.8, 0.9], s: [1.3, 0.95, 0.4] },
+    ];
+    group.add(buildPropInstances(leafGeo, leafMat, leafInstances, true));
+
+    // --- bolts and rivets across frame, door, porthole and plate ---
+    const boltInstances: PropInstance[] = [];
+    const addBolt = (x: number, y: number, z: number, s = 1): void => {
+      boltInstances.push({ p: [x, y, z], r: [x * 3.1, y * 2.7, z * 4.3], s });
+    };
+    for (const side of [-1, 1]) {
+      for (const bx of [0.88, 1.1]) {
+        for (const by of [0.58, 1.9, 3.48]) addBolt(side * bx, by, 0.325);
+      }
+    }
+    for (const bx of [-1.05, 1.05]) {
+      addBolt(bx, 3.74, 0.365);
+      addBolt(bx, 4.02, 0.365);
+    }
+    for (const side of [-1, 1]) {
+      for (const by of [0.85, 1.55, 2.25, 2.82]) addBolt(side * 0.64, by, faceZ + 0.006);
+    }
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      addBolt(Math.cos(a) * 0.44, portholeY + Math.sin(a) * 0.44, faceZ + 0.12, 0.95);
+    }
+    for (const bx of [-0.7, 0.7]) {
+      addBolt(bx, 2.87, faceZ + 0.05, 0.8);
+      addBolt(bx, 3.29, faceZ + 0.05, 0.8);
+    }
+    for (const bx of [-1.08, 1.08]) addBolt(bx, 0.11, 0.515, 0.9);
+    group.add(buildPropInstances(new THREE.IcosahedronGeometry(0.036, 0), boltMat, boltInstances));
+
+    settlePropOnGround(group);
+  } else if (kind === 'lab_console') {
+    // Site-501 field terminal: the unread archive log standing in the ruins.
+    // World slot: r 0.7 m, h 1.0 m. Frame is ~0.8 m wide and ~1.06 m tall;
+    // the angled screen faces up/forward so it reads from the game camera.
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: variant === 1 ? '#5a5840' : '#3f4d54',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.035,
+      roughnessMap: textures.rockRough,
+      roughness: 0.66,
+      metalness: 0.38,
+    });
+    const darkMat = new THREE.MeshStandardMaterial({
+      color: '#20282c',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.02,
+      roughness: 0.52,
+      metalness: 0.55,
+    });
+    const keyMat = new THREE.MeshStandardMaterial({ color: '#1b2326', roughness: 0.62, metalness: 0.18 });
+    const boltMat = new THREE.MeshStandardMaterial({ color: '#6b767a', roughness: 0.4, metalness: 0.75 });
+    const screenTex = makePropScreenTexture();
+    const screenMat = new THREE.MeshStandardMaterial({
+      map: screenTex,
+      emissiveMap: screenTex,
+      emissive: '#ffffff',
+      emissiveIntensity: 1.4,
+      roughness: 0.3,
+      metalness: 0.0,
+    });
+    ownPropTextures(screenMat, screenTex);
+    const hazardTex = makePropHazardTexture(1);
+    const hazardMat = new THREE.MeshStandardMaterial({
+      map: hazardTex,
+      bumpMap: textures.rockBump,
+      bumpScale: 0.025,
+      roughnessMap: textures.rockRough,
+      roughness: 0.74,
+      metalness: 0.22,
+    });
+    ownPropTextures(hazardMat, hazardTex);
+    const amberMat = new THREE.MeshStandardMaterial({
+      color: '#ffe08a',
+      emissive: '#f59e0b',
+      emissiveIntensity: 2.4,
+      roughness: 0.3,
+      metalness: 0.0,
+    });
+    const cableMat = new THREE.MeshStandardMaterial({
+      color: '#1b2024',
+      bumpMap: textures.rockBump,
+      bumpScale: 0.02,
+      roughness: 0.8,
+      metalness: 0.15,
+    });
+    const mossMat = new THREE.MeshStandardMaterial({
+      color: '#3f784a',
+      map: textures.foliage,
+      roughnessMap: textures.foliageRough,
+      roughness: 0.86,
+      flatShading: true,
+    });
+    const leafMat = new THREE.MeshStandardMaterial({
+      color: '#4d8a44',
+      map: textures.foliage,
+      roughness: 0.8,
+    });
+
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const addBox = (
+      parent: THREE.Object3D,
+      w: number,
+      h: number,
+      d: number,
+      x: number,
+      y: number,
+      z: number,
+      mat: THREE.Material,
+      ry = 0,
+      cast = true,
+      receive = true
+    ): THREE.Mesh => {
+      const mesh = new THREE.Mesh(unitBox, mat);
+      mesh.scale.set(w, h, d);
+      mesh.position.set(x, y, z);
+      mesh.rotation.y = ry;
+      mesh.castShadow = cast;
+      mesh.receiveShadow = receive;
+      parent.add(mesh);
+      return mesh;
+    };
+
+    // --- pedestal: foot, column, service panel, hazard strip, neck and shelf ---
+    addBox(group, 0.62, 0.07, 0.46, 0, 0.035, 0, darkMat);
+    addBox(group, 0.38, 0.56, 0.28, 0, 0.35, 0, frameMat);
+    addBox(group, 0.26, 0.3, 0.03, 0, 0.42, 0.155, darkMat);
+    addBox(group, 0.32, 0.065, 0.014, 0, 0.18, 0.149, hazardMat, 0, false, true);
+    addBox(group, 0.26, 0.14, 0.22, 0, 0.69, 0.01, darkMat);
+    addBox(group, 0.46, 0.07, 0.2, 0, 0.62, 0.18, darkMat);
+
+    // --- angled terminal head with glowing screen and amber lamp ---
+    const panelGroup = new THREE.Group();
+    panelGroup.position.set(0, 0.84, 0.05);
+    panelGroup.rotation.x = -0.58;
+    group.add(panelGroup);
+    addBox(panelGroup, 0.8, 0.42, 0.14, 0, 0, 0, frameMat);
+    addBox(panelGroup, 0.68, 0.39, 0.028, 0, 0, 0.062, darkMat, 0, false, true);
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.3375), screenMat);
+    screen.position.set(0, 0, 0.0775);
+    screen.castShadow = false;
+    screen.receiveShadow = false;
+    panelGroup.add(screen);
+    addBox(panelGroup, 0.07, 0.06, 0.045, 0.345, 0.165, 0.085, darkMat, 0, false, true);
+    const amberLens = new THREE.Mesh(new THREE.SphereGeometry(0.027, 10, 8), amberMat);
+    amberLens.position.set(0.345, 0.165, 0.112);
+    panelGroup.add(amberLens);
+
+    // --- sloped keyboard slab with an instanced key grid and spacebar ---
+    const kbGroup = new THREE.Group();
+    kbGroup.position.set(0, 0.655, 0.23);
+    kbGroup.rotation.x = 0.3;
+    group.add(kbGroup);
+    addBox(kbGroup, 0.6, 0.045, 0.24, 0, 0, 0, darkMat);
+    const keyInstances: PropInstance[] = [];
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 8; c++) {
+        keyInstances.push({
+          p: [-0.217 + c * 0.062, 0.0305, -0.05 + r * 0.05],
+          s: [0.048, 0.016, 0.036],
+        });
+      }
+    }
+    kbGroup.add(buildPropInstances(unitBox, keyMat, keyInstances));
+    addBox(kbGroup, 0.22, 0.016, 0.036, 0, 0.0305, 0.095, keyMat, 0, false, false);
+
+    // --- side cable trailing off from the column ---
+    const cableCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.21, 0.44, -0.04),
+      new THREE.Vector3(0.32, 0.34, -0.12),
+      new THREE.Vector3(0.42, 0.15, -0.19),
+      new THREE.Vector3(0.52, 0.045, -0.21),
+      new THREE.Vector3(0.59, 0.03, -0.08),
+      new THREE.Vector3(0.57, 0.028, 0.08),
+    ]);
+    const cable = new THREE.Mesh(new THREE.TubeGeometry(cableCurve, 22, 0.024, 6, false), cableMat);
+    cable.castShadow = true;
+    group.add(cable);
+    addBox(group, 0.08, 0.075, 0.07, 0.205, 0.44, -0.04, darkMat);
+
+    // --- bolts: foot corners, service panel, and screen bezel ---
+    const boltInstances: PropInstance[] = [];
+    for (const bx of [-0.27, 0.27]) {
+      for (const bz of [-0.19, 0.19]) {
+        boltInstances.push({ p: [bx, 0.075, bz], r: [bx * 2.0, 0.5, bz * 2.0], s: 0.85 });
+      }
+    }
+    for (const bx of [-0.09, 0.09]) {
+      for (const by of [0.32, 0.52]) {
+        boltInstances.push({ p: [bx, by, 0.173], r: [bx * 3.0, by * 2.0, 0.4], s: 0.75 });
+      }
+    }
+    const panelCos = Math.cos(-0.58);
+    const panelSin = Math.sin(-0.58);
+    for (const lx of [-0.35, 0.35]) {
+      for (const ly of [-0.16, 0.16]) {
+        boltInstances.push({
+          p: [lx, 0.84 + ly * panelCos - 0.08 * panelSin, 0.05 + ly * panelSin + 0.08 * panelCos],
+          r: [lx * 4.0, ly * 3.0, 0.7],
+          s: 0.8,
+        });
+      }
+    }
+    group.add(buildPropInstances(new THREE.IcosahedronGeometry(0.024, 0), boltMat, boltInstances));
+
+    // --- a little jungle creep at the foot ---
+    const moss = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 6), mossMat);
+    moss.position.set(-0.36, 0.09, 0.14);
+    moss.scale.set(0.22, 0.085, 0.16);
+    moss.castShadow = true;
+    moss.receiveShadow = true;
+    group.add(moss);
+    const frondInstances: PropInstance[] = [
+      { p: [-0.44, 0.15, 0.18], r: [0.9, 0.4, 0.7], s: [1.4, 1.0, 0.4] },
+      { p: [-0.34, 0.17, 0.24], r: [1.1, 2.0, 0.5], s: [1.5, 1.1, 0.42] },
+      { p: [-0.46, 0.16, 0.06], r: [0.8, 3.4, 0.9], s: [1.3, 0.95, 0.38] },
+    ];
+    group.add(buildPropInstances(new THREE.ConeGeometry(0.05, 0.26, 4), leafMat, frondInstances, true));
+
+    settlePropOnGround(group);
   } else {
     const fernMat = new THREE.MeshStandardMaterial({
       color: variant === 1 ? '#3ca35c' : '#2e8b4e',

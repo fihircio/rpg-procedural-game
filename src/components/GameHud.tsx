@@ -765,6 +765,16 @@ export const GameHud: React.FC<GameHudProps> = ({
               </span>
               <span className="flex items-center gap-1.5">
                 <span
+                  className="font-mono-tabular text-[10px] font-semibold text-[#8bb59b]"
+                  data-testid="hud-archive-count"
+                  title="Site-501 archive logs recovered"
+                >
+                  {`Logs ${hud.archiveRead.length}/${hud.archiveTotal}`}
+                </span>
+                <span className="text-[#4b755c] text-[10px]" aria-hidden="true">
+                  ·
+                </span>
+                <span
                   className="font-mono-tabular text-[11px] font-bold text-[#fde68a]"
                   data-testid="hud-quest-count"
                 >
@@ -1312,6 +1322,26 @@ export const GameHud: React.FC<GameHudProps> = ({
             </button>
           </div>
         )
+      )}
+
+      {/* Bottom-Center Site-501 Archive Terminal Prompt (above the ability bar, clear of centre prompts) */}
+      {hud.nearbyLogId && (
+        <div
+          data-testid="hud-log-prompt"
+          role="status"
+          className="fixed bottom-36 left-1/2 -translate-x-1/2 pointer-events-none flex items-center gap-2.5 px-3.5 py-2 rounded-lg bg-[#0c1712]/94 border border-[#fbbf24]/45 shadow-[0_10px_28px_rgba(0,0,0,0.55)] whitespace-nowrap"
+        >
+          <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-[#fbbf24] text-[#1c1403] font-mono-tabular text-[11px] font-bold leading-none shadow-[0_0_10px_rgba(251,191,36,0.35)]">
+            J
+          </span>
+          <span className="text-xs font-semibold text-[#f0fdf4]">
+            <span className="font-display text-[11px] font-bold tracking-[0.2em] text-[#fbbf24]">
+              READ LOG
+            </span>
+            {' · '}
+            <span data-testid="hud-log-title">{hud.nearbyLogTitle ?? 'Lab Terminal'}</span>
+          </span>
+        </div>
       )}
 
       {/* Bottom Row: Ability Slots (Left) & Minimap Radar (Right) */}
