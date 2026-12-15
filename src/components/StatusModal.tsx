@@ -24,9 +24,11 @@ export const StatusModal: React.FC<StatusModalProps> = ({
   onOpenBestiary,
   onOpenEvolution,
 }) => {
-  if (phase !== 'paused' && phase !== 'gameover') return null;
+  if (phase !== 'paused' && phase !== 'gameover' && phase !== 'victory') return null;
 
+  const isVictory = phase === 'victory';
   const isGameOver = phase === 'gameover';
+  const showSummary = (isGameOver || isVictory) && Boolean(summary);
 
   return (
     <div
@@ -43,15 +45,17 @@ export const StatusModal: React.FC<StatusModalProps> = ({
           id="modal-heading"
           className="font-display text-3xl font-extrabold text-[#f0fdf4] tracking-tight mb-2"
         >
-          {isGameOver ? 'Matriarch Fallen' : 'Hunt Paused'}
+          {isVictory ? 'Ascension' : isGameOver ? 'Matriarch Fallen' : 'Hunt Paused'}
         </h2>
         <p className="text-sm text-[#a6cab4] mb-6">
-          {isGameOver && summary
-            ? `Defeated by ${summary.causeOfDeath} in ${summary.biomeName}.`
-            : 'Take a breath beneath the canopy before resuming the hunt.'}
+          {isVictory && summary
+            ? `Every trial complete — ${summary.questsCompleted} quests done across ${summary.biomesDiscovered} biomes in ${summary.elapsedSec}s.`
+            : isGameOver && summary
+              ? `Defeated by ${summary.causeOfDeath} in ${summary.biomeName} as a ${summary.lifeStage}.`
+              : 'Take a breath beneath the canopy before resuming the hunt.'}
         </p>
 
-        {isGameOver && summary && (
+        {showSummary && summary && (
           <div className="grid grid-cols-3 gap-3 mb-6">
             <div className="rounded-lg bg-[#11231b] border border-[#264736] p-3">
               <div className="text-[11px] text-[#8bb59b] mb-1">Score</div>
@@ -85,6 +89,13 @@ export const StatusModal: React.FC<StatusModalProps> = ({
           </div>
         )}
 
+        {showSummary && summary && summary.formChain.length > 0 && (
+          <div className="mb-5 -mt-2 text-[11px] text-[#9ec2ad] font-mono-tabular">
+            <span className="text-[#8bb59b]">Evolved: </span>
+            {summary.formChain.join(' → ')}
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center gap-2.5">
           {!isGameOver ? (
             <button
@@ -95,7 +106,7 @@ export const StatusModal: React.FC<StatusModalProps> = ({
               }}
               className="flex-1 px-5 py-2.5 rounded-lg bg-[#22d3ee] hover:bg-[#67e8f9] text-[#051519] font-display font-bold text-sm transition-colors cursor-pointer whitespace-nowrap"
             >
-              Resume
+              {isVictory ? 'Keep Playing' : 'Resume'}
             </button>
           ) : (
             <button

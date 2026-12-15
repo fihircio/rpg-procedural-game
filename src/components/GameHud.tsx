@@ -2,15 +2,84 @@ import React from 'react';
 import { BestiaryEntry } from '../game/bestiary';
 import { getEvolvedFormName } from '../game/evolution';
 import {
+  getLifeStageDef,
+  LIFE_STAGE_ORDER,
+  LifeStage,
+  stageCanUse,
+  StageAbility,
+} from '../game/lifecycle';
+import { QUEST_CATEGORY_LABELS, QuestView } from '../game/quests';
+import {
   DRONE_EGG_HUNGER_COST,
   EGG_HUNGER_COST,
+  getBiomeDisplayName,
   getNestSuitabilityName,
   NEST_REINFORCE_WOOD_COST,
   THIRD_PERSON_ZOOM_DEFAULT,
   THIRD_PERSON_ZOOM_MAX,
   THIRD_PERSON_ZOOM_MIN,
 } from '../game/rules';
-import { AcousticCue, HudSnapshot, ProjectedFloatText } from '../game/types';
+import { AcousticCue, BiomeId, HudSnapshot, ProjectedFloatText } from '../game/types';
+
+/** All nine biome ids in discovery-strip order (mirrors the engine's BIOME_IDS). */
+const HUD_BIOME_IDS: BiomeId[] = [
+  'canopy',
+  'fernglade',
+  'ruins',
+  'caldera',
+  'glacier',
+  'high_canopy',
+  'sky_ledges',
+  'cavern',
+  'thermal_abyss',
+];
+
+/** Short chain tags for the compact quest tracker rows. */
+const QUEST_CATEGORY_SHORT: Record<QuestView['category'], string> = {
+  exploration: 'EXP',
+  hunt: 'HUNT',
+  evolution: 'EVO',
+};
+
+const QUEST_CATEGORY_ACCENT: Record<QuestView['category'], string> = {
+  exploration: '#67e8f9',
+  hunt: '#fb923c',
+  evolution: '#a3e635',
+};
+
+/**
+ * The three lineage affinities, in display order, with the game's existing palette.
+ * `bright` is the lifted tint used once a run commits to that lineage at the nymph.
+ */
+const AFFINITY_META: {
+  key: 'thermal' | 'mobility' | 'brood';
+  short: string;
+  color: string;
+  bright: string;
+  label: string;
+}[] = [
+  { key: 'thermal', short: 'T', color: '#fb923c', bright: '#fdba74', label: 'Thermal' },
+  { key: 'mobility', short: 'M', color: '#67e8f9', bright: '#a5f3fc', label: 'Mobility' },
+  { key: 'brood', short: 'B', color: '#a78bfa', bright: '#d8b4fe', label: 'Brood' },
+];
+
+/**
+ * Growth-bar ramp for the lifecycle: pale shell → amber hatchling → teal juvenile →
+ * green matriarch → gold apex.
+ */
+const STAGE_ACCENT: Record<LifeStage, { bar: string; text: string; border: string }> = {
+  egg: { bar: '#f5f3e7', text: '#f5f3e7', border: 'rgba(245,243,231,0.38)' },
+  facehugger: { bar: '#d6b48c', text: '#e7cba9', border: 'rgba(214,180,140,0.42)' },
+  cocoon: { bar: '#c4b5fd', text: '#ddd6fe', border: 'rgba(196,181,253,0.42)' },
+  nymph: { bar: '#a3e635', text: '#bef264', border: 'rgba(163,230,53,0.45)' },
+  juvenile: { bar: '#2dd4bf', text: '#5eead4', border: 'rgba(45,212,191,0.42)' },
+  matriarch: { bar: '#4ade80', text: '#86efac', border: 'rgba(74,222,128,0.45)' },
+  apex: { bar: '#fde047', text: '#fef08a', border: 'rgba(253,224,71,0.5)' },
+};
+
+/** Safe 0..100 bar width from an optional 0..1 ratio. */
+const ratioPct = (value: number): number =>
+  Math.max(0, Math.min(100, (Number.isFinite(value) ? value : 0) * 100));
 
 interface GameHudProps {
   hud: HudSnapshot;
@@ -71,6 +140,52 @@ export const GameHud: React.FC<GameHudProps> = ({
   const bossPct = hud.boss
     ? Math.max(0, Math.min(100, (hud.boss.hp / Math.max(1, hud.boss.maxHp)) * 100))
     : 0;
+
+  const [questsOpen, setQuestsOpen] = React.useState(true);
+  const discoveredBiomes: BiomeId[] = hud.biomesDiscovered ?? [];
+  const broodOccupied = hud.hatchlingCount + hud.eggCount;
+  const atBroodCap = hud.maxBrood > 0 && broodOccupied >= hud.maxBrood;
+  // The lineage the run committed to at the nymph, if any: its readout gets the
+  // bright tint, a ◆ marker and a COMMITTED badge so the path is obvious at a glance.
+  const lineageMeta = hud.lineage
+    ? AFFINITY_META.find((affinity) => affinity.key === hud.lineage) ?? null
+    : null;
+
+  // --- Lifecycle: which stage this run has grown into, and what it can still do ---
+  const stageDef = getLifeStageDef(hud.lifeStage);
+  const stageAccent = STAGE_ACCENT[hud.lifeStage];
+  const isEgg = hud.lifeStage === 'egg';
+  const eggPct = ratioPct(hud.eggHatchRatio);
+  const stagePct = isEgg ? eggPct : ratioPct(hud.stageRatio);
+  const stageCaption = isEgg
+    ? 'Hatch'
+    : hud.stageNextAt === null
+      ? hud.lifeStage === 'apex'
+        ? 'Apex · lifecycle complete'
+        : 'Full-grown'
+      : 'Lifetime biomass';
+  const stageValue = isEgg
+    ? `${Math.round(eggPct)}%`
+    : hud.stageNextAt === null
+      ? `${Math.round(hud.stageProgress)} Bio`
+      : `${Math.round(hud.stageProgress)} / ${hud.stageNextAt} Bio`;
+
+  /**
+   * Null when the current stage can use the ability, otherwise the lock tooltip:
+   * the stage that unlocks it (or a plain "not available" for the egg's no-op stage).
+   */
+  const stageLockTitle = (ability: StageAbility): string | null => {
+    if (stageCanUse(hud.lifeStage, ability)) return null;
+    const unlockStage = LIFE_STAGE_ORDER.find((stage) => stageCanUse(stage, ability));
+    return unlockStage
+      ? `Unlocks at ${getLifeStageDef(unlockStage).name}`
+      : `Not available to the ${stageDef.name}`;
+  };
+  const acidLock = stageLockTitle('acid');
+  const roarLock = stageLockTitle('roar');
+  const leapLock = stageLockTitle('leap');
+  const layEggsLock = stageLockTitle('layEggs');
+  const buildNestLock = stageLockTitle('buildNest');
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none p-4 md:p-5 flex flex-col justify-between overflow-hidden">
@@ -160,6 +275,129 @@ export const GameHud: React.FC<GameHudProps> = ({
       {!hud.pointerLocked && (
         <div className="fixed bottom-20 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-md bg-[#09120e]/92 border border-[#67e8f9]/35 text-xs text-[#bae6fd] pointer-events-none whitespace-nowrap">
           Click view to lock mouse look · Press V for 1st/3rd Person
+        </div>
+      )}
+
+      {/* Egg Hatch Prompt: the first beat of a run, a moment rather than a warning */}
+      {!isEgg && (hud.latched || hud.latchPrompt) && (
+        <div
+          data-testid="hud-latch-prompt"
+          role="status"
+          className="fixed left-1/2 top-[62%] -translate-x-1/2 pointer-events-none flex flex-col items-center"
+        >
+          <div
+            className="px-4 py-2 rounded-lg bg-[#0c1712]/92 border text-center shadow-[0_10px_28px_rgba(0,0,0,0.55)]"
+            style={{
+              borderColor: hud.latched ? 'rgba(163,230,53,0.55)' : 'rgba(167,139,250,0.45)',
+              minWidth: '15rem',
+            }}
+          >
+            <div
+              className="font-display text-sm font-bold tracking-[0.22em]"
+              style={{ color: hud.latched ? '#bef264' : '#c4b5fd' }}
+            >
+              {hud.latched
+                ? hud.latchKind === 'enemy'
+                  ? 'FACE-HUGGED'
+                  : 'CLINGING'
+                : 'HUG'}
+            </div>
+            <div className="text-[11px] text-[#a6cab4] mt-0.5">
+              {hud.latched
+                ? hud.latchKind === 'enemy'
+                  ? 'The host is held — E or move to let go'
+                  : 'E or move to let go'
+                : hud.latchPrompt === 'enemy'
+                  ? 'E — clamp onto its face'
+                  : 'E — cling to cover'}
+            </div>
+            {hud.latched && hud.latchKind === 'enemy' && (
+              <div className="mt-1.5">
+                <div className="h-1 w-full overflow-hidden rounded-full bg-[#1b2b22]">
+                  <div
+                    className="h-full rounded-full transition-[width] duration-100"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, hud.gestationRatio * 100))}%`,
+                      backgroundColor: '#f87171',
+                    }}
+                  />
+                </div>
+                <div className="mt-0.5 text-[10px] text-[#fca5a5]">
+                  PUPATING INSIDE HOST {Math.round(hud.gestationRatio * 100)}%
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {hud.lifeStage === 'cocoon' && (
+        <div
+          data-testid="hud-cocoon-prompt"
+          role="status"
+          className="fixed left-1/2 top-[42%] -translate-x-1/2 -translate-y-1/2 pointer-events-none flex flex-col items-center"
+        >
+          <div
+            className="px-6 py-3 rounded-xl bg-[#0c1712]/94 border text-center shadow-[0_14px_38px_rgba(0,0,0,0.65)]"
+            style={{ borderColor: 'rgba(196,181,253,0.5)' }}
+          >
+            <div className="font-display text-lg font-extrabold tracking-[0.3em] text-[#ddd6fe]">
+              PUPATING
+            </div>
+            <div className="mt-2 h-1.5 w-44 overflow-hidden rounded-full bg-[#1b2233]">
+              <div
+                className="h-full rounded-full transition-[width] duration-150"
+                style={{
+                  width: `${Math.max(0, Math.min(100, hud.cocoonRatio * 100))}%`,
+                  backgroundColor: '#c4b5fd',
+                }}
+              />
+            </div>
+            <div className="mt-1.5 text-[11px] text-[#a6cab4]">
+              {Math.round(hud.cocoonRatio * 100)}% · E to lay a brood clutch
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isEgg && (
+        <div
+          data-testid="hud-hatch-prompt"
+          role="status"
+          className="fixed left-1/2 top-[38%] -translate-x-1/2 -translate-y-1/2 flex flex-col items-center pointer-events-none"
+        >
+          <style>{`@keyframes hud-hatch-breathe {
+            0%, 100% { opacity: 0.78; transform: scale(0.985); }
+            50% { opacity: 1; transform: scale(1); }
+          }`}</style>
+          <div
+            className="flex flex-col items-center gap-2 px-8 py-4 rounded-xl bg-[#0c1712]/92 border shadow-[0_14px_38px_rgba(0,0,0,0.65)]"
+            style={{
+              borderColor: STAGE_ACCENT.egg.border,
+              animation: 'hud-hatch-breathe 1900ms ease-in-out infinite',
+            }}
+          >
+            <div className="flex items-baseline gap-3">
+              <span className="font-display text-2xl font-extrabold tracking-[0.38em] text-[#f5f3e7]">
+                HATCH
+              </span>
+              <span
+                data-testid="hud-hatch-percent"
+                className="font-mono-tabular text-sm font-bold text-[#fde68a]"
+              >
+                {Math.round(eggPct)}%
+              </span>
+            </div>
+            <div className="h-1 w-44 rounded-full bg-[#23301f] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#f5f3e7] transition-[width] duration-200 ease-out"
+                style={{ width: `${eggPct}%` }}
+              />
+            </div>
+            <span className="text-[11px] text-[#b5d6c2]">
+              press <span className="font-semibold text-[#f5f3e7]">E</span> / click to hatch
+            </span>
+          </div>
         </div>
       )}
 
@@ -274,6 +512,41 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           </div>
 
+          {/* Life Stage: the lifecycle the run is living through, plus growth to the next stage */}
+          <div
+            data-testid="hud-stage-chip"
+            title={`${stageDef.name}${hud.lifeForm ? ` · ${hud.lifeForm}` : ''} · ${stageDef.blurb}`}
+            className="rounded-lg bg-[#09120e]/92 border px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
+            style={{ borderColor: stageAccent.border }}
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="uppercase tracking-wider text-[#8bb59b] font-semibold shrink-0">
+                Life Stage
+              </span>
+              <span
+                data-testid="hud-life-stage"
+                className="font-semibold text-right"
+                style={{ color: stageAccent.text }}
+              >
+                {hud.stageName}
+                {hud.lifeForm ? ` · ${hud.lifeForm}` : ''}
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full rounded-sm bg-[#16271f] overflow-hidden border border-[#2a4537]">
+              <div
+                data-testid="hud-stage-bar"
+                className="h-full transition-[width] duration-500 ease-out"
+                style={{ width: `${stagePct}%`, backgroundColor: stageAccent.bar }}
+              />
+            </div>
+            <div className="mt-1 flex items-center justify-between gap-2 text-[10px] font-mono-tabular">
+              <span className="text-[#8bb59b]">{stageCaption}</span>
+              <span data-testid="hud-stage-progress" style={{ color: stageAccent.text }}>
+                {stageValue}
+              </span>
+            </div>
+          </div>
+
           {/* Nest Scouting / Burrow / Environmental Status Card */}
           {hud.nestBuildMode ? (
             <div
@@ -349,13 +622,19 @@ export const GameHud: React.FC<GameHudProps> = ({
                       type="button"
                       tabIndex={-1}
                       data-testid="hud-nest-reinforce-inline"
+                      disabled={buildNestLock !== null}
+                      title={buildNestLock ?? undefined}
                       onClick={(e) => {
                         e.currentTarget.blur();
                         onReinforceNest();
                       }}
-                      className="px-2 py-0.5 rounded bg-[#272010] hover:bg-[#382e17] border border-[#fde68a]/40 text-[#fde68a] font-semibold cursor-pointer transition-colors"
+                      className={`px-2 py-0.5 rounded border font-semibold transition-colors ${
+                        buildNestLock !== null
+                          ? 'bg-[#141a10]/80 border-[#3a3524]/60 text-[#8b8055] opacity-35 cursor-not-allowed'
+                          : 'bg-[#272010] hover:bg-[#382e17] border-[#fde68a]/40 text-[#fde68a] cursor-pointer'
+                      }`}
                     >
-                      +{NEST_REINFORCE_WOOD_COST} Wood [H]
+                      {buildNestLock !== null ? 'Locked [H]' : `+${NEST_REINFORCE_WOOD_COST} Wood [H]`}
                     </button>
                   )}
                 </div>
@@ -454,6 +733,208 @@ export const GameHud: React.FC<GameHudProps> = ({
               </div>
             </div>
           )}
+
+          {/* Run Trials: quest chains, biome discovery strip & lineage affinity */}
+          <div
+            data-testid="hud-quest-tracker"
+            className="rounded-lg bg-[#09120e]/92 border border-[#86efac]/20 shadow-[0_8px_24px_rgba(0,0,0,0.45)] overflow-hidden"
+          >
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-expanded={questsOpen}
+              title={questsOpen ? 'Collapse Trials' : 'Expand Trials'}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                setQuestsOpen((open) => !open);
+              }}
+              className="w-full flex items-center justify-between gap-2 px-3 py-1.5 pointer-events-auto cursor-pointer hover:bg-[#11241b] transition-colors"
+            >
+              <span className="text-[11px] uppercase tracking-wider text-[#8bb59b] font-semibold">
+                Trials
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span
+                  className="font-mono-tabular text-[11px] font-bold text-[#fde68a]"
+                  data-testid="hud-quest-count"
+                >
+                  {hud.questsCompleted}/{hud.questsTotal}
+                </span>
+                <svg
+                  viewBox="0 0 24 24"
+                  className={`w-3 h-3 text-[#8bb59b] transition-transform ${
+                    questsOpen ? '' : '-rotate-90'
+                  }`}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  aria-hidden="true"
+                >
+                  <path d="M6 9l6 6 6-6" />
+                </svg>
+              </span>
+            </button>
+
+            {/* Biome discovery strip: one pip per biome, names on hover */}
+            <div
+              className="px-3 pb-1.5 flex items-center gap-1.5"
+              data-testid="hud-biome-strip"
+              title={`${discoveredBiomes.length} of ${hud.biomeTotal} biomes discovered`}
+            >
+              <span className="text-[10px] font-mono-tabular text-[#8bb59b] shrink-0">
+                Biomes {discoveredBiomes.length}/{hud.biomeTotal}
+              </span>
+              <div className="flex items-center gap-0.5">
+                {HUD_BIOME_IDS.slice(0, hud.biomeTotal).map((biome) => {
+                  const found = discoveredBiomes.includes(biome);
+                  return (
+                    <span
+                      key={biome}
+                      title={`${getBiomeDisplayName(biome)} · ${found ? 'discovered' : 'undiscovered'}`}
+                      className={`h-1.5 w-3 rounded-[1px] border ${
+                        found
+                          ? 'bg-[#6ee7b7] border-[#34d399]'
+                          : 'bg-[#16271f] border-[#2a4537]'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            {questsOpen && (
+              <div className="px-3 pt-1.5 pb-2 space-y-1.5 border-t border-[#1f3b2d]">
+                {hud.quests.map((quest) => {
+                  const pct = Math.max(
+                    0,
+                    Math.min(100, (quest.progress / Math.max(1, quest.target)) * 100)
+                  );
+                  const accent = QUEST_CATEGORY_ACCENT[quest.category];
+                  return (
+                    <div
+                      key={quest.id}
+                      data-testid={`hud-quest-${quest.category}`}
+                      title={`${QUEST_CATEGORY_LABELS[quest.category]} · ${quest.description}`}
+                      className={quest.completed ? 'opacity-60' : undefined}
+                    >
+                      <div className="flex items-center justify-between gap-1.5 leading-tight">
+                        <span className="flex items-center gap-1 min-w-0">
+                          <span
+                            className="shrink-0 px-1 rounded-[2px] text-[9px] font-bold tracking-wide"
+                            style={{ color: accent, backgroundColor: `${accent}1f` }}
+                          >
+                            {QUEST_CATEGORY_SHORT[quest.category]}
+                          </span>
+                          <span
+                            className={`truncate text-[11px] font-semibold ${
+                              quest.completed ? 'line-through text-[#7ca68e]' : 'text-[#e2f5ea]'
+                            }`}
+                          >
+                            {quest.title}
+                          </span>
+                        </span>
+                        <span
+                          className={`shrink-0 font-mono-tabular text-[10px] ${
+                            quest.completed ? 'text-[#6ee7b7]' : 'text-[#fde68a]'
+                          }`}
+                        >
+                          {quest.completed ? '✓ Done' : `+${quest.rewardBiomass} Bio`}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-1.5">
+                        <div className="relative h-1 flex-1 rounded-sm bg-[#16271f] overflow-hidden border border-[#2a4537]">
+                          <div
+                            className="absolute inset-y-0 left-0 rounded-sm"
+                            style={{
+                              width: `${quest.completed ? 100 : pct}%`,
+                              backgroundColor: accent,
+                            }}
+                          />
+                        </div>
+                        <span className="shrink-0 font-mono-tabular text-[10px] text-[#8bb59b]">
+                          {Math.min(quest.progress, quest.target)}/{quest.target}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Lineage affinity readout: what gates the evolution tiers */}
+            <div
+              className="mx-3 mb-2 pt-1.5 border-t border-[#1f3b2d] flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 text-[11px]"
+              data-testid="hud-affinity"
+              title={
+                lineageMeta
+                  ? `Affinity earned this run · Committed to the ${lineageMeta.label} lineage`
+                  : 'Affinity earned this run · gates the evolution upgrade tiers'
+              }
+            >
+              <span className="flex items-center gap-1.5">
+                <span className="text-[10px] uppercase tracking-wider text-[#8bb59b] font-semibold">
+                  Affinity
+                </span>
+                {lineageMeta && (
+                  <span
+                    data-testid="hud-lineage"
+                    className="inline-flex items-center rounded-full border px-1.5 py-px text-[8px] font-bold uppercase tracking-[0.1em] leading-none"
+                    style={{
+                      color: lineageMeta.bright,
+                      borderColor: `${lineageMeta.bright}66`,
+                      backgroundColor: `${lineageMeta.bright}14`,
+                    }}
+                    title={`Committed to the ${lineageMeta.label} lineage`}
+                  >
+                    COMMITTED
+                  </span>
+                )}
+              </span>
+              <span className="ml-auto flex items-center gap-1 font-mono-tabular">
+                {AFFINITY_META.map((affinity, index) => {
+                  const committed = hud.lineage === affinity.key;
+                  return (
+                    <React.Fragment key={affinity.key}>
+                      {index > 0 && (
+                        <span className="text-[#4b755c]" aria-hidden="true">
+                          ·
+                        </span>
+                      )}
+                      <span
+                        className={`inline-flex items-center gap-0.5 ${
+                          committed ? 'font-bold' : ''
+                        }`}
+                        title={
+                          committed
+                            ? `Committed to the ${affinity.label} lineage`
+                            : `${affinity.label} affinity`
+                        }
+                      >
+                        {committed && (
+                          <span
+                            aria-hidden="true"
+                            className="text-[8px] leading-none"
+                            style={{ color: affinity.bright }}
+                          >
+                            ◆
+                          </span>
+                        )}
+                        <span
+                          style={{
+                            color: committed ? affinity.bright : affinity.color,
+                            textShadow: committed ? `0 0 10px ${affinity.bright}66` : undefined,
+                          }}
+                          data-testid={`hud-affinity-${affinity.key}`}
+                        >
+                          {affinity.short} {hud.affinity[affinity.key]}
+                        </span>
+                      </span>
+                    </React.Fragment>
+                  );
+                })}
+              </span>
+            </div>
+          </div>
         </div>
 
         {/* Top-Right Cluster: Score, Biome, Day, Brood, Utility Controls */}
@@ -520,11 +1001,26 @@ export const GameHud: React.FC<GameHudProps> = ({
               <span className="font-mono-tabular text-[#fca5a5]">Threat {hud.threatLevel}</span>
             </div>
             <div className="mt-1 flex items-center justify-end gap-2 text-xs text-[#7dd3fc] font-mono-tabular">
-              <span data-testid="hud-brood">
+              <span
+                data-testid="hud-brood"
+                title={atBroodCap ? 'Swarm at capacity' : 'Active brood / maximum swarm'}
+              >
                 Brood {hud.hatchlingCount}
                 {hud.droneCount > 0 ? ` (${hud.droneCount} Flying Drone)` : ''}
-                {hud.eggCount > 0 ? ` +${hud.eggCount} Egg` : ''}{' '}
-                {hud.unlimitedBrood ? '· ∞' : `/ ${hud.maxBrood}`}
+                {hud.eggCount > 0 ? ` +${hud.eggCount} Egg` : ''}
+                {hud.unlimitedBrood ? (
+                  ' · ∞'
+                ) : (
+                  <>
+                    {' / '}
+                    <span
+                      data-testid="hud-brood-cap"
+                      className={atBroodCap ? 'text-[#fbbf24] font-bold' : undefined}
+                    >
+                      {hud.maxBrood}
+                    </span>
+                  </>
+                )}
               </span>
               <span aria-hidden="true">·</span>
               <span className="text-[#a3e635]" data-testid="hud-biomass">
@@ -706,8 +1202,35 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       </div>
 
-      {/* Top-Center Alerts: Boss Health Bar + Bestiary Unlock Banner */}
+      {/* Top-Center Alerts: Quest Completion Toast + Boss Health Bar + Bestiary Unlock Banner */}
       <div className="fixed top-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-none">
+        {hud.questBanner && (
+          <>
+            <style>{`@keyframes hud-quest-pop {
+              0% { opacity: 0; transform: translateY(-12px) scale(0.92); }
+              60% { opacity: 1; }
+              100% { opacity: 1; transform: translateY(0) scale(1); }
+            }`}</style>
+            <div
+              key={hud.questBanner.seq}
+              data-testid="hud-quest-banner"
+              role="status"
+              className="px-5 py-2 rounded-lg bg-[#101d10]/96 border border-[#a3e635]/60 shadow-[0_10px_28px_rgba(0,0,0,0.7)] text-center whitespace-nowrap"
+              style={{ animation: 'hud-quest-pop 340ms ease-out both' }}
+            >
+              <div className="text-[10px] uppercase tracking-[0.18em] font-semibold text-[#a3e635]">
+                Quest Complete
+              </div>
+              <div className="font-display text-sm font-bold text-[#f0fdf4]">
+                {hud.questBanner.title}
+                <span className="ml-2 font-mono-tabular text-[#fde68a]">
+                  +{hud.questBanner.rewardBiomass} Bio
+                </span>
+              </div>
+            </div>
+          </>
+        )}
+
         {hud.boss && (
           <div
             data-testid="hud-boss-bar"
@@ -804,18 +1327,26 @@ export const GameHud: React.FC<GameHudProps> = ({
             type="button"
             tabIndex={-1}
             data-testid="hud-acid-spit-btn"
+            disabled={acidLock !== null}
+            title={acidLock ?? undefined}
             onClick={(e) => {
               e.currentTarget.blur();
               onAcidSpit();
             }}
-            className={`text-left px-2.5 py-1.5 rounded border cursor-pointer transition-colors ${
-              hud.acidSpitReady
-                ? 'bg-[#1c2b10] hover:bg-[#273d16] border-[#a3e635]/60'
-                : 'bg-[#11231b]/70 border-[#284a39]/60 opacity-65'
+            className={`text-left px-2.5 py-1.5 rounded border transition-colors ${
+              acidLock !== null
+                ? 'bg-[#0c1711]/85 border-[#24382c]/70 opacity-35 cursor-not-allowed'
+                : hud.acidSpitReady
+                  ? 'bg-[#1c2b10] hover:bg-[#273d16] border-[#a3e635]/60 cursor-pointer'
+                  : 'bg-[#11231b]/70 border-[#284a39]/60 opacity-65 cursor-pointer'
             }`}
           >
             <div className="text-[11px] font-mono-tabular text-[#a3e635]">
-              {hud.acidSpitReady ? 'X · Mouth' : `X · ${Math.round(hud.acidSpitCooldownRatio * 100)}%`}
+              {acidLock !== null
+                ? 'X · Locked'
+                : hud.acidSpitReady
+                  ? 'X · Mouth'
+                  : `X · ${Math.round(hud.acidSpitCooldownRatio * 100)}%`}
             </div>
             <div className="text-xs font-semibold text-[#eef5f0]">Acid Spit</div>
           </button>
@@ -824,28 +1355,34 @@ export const GameHud: React.FC<GameHudProps> = ({
             type="button"
             tabIndex={-1}
             data-testid="hud-brood-egg-btn"
+            disabled={layEggsLock !== null}
+            title={layEggsLock ?? undefined}
             onClick={(e) => {
               e.currentTarget.blur();
               onLayBroodEgg();
             }}
-            className={`text-left px-2.5 py-1.5 rounded border cursor-pointer transition-colors ${
-              hud.isLayingEgg
-                ? 'bg-[#123846] border-[#67e8f9]'
-                : hud.eggReady
-                  ? 'bg-[#0e2a36] hover:bg-[#143b4c] border-[#38bdf8]/50'
-                  : 'bg-[#11231b]/70 border-[#284a39]/60 opacity-65'
+            className={`text-left px-2.5 py-1.5 rounded border transition-colors ${
+              layEggsLock !== null
+                ? 'bg-[#0c1711]/85 border-[#24382c]/70 opacity-35 cursor-not-allowed'
+                : hud.isLayingEgg
+                  ? 'bg-[#123846] border-[#67e8f9] cursor-pointer'
+                  : hud.eggReady
+                    ? 'bg-[#0e2a36] hover:bg-[#143b4c] border-[#38bdf8]/50 cursor-pointer'
+                    : 'bg-[#11231b]/70 border-[#284a39]/60 opacity-65 cursor-pointer'
             }`}
           >
             <div className="text-[11px] font-mono-tabular text-[#7dd3fc]">
-              {hud.isLayingEgg
-                ? hud.sacTransferStage === 'birthing'
-                  ? hud.sacTransferProgress >= 0.65
-                    ? 'E · Dropping Egg...'
-                    : 'E · Sac 2 (15s)...'
-                  : hud.birthingSacEnabled
-                    ? 'E · Canal (15s)...'
-                    : 'E · Laying...'
-                : `E · -${EGG_HUNGER_COST} Food`}
+              {layEggsLock !== null
+                ? 'E · Locked'
+                : hud.isLayingEgg
+                  ? hud.sacTransferStage === 'birthing'
+                    ? hud.sacTransferProgress >= 0.65
+                      ? 'E · Dropping Egg...'
+                      : 'E · Sac 2 (15s)...'
+                    : hud.birthingSacEnabled
+                      ? 'E · Canal (15s)...'
+                      : 'E · Laying...'
+                  : `E · -${EGG_HUNGER_COST} Food`}
             </div>
             <div className="text-xs font-semibold text-[#eef5f0]">
               {hud.birthingSacEnabled ? 'Sac Birth' : 'Brood Egg'}
@@ -856,28 +1393,34 @@ export const GameHud: React.FC<GameHudProps> = ({
             type="button"
             tabIndex={-1}
             data-testid="hud-drone-egg-btn"
+            disabled={layEggsLock !== null}
+            title={layEggsLock ?? undefined}
             onClick={(e) => {
               e.currentTarget.blur();
               onLayDroneEgg();
             }}
-            className={`text-left px-2.5 py-1.5 rounded border cursor-pointer transition-colors ${
-              hud.isLayingEgg
-                ? 'bg-[#123846] border-[#67e8f9]'
-                : hud.droneEggReady
-                  ? 'bg-[#142e2a] hover:bg-[#1a3e38] border-[#5eead4]/55'
-                  : 'bg-[#11231b]/70 border-[#284a39]/60 opacity-65'
+            className={`text-left px-2.5 py-1.5 rounded border transition-colors ${
+              layEggsLock !== null
+                ? 'bg-[#0c1711]/85 border-[#24382c]/70 opacity-35 cursor-not-allowed'
+                : hud.isLayingEgg
+                  ? 'bg-[#123846] border-[#67e8f9] cursor-pointer'
+                  : hud.droneEggReady
+                    ? 'bg-[#142e2a] hover:bg-[#1a3e38] border-[#5eead4]/55 cursor-pointer'
+                    : 'bg-[#11231b]/70 border-[#284a39]/60 opacity-65 cursor-pointer'
             }`}
           >
             <div className="text-[11px] font-mono-tabular text-[#5eead4]">
-              {hud.isLayingEgg
-                ? hud.sacTransferStage === 'birthing'
-                  ? hud.sacTransferProgress >= 0.65
-                    ? 'F · Dropping Egg...'
-                    : 'F · Sac 2 (15s)...'
-                  : hud.birthingSacEnabled
-                    ? 'F · Canal (15s)...'
-                    : 'F · Laying...'
-                : `F · -${DRONE_EGG_HUNGER_COST} Food`}
+              {layEggsLock !== null
+                ? 'F · Locked'
+                : hud.isLayingEgg
+                  ? hud.sacTransferStage === 'birthing'
+                    ? hud.sacTransferProgress >= 0.65
+                      ? 'F · Dropping Egg...'
+                      : 'F · Sac 2 (15s)...'
+                    : hud.birthingSacEnabled
+                      ? 'F · Canal (15s)...'
+                      : 'F · Laying...'
+                  : `F · -${DRONE_EGG_HUNGER_COST} Food`}
             </div>
             <div className="text-xs font-semibold text-[#eef5f0]">
               {hud.birthingSacEnabled ? 'Drone Birth' : 'Flying Drone'}
@@ -888,22 +1431,28 @@ export const GameHud: React.FC<GameHudProps> = ({
             type="button"
             tabIndex={-1}
             data-testid="hud-roar-btn"
+            disabled={roarLock !== null}
+            title={roarLock ?? undefined}
             onClick={(e) => {
               e.currentTarget.blur();
               onRoar();
             }}
-            className={`text-left px-2.5 py-1.5 rounded border cursor-pointer transition-colors ${
-              hud.roarReady
-                ? 'bg-[#251f10] hover:bg-[#332a14] border-[#fde047]/55'
-                : 'bg-[#11231b]/70 border-[#284a39]/60 opacity-65'
+            className={`text-left px-2.5 py-1.5 rounded border transition-colors ${
+              roarLock !== null
+                ? 'bg-[#0c1711]/85 border-[#24382c]/70 opacity-35 cursor-not-allowed'
+                : hud.roarReady
+                  ? 'bg-[#251f10] hover:bg-[#332a14] border-[#fde047]/55 cursor-pointer'
+                  : 'bg-[#11231b]/70 border-[#284a39]/60 opacity-65 cursor-pointer'
             }`}
           >
             <div className="text-[11px] font-mono-tabular text-[#fde047]">
-              {hud.roarReady
-                ? hud.layer === 'cavern'
-                  ? 'R · Sonar'
-                  : 'R · Acoustic'
-                : `R · ${Math.round(hud.roarCooldownRatio * 100)}%`}
+              {roarLock !== null
+                ? 'R · Locked'
+                : hud.roarReady
+                  ? hud.layer === 'cavern'
+                    ? 'R · Sonar'
+                    : 'R · Acoustic'
+                  : `R · ${Math.round(hud.roarCooldownRatio * 100)}%`}
             </div>
             <div className="text-xs font-semibold text-[#eef5f0]">
               {hud.layer === 'cavern' ? 'Echo Sonar' : 'Roar Call'}
@@ -914,18 +1463,26 @@ export const GameHud: React.FC<GameHudProps> = ({
             type="button"
             tabIndex={-1}
             data-testid="hud-build-nest-btn"
+            disabled={buildNestLock !== null}
+            title={buildNestLock ?? undefined}
             onClick={(e) => {
               e.currentTarget.blur();
               onBuildNest();
             }}
-            className={`text-left px-2.5 py-1.5 rounded border cursor-pointer transition-colors ${
-              hud.nestBuildMode
-                ? 'bg-[#133b35] border-[#5eead4]'
-                : 'bg-[#112622] hover:bg-[#17352f] border-[#5eead4]/45'
+            className={`text-left px-2.5 py-1.5 rounded border transition-colors ${
+              buildNestLock !== null
+                ? 'bg-[#0c1711]/85 border-[#24382c]/70 opacity-35 cursor-not-allowed'
+                : hud.nestBuildMode
+                  ? 'bg-[#133b35] border-[#5eead4] cursor-pointer'
+                  : 'bg-[#112622] hover:bg-[#17352f] border-[#5eead4]/45 cursor-pointer'
             }`}
           >
             <div className="text-[11px] font-mono-tabular text-[#5eead4]">
-              {hud.nestBuildMode ? 'B · Placing...' : 'B · Scout'}
+              {buildNestLock !== null
+                ? 'B · Locked'
+                : hud.nestBuildMode
+                  ? 'B · Placing...'
+                  : 'B · Scout'}
             </div>
             <div className="text-xs font-semibold text-[#eef5f0]">
               {hud.nestBuilt ? 'Move Nest' : 'Build Nest'}
@@ -937,18 +1494,22 @@ export const GameHud: React.FC<GameHudProps> = ({
               type="button"
               tabIndex={-1}
               data-testid="hud-reinforce-nest-btn"
+              disabled={buildNestLock !== null}
+              title={buildNestLock ?? undefined}
               onClick={(e) => {
                 e.currentTarget.blur();
                 onReinforceNest();
               }}
-              className={`text-left px-2.5 py-1.5 rounded border cursor-pointer transition-colors ${
-                hud.wood >= NEST_REINFORCE_WOOD_COST
-                  ? 'bg-[#262011] hover:bg-[#352c16] border-[#fde68a]/55'
-                  : 'bg-[#11231b]/70 border-[#284a39]/60 opacity-65'
+              className={`text-left px-2.5 py-1.5 rounded border transition-colors ${
+                buildNestLock !== null
+                  ? 'bg-[#0c1711]/85 border-[#24382c]/70 opacity-35 cursor-not-allowed'
+                  : hud.wood >= NEST_REINFORCE_WOOD_COST
+                    ? 'bg-[#262011] hover:bg-[#352c16] border-[#fde68a]/55 cursor-pointer'
+                    : 'bg-[#11231b]/70 border-[#284a39]/60 opacity-65 cursor-pointer'
               }`}
             >
               <div className="text-[11px] font-mono-tabular text-[#fde68a]">
-                H · {NEST_REINFORCE_WOOD_COST} Wood
+                {buildNestLock !== null ? 'H · Locked' : `H · ${NEST_REINFORCE_WOOD_COST} Wood`}
               </div>
               <div className="text-xs font-semibold text-[#eef5f0]">Reinforce</div>
             </button>
@@ -959,18 +1520,26 @@ export const GameHud: React.FC<GameHudProps> = ({
               type="button"
               tabIndex={-1}
               data-testid="hud-leap-btn"
+              disabled={leapLock !== null}
+              title={leapLock ?? undefined}
               onClick={(e) => {
                 e.currentTarget.blur();
                 onLeap();
               }}
-              className={`text-left px-2.5 py-1.5 rounded border cursor-pointer transition-colors ${
-                hud.leapReady
-                  ? 'bg-[#15243b] hover:bg-[#1c3252] border-[#93c5fd]/55'
-                  : 'bg-[#11231b]/70 border-[#284a39]/60 opacity-65'
+              className={`text-left px-2.5 py-1.5 rounded border transition-colors ${
+                leapLock !== null
+                  ? 'bg-[#0c1711]/85 border-[#24382c]/70 opacity-35 cursor-not-allowed'
+                  : hud.leapReady
+                    ? 'bg-[#15243b] hover:bg-[#1c3252] border-[#93c5fd]/55 cursor-pointer'
+                    : 'bg-[#11231b]/70 border-[#284a39]/60 opacity-65 cursor-pointer'
               }`}
             >
               <div className="text-[11px] font-mono-tabular text-[#93c5fd]">
-                {hud.leapReady ? 'Q · Pounce' : `Q · ${Math.round(hud.leapCooldownRatio * 100)}%`}
+                {leapLock !== null
+                  ? 'Q · Locked'
+                  : hud.leapReady
+                    ? 'Q · Pounce'
+                    : `Q · ${Math.round(hud.leapCooldownRatio * 100)}%`}
               </div>
               <div className="text-xs font-semibold text-[#eef5f0]">Glacier Leap</div>
             </button>

@@ -1,6 +1,8 @@
-import type { EvolutionState } from './evolution';
+import type { AffinityPath, AffinityState, EvolutionState } from './evolution';
+import type { LifeStage } from './lifecycle';
+import type { QuestView } from './quests';
 
-export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
+export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover' | 'victory';
 
 export type ViewMode = 'first' | 'third';
 
@@ -428,7 +430,16 @@ export interface FloatingText {
   maxLife: number;
   scale: number;
   icon?: string;
-  source?: 'claw' | 'thermal' | 'acid' | 'brood' | 'reflect' | 'pounce' | 'heal' | 'alert';
+  source?:
+    | 'claw'
+    | 'thermal'
+    | 'acid'
+    | 'brood'
+    | 'reflect'
+    | 'pounce'
+    | 'heal'
+    | 'latch'
+    | 'alert';
   elev?: number;
 }
 
@@ -499,6 +510,22 @@ export interface GroundPatch {
   rot: number;
   color: string;
   alpha: number;
+}
+
+export interface LifeChoiceOption {
+  id: string;
+  name: string;
+  blurb: string;
+  /** Short human-readable effect lines for the card. */
+  stats: string[];
+  recommended: boolean;
+}
+
+export interface LifeChoiceView {
+  stage: LifeStage;
+  title: string;
+  subtitle: string;
+  options: LifeChoiceOption[];
 }
 
 export interface HudSnapshot {
@@ -578,6 +605,42 @@ export interface HudSnapshot {
   sacTransferMode: 'standard' | 'drone' | null;
   sacTransferElapsedSec: number;
   sacTransferDurationSec: number;
+  /** One card per quest chain: the quest currently counting, or the finished chain's last one. */
+  quests: QuestView[];
+  questBanner: { seq: number; title: string; rewardBiomass: number } | null;
+  questsCompleted: number;
+  questsTotal: number;
+  /** Biomes the player has ever reached; kept between runs. */
+  biomesDiscovered: BiomeId[];
+  biomeTotal: number;
+  /** Affinity earned this run in each lineage, which gates the upgrades. */
+  affinity: AffinityState;
+  /** Where the matriarch is in her lifecycle this run. */
+  lifeStage: LifeStage;
+  stageName: string;
+  /** Lifetime biomass earned this run, which is what drives growth. */
+  stageProgress: number;
+  /** Biomass earned needed for the next stage, or null when the lifecycle is finished. */
+  stageNextAt: number | null;
+  stageRatio: number;
+  /** 0..1 hatch progress while the run is still an egg. */
+  eggHatchRatio: number;
+  /** True while the larva is clinging to cover or attached to a host. */
+  latched: boolean;
+  /** What pressing the latch key would grab right now, if anything. */
+  latchPrompt: 'enemy' | 'prop' | null;
+  /** What the larva is currently holding, if anything. */
+  latchKind: 'enemy' | 'prop' | null;
+  /** 0..1 of the gestation hold on a host before it pupates inside it. */
+  gestationRatio: number;
+  /** 0..1 of the pupation while in the cocoon stage. */
+  cocoonRatio: number;
+  /** The evolution choice the run is waiting on, if any. */
+  lifeChoice: LifeChoiceView | null;
+  /** The form picked for the current stage, e.g. "Clasper". */
+  lifeForm: string | null;
+  /** The lineage the run committed to at the nymph, if it has chosen yet. */
+  lineage: AffinityPath | null;
 }
 
 export interface RunSummary {
@@ -589,4 +652,10 @@ export interface RunSummary {
   biomeName: string;
   hatchlingsHatched: number;
   causeOfDeath: string;
+  outcome: 'death' | 'ascension';
+  questsCompleted: number;
+  biomesDiscovered: number;
+  lifeStage: LifeStage;
+  /** The forms the run evolved through, in order, for the summary screen. */
+  formChain: string[];
 }

@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AFFINITY_PATH_LABELS,
+  AFFINITY_REQUIREMENT_BY_LEVEL,
+  AffinityPath,
   APPEARANCE_PRESETS,
   BroodSacContents,
   CharacterAppearance,
@@ -13,7 +16,10 @@ import {
   EvolutionState,
   EvolutionUpgradeId,
   ForelimbType,
+  getAffinityRequirement,
   getEvolvedFormName,
+  getUpgradeAffinityPath,
+  getUpgradeBlockReason,
   getUpgradeCost,
   HindLegType,
   MawState,
@@ -22,6 +28,7 @@ import {
 } from '../game/evolution';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { getLifeStageDef, LifeStage } from '../game/lifecycle';
 import {
   buildXenogorgon3DMesh,
   createSharedTextures,
@@ -48,6 +55,8 @@ interface EvolutionModalProps {
   appearance: CharacterAppearance;
   initialTab?: EvolutionTab;
   inActiveRun: boolean;
+  /** Where the matriarch is in her lifecycle this run; shown on the upgrades tab. */
+  lifeStage?: LifeStage;
   onUpgrade: (id: EvolutionUpgradeId) => void;
   onSelectForm: (form: EvolvedForm) => void;
   onChangeAppearance: (next: CharacterAppearance) => void;
@@ -132,12 +141,40 @@ const APEX_FORM_OPTIONS: {
   { form: 'brood_matriarch', label: 'Brood Matriarch', branchKey: 'broodBranch' },
 ];
 
+const AFFINITY_METERS: { path: AffinityPath; label: string; color: string }[] = [
+  { path: 'thermal', label: 'Thermal', color: '#fb923c' },
+  { path: 'mobility', label: 'Mobility', color: '#67e8f9' },
+  { path: 'brood', label: 'Brood', color: '#a78bfa' },
+];
+
+/** Affinity scale shown by the meters — the highest gate (apex tier). */
+const AFFINITY_RANGE_MAX = Math.max(...Object.values(AFFINITY_REQUIREMENT_BY_LEVEL));
+
+/** Per-lineage accent used when a card is blocked by affinity. */
+const AFFINITY_PATH_COLORS: Record<AffinityPath, string> = {
+  thermal: '#fb923c',
+  mobility: '#67e8f9',
+  brood: '#a78bfa',
+};
+
+/** Matches the HUD's lifecycle ramp: pale shell → amber → teal → green → gold. */
+const STAGE_LABEL_COLORS: Record<LifeStage, string> = {
+  egg: '#f5f3e7',
+  facehugger: '#e7cba9',
+  cocoon: '#ddd6fe',
+  nymph: '#bef264',
+  juvenile: '#5eead4',
+  matriarch: '#86efac',
+  apex: '#fef08a',
+};
+
 export const EvolutionModal: React.FC<EvolutionModalProps> = ({
   evolution,
   biomass,
   appearance,
   initialTab = 'upgrades',
   inActiveRun,
+  lifeStage = 'matriarch',
   onUpgrade,
   onSelectForm,
   onChangeAppearance,
@@ -175,6 +212,65 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
 
   const branchUpgrades = EVOLUTION_UPGRADES.filter((u) => u.isBranchCore);
   const mutationUpgrades = EVOLUTION_UPGRADES.filter((u) => !u.isBranchCore);
+
+  // Lifecycle context: where this run's matriarch is, and whether she is still too young to invest.
+  const stageDef = getLifeStageDef(lifeStage);
+  const stageLabelColor = STAGE_LABEL_COLORS[lifeStage];
+  const earlyStage =
+    lifeStage === 'egg' ||
+    lifeStage === 'facehugger' ||
+    lifeStage === 'cocoon' ||
+    lifeStage === 'nymph';
+
+  const tierGates = [2, 3, 4]
+    .map((tier) => `${AFFINITY_REQUIREMENT_BY_LEVEL[tier]} at Tier ${tier}`)
+    .join(' · ');
+
+  /**
+   * Explains why a card cannot be bought right now. Affinity shows the exact
+   * lineage requirement with current/needed progress; lineage explains the
+   * one-apex-per-run lock. Biomass keeps its existing cost styling.
+   */
+  const renderUpgradeGate = (id: EvolutionUpgradeId) => {
+    const reason = getUpgradeBlockReason(evolution, biomass, id);
+    if (reason === 'lineage') {
+      return (
+        <div
+          className="mt-2 rounded-md bg-[#181225] border border-[#a78bfa]/45 px-2.5 py-1.5 text-[11px] leading-snug text-[#d8c9f9]"
+          data-testid={`upgrade-gate-${id}`}
+        >
+          <span className="font-semibold text-[#c4b5fd]">Lineage closed</span> · Another lineage was
+          taken this run (one apex per run).
+        </div>
+      );
+    }
+    if (reason !== 'affinity') return null;
+    const currentLevel = evolution[id];
+    const path = getUpgradeAffinityPath(id);
+    const requirement = getAffinityRequirement(id, currentLevel);
+    const value = evolution.affinity[path];
+    const pct = Math.max(0, Math.min(100, (value / Math.max(1, requirement)) * 100));
+    const color = AFFINITY_PATH_COLORS[path];
+    return (
+      <div
+        className="mt-2 rounded-md bg-[#0b1712] border px-2.5 py-1.5"
+        style={{ borderColor: `${color}66` }}
+        data-testid={`upgrade-gate-${id}`}
+      >
+        <div className="flex items-center justify-between gap-2 text-[11px] leading-snug">
+          <span style={{ color }} className="font-semibold">
+            Needs {requirement} {AFFINITY_PATH_LABELS[path]} affinity
+          </span>
+          <span className="font-mono-tabular text-[#8bb59b] shrink-0">
+            {value}/{requirement}
+          </span>
+        </div>
+        <div className="mt-1 h-1 w-full rounded-sm bg-[#16271f] border border-[#2a4537] overflow-hidden">
+          <div className="h-full" style={{ width: `${pct}%`, backgroundColor: color }} />
+        </div>
+      </div>
+    );
+  };
 
   useEffect(() => {
     setTab(initialTab);
@@ -421,6 +517,19 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
               <span className="text-[#67e8f9]" data-testid="evolution-active-form">
                 {getEvolvedFormName(activeForm)}
               </span>
+              {tab === 'upgrades' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    data-testid="evolution-life-stage"
+                    className="font-semibold"
+                    style={{ color: stageLabelColor }}
+                    title={stageDef.blurb}
+                  >
+                    Stage {stageDef.name}
+                  </span>
+                </>
+              )}
               <span aria-hidden="true">·</span>
               <span>Drone {broodStats.droneDamage} Dmg</span>
               <span aria-hidden="true">·</span>
@@ -474,6 +583,25 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Early-lifecycle note: the egg and hatchling cannot make use of most upgrades yet */}
+        {tab === 'upgrades' && earlyStage && (
+          <div
+            data-testid="evolution-stage-note"
+            className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-[#10221a] border border-[#2b4f3d] px-3.5 py-2 text-[11px] leading-snug text-[#b5d6c2]"
+          >
+            <span className="font-semibold" style={{ color: stageLabelColor }}>
+              {stageDef.name}
+            </span>
+            <span className="text-[#4b755c]" aria-hidden="true">
+              ·
+            </span>
+            <span>
+              Upgrades are best bought from Juvenile onward &mdash; affinity is gated by her life
+              stage anyway.
+            </span>
+          </div>
+        )}
 
         {/* 2-Column Body: Live Creature Preview & Kinematics Controls (Left) + Content (Right) */}
         <div className="grid grid-cols-1 lg:grid-cols-[296px_1fr] gap-6 pt-5 items-start">
@@ -591,6 +719,50 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
           {/* Right Column */}
           {tab === 'upgrades' ? (
             <div className="flex flex-col gap-5">
+              {/* Lineage affinity totals: the currency that gates each upgrade tier */}
+              <div
+                className="rounded-lg bg-[#0f1f18] border border-[#223e30] px-4 py-3"
+                data-testid="evolution-affinity"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 mb-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[#8bb59b]">
+                    Lineage Affinity
+                  </span>
+                  <span className="text-[11px] font-mono-tabular text-[#7ca68e]">
+                    Gates: {tierGates}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {AFFINITY_METERS.map((meter) => {
+                    const value = evolution.affinity[meter.path];
+                    const pct = Math.max(
+                      0,
+                      Math.min(100, (value / Math.max(1, AFFINITY_RANGE_MAX)) * 100)
+                    );
+                    return (
+                      <div key={meter.path} data-testid={`evolution-affinity-${meter.path}`}>
+                        <div className="flex items-baseline justify-between text-[11px] font-mono-tabular">
+                          <span style={{ color: meter.color }} className="font-semibold">
+                            {meter.label}
+                          </span>
+                          <span className="text-[#e2f5ea]">{value}</span>
+                        </div>
+                        <div className="mt-1 h-1.5 w-full rounded-sm bg-[#16271f] border border-[#2a4537] overflow-hidden">
+                          <div
+                            className="h-full"
+                            style={{ width: `${pct}%`, backgroundColor: meter.color }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-[#7ca68e] leading-snug mt-2">
+                  Hitting, leaping and laying eggs earn affinity this run — each branch unlocks
+                  upgrade tiers in its own lineage.
+                </p>
+              </div>
+
               {!inActiveRun && (
                 <div className="rounded-lg bg-[#10221a] border border-[#2b4f3d] px-4 py-3 text-xs text-[#b5d6c2]">
                   Start a hunt to forage berries, shatter crates, and defeat fauna for Biomass to unlock Tier 3 Apex Evolutions.
@@ -639,7 +811,8 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                     const level = evolution[def.id];
                     const cost = getUpgradeCost(def.id, level);
                     const isMaxed = cost === null;
-                    const affordable = inActiveRun && cost !== null && biomass >= cost;
+                    const blockReason = getUpgradeBlockReason(evolution, biomass, def.id);
+                    const purchasable = inActiveRun && blockReason === null;
 
                     return (
                       <div
@@ -677,20 +850,25 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                           </span>
                           <button
                             type="button"
-                            disabled={!affordable || isMaxed}
+                            disabled={!purchasable}
                             data-testid={`evolve-${def.id}`}
                             onClick={() => onUpgrade(def.id)}
                             className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
                               isMaxed
                                 ? 'bg-[#142920] text-[#6d917c] cursor-default'
-                                : affordable
+                                : purchasable
                                   ? 'bg-[#22d3ee] hover:bg-[#67e8f9] text-[#051519] cursor-pointer'
                                   : 'bg-[#13251d] text-[#628471] cursor-not-allowed'
                             }`}
                           >
-                            {isMaxed ? 'Tier 3' : 'Evolve'}
+                            {isMaxed
+                              ? 'Tier 3'
+                              : blockReason === 'affinity' || blockReason === 'lineage'
+                                ? 'Locked'
+                                : 'Evolve'}
                           </button>
                         </div>
+                        {renderUpgradeGate(def.id)}
                       </div>
                     );
                   })}
@@ -706,7 +884,8 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                     const level = evolution[def.id];
                     const cost = getUpgradeCost(def.id, level);
                     const isMaxed = cost === null;
-                    const affordable = inActiveRun && cost !== null && biomass >= cost;
+                    const blockReason = getUpgradeBlockReason(evolution, biomass, def.id);
+                    const purchasable = inActiveRun && blockReason === null;
 
                     return (
                       <div
@@ -736,20 +915,25 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                           </span>
                           <button
                             type="button"
-                            disabled={!affordable || isMaxed}
+                            disabled={!purchasable}
                             data-testid={`evolve-${def.id}`}
                             onClick={() => onUpgrade(def.id)}
                             className={`px-4 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
                               isMaxed
                                 ? 'bg-[#142920] text-[#6d917c] cursor-default'
-                                : affordable
+                                : purchasable
                                   ? 'bg-[#22d3ee] hover:bg-[#67e8f9] text-[#051519] cursor-pointer'
                                   : 'bg-[#13251d] text-[#628471] cursor-not-allowed'
                             }`}
                           >
-                            {isMaxed ? 'Maxed' : 'Evolve'}
+                            {isMaxed
+                              ? 'Maxed'
+                              : blockReason === 'affinity' || blockReason === 'lineage'
+                                ? 'Locked'
+                                : 'Evolve'}
                           </button>
                         </div>
+                        {renderUpgradeGate(def.id)}
                       </div>
                     );
                   })}

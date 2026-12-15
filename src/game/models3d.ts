@@ -5614,3 +5614,2209 @@ export function buildNestPreview3D(radiusMeters: number): {
     dispose: () => disposeObject3D(root),
   };
 }
+
+// ============================================================================
+// LARVAL BODIES — facehugger → cocoon → nymph
+// ============================================================================
+// The hand-built bodies for the first half of the matriarch's larval ladder
+// (egg → facehugger → cocoon → nymph → juvenile → matriarch → apex, see lifecycle.ts).
+// Same conventions as the adult: facing +X, bottom-centre at y = 0, metres, and
+// every texture optional. Shared geometries and a hard mesh ceiling keep the
+// whole ladder affordable at 60 fps.
+//
+// Stage forms (lifecycle.ts STAGE_FORMS) reskin these three builders through an
+// optional `variant` argument. A variant is a parameterisation of the same body —
+// proportions, palette and a handful of extra/removed parts — so the base form is
+// unchanged and all bodies share the same geometry helpers.
+
+export interface LifeFormRig {
+  root: THREE.Group;
+  animate: (params: {
+    time: number;
+    gaitPhase: number;
+    speedRatio: number;
+    isLatching: boolean;
+    hitFlash?: number;
+  }) => void;
+  dispose: () => void;
+}
+
+/** Facehugger body forms chosen at the first selection moment. */
+export type FacehuggerVariant = 'base' | 'clasper' | 'skitter';
+/** Cocoon body forms chosen at pupation. */
+export type CocoonVariant = 'base' | 'brood_sac' | 'iron_sac';
+/** Nymph body forms chosen at emergence (also the lineage commitment). */
+export type NymphVariant = 'base' | 'pyre_nymph' | 'stalker_nymph' | 'brood_nymph';
+
+// ---- shared larval helpers -------------------------------------------------
+
+/** Hit flash colour shared by the larval bodies; every flash leaves the rest look intact. */
+const HIT_FLASH_COLOR = new THREE.Color(0.55, 0.12, 0.07);
+
+interface FlashTarget {
+  mat: THREE.MeshStandardMaterial;
+  restEmissive: THREE.Color;
+  restIntensity: number;
+  gain: number;
+}
+
+/** Remembers a material's rest emissive so `applyFlash` can tint it and restore it exactly. */
+function flashTarget(mat: THREE.MeshStandardMaterial, gain = 0): FlashTarget {
+  return {
+    mat,
+    restEmissive: mat.emissive.clone(),
+    restIntensity: mat.emissiveIntensity,
+    gain,
+  };
+}
+
+function applyFlash(targets: FlashTarget[], flash: number, color: THREE.Color = HIT_FLASH_COLOR): void {
+  for (const target of targets) {
+    target.mat.emissive.copy(target.restEmissive).lerp(color, flash);
+    target.mat.emissiveIntensity = target.restIntensity + flash * target.gain;
+  }
+}
+
+const _groundProbe = new THREE.Vector3();
+
+/** Lowest world-space vertex of an object hierarchy (a Box3 over-estimates on rotated bones). */
+function lowestVertexYOf(obj: THREE.Object3D): number {
+  obj.updateMatrixWorld(true);
+  let min = Infinity;
+  obj.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    const posAttr = mesh.geometry.attributes.position;
+    if (!posAttr) return;
+    for (let i = 0; i < posAttr.count; i++) {
+      _groundProbe.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld);
+      if (_groundProbe.y < min) min = _groundProbe.y;
+    }
+  });
+  return min;
+}
+
+/**
+ * Drops/raises a group so its lowest vertex rests on y = 0. Callers snap an inner
+ * group (never `root`) because the engine repositions `root` every frame.
+ */
+function snapLowestVertexToGround(group: THREE.Group): number {
+  const lowest = lowestVertexYOf(group);
+  if (Number.isFinite(lowest)) group.position.y -= lowest;
+  return lowest;
+}
+
+/**
+ * Vertical ovoid profile from y = 0 (base) to y = height (crown). `power` < 1
+ * pushes the widest point below the middle so the shape reads as an egg with a
+ * broad base; `roundness` < 1 blunts both poles into rounded egg caps instead of
+ * the pointed spindle used by the silk cocoon; optional banding builds the ridged
+ * iron shell.
+ */
+function createEggLatheGeo(
+  radius: number,
+  height: number,
+  rings: number,
+  radialSegments: number,
+  power = 0.8,
+  bandDepth = 0,
+  bandFreq = 0,
+  roundness = 1
+): THREE.BufferGeometry {
+  const profile: THREE.Vector2[] = [];
+  for (let i = 0; i <= rings; i++) {
+    const u = i / rings;
+    const shape = Math.pow(Math.sin(Math.pow(u, power) * Math.PI), roundness);
+    const band = 1 + bandDepth * Math.sin(u * Math.PI * bandFreq);
+    profile.push(new THREE.Vector2(Math.max(0.002, radius * shape * band), u * height));
+  }
+  return applyCavityAO(
+    new THREE.LatheGeometry(profile, radialSegments),
+    (_x, y) => 0.62 + 0.38 * Math.min(1, Math.max(0, y / (height * 0.42)))
+  );
+}
+
+/** Orients a unit-height cylinder mesh (Y-centred) between two points in its parent. */
+function orientStrut(mesh: THREE.Mesh, from: THREE.Vector3, to: THREE.Vector3): void {
+  const dir = new THREE.Vector3().subVectors(to, from);
+  const len = Math.max(1e-4, dir.length());
+  mesh.position.copy(from).addScaledVector(dir, 0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  mesh.scale.set(1, len, 1);
+}
+
+/**
+ * The facehugger: the second life stage, rebuilt from the old blind grub into a low,
+ * wide clamp ~0.55 m long, ~0.35 m across and ~0.11 m tall. It has no eyes. Eight
+ * two-segment bone-pale limbs splay out from under the hull and curve forward to
+ * cage a face; a flat circular palm ringed by eight closing clamps presses over the
+ * mouth, with a small dark maw at its centre; and a segmented tail hooks out behind
+ * and under it. The grub's sticky under-setae survive as a few short rows on the
+ * belly, tucked between the hips, that press flat when it clamps on.
+ *
+ * Variants share the hull/limb/tail builder and swap proportions, palette and parts:
+ *  - `clasper`: squat and strong — shorter, thicker limbs on a wider stance, a
+ *    longer tail that curls further (10 segments, curling up at the tip), darker
+ *    carapace with bone-pale grip tips.
+ *  - `skitter`: spindly and quick — a narrow (~0.31 m across) pale hull riding
+ *    higher on long, thin legs, a shortened 5-segment tail, longer fangs and dark
+ *    bands across the chitin and tail.
+ *
+ * Same conventions as the rest of the ladder: facing +X, bottom-centre at y = 0,
+ * metres, optional shared textures, shared geometries, and `dispose()` frees the
+ * whole hierarchy. Base: 63 meshes; clasper: 64; skitter: 64 — all under the
+ * ladder's 75-mesh ceiling.
+ */
+export function buildFacehugger3D(
+  textures?: SharedTextures,
+  variant: FacehuggerVariant = 'base'
+): LifeFormRig {
+  const isClasper = variant === 'clasper';
+  const isSkitter = variant === 'skitter';
+
+  const root = new THREE.Group();
+  const rigGroup = new THREE.Group();
+  rigGroup.name = 'fhw_rig';
+  root.add(rigGroup);
+  // The hull carries body, mouth and tail; the limbs live beside it, so the hull can
+  // squash down onto a host without driving the tarsal claws through the floor.
+  const bodyGroup = new THREE.Group();
+  bodyGroup.name = 'fhw_hull';
+  rigGroup.add(bodyGroup);
+  const limbGroup = new THREE.Group();
+  limbGroup.name = 'fhw_limbs';
+  rigGroup.add(limbGroup);
+  // Skitter carries its hull higher on longer legs; every hull part shares this lift
+  // pivot so mouth, setae and tail ride up with it while the two body groups still
+  // take the gait bob and latch squash.
+  const coreGroup = new THREE.Group();
+  coreGroup.name = 'fhw_core';
+  coreGroup.position.y = isSkitter ? 0.022 : 0;
+  bodyGroup.add(coreGroup);
+
+  // Pale chitin carapace, darker dorsal plates, soft belly, bone-pale limbs and
+  // near-black keratin for the claw tips — all reusing the shared PBR maps.
+  // Clasper darkens the shell and brings bone-pale grip tips; skitter pales the
+  // chitin and adds dark banding.
+  const carapaceColor = isClasper ? '#584636' : isSkitter ? '#d5c3a0' : '#a89272';
+  const plateColor = isClasper ? '#3d3026' : isSkitter ? '#a08a66' : '#8a7358';
+  const bellyColor = isClasper ? '#b29b7a' : isSkitter ? '#e9dabb' : '#d8cbb0';
+  const limbColor = isClasper ? '#cdb88e' : isSkitter ? '#e2d3af' : '#dcccaa';
+  const clawColor = isClasper ? '#2b2119' : isSkitter ? '#34281e' : '#3b2c21';
+  const mawColor = isClasper ? '#1d1310' : '#241714';
+  const setaColor = isClasper ? '#ecdfbf' : isSkitter ? '#f6ebd2' : '#f3e7cd';
+  const setaEmissive = isClasper ? '#dcc79c' : isSkitter ? '#ead9b0' : '#e6d3ab';
+
+  const carapaceMat = new THREE.MeshStandardMaterial({
+    color: carapaceColor,
+    emissive: '#000000',
+    map: textures?.chitin ?? null,
+    normalMap: textures?.chitinNormal ?? null,
+    normalScale: new THREE.Vector2(isClasper ? 1.15 : 0.9, isClasper ? 1.15 : 0.9),
+    roughnessMap: textures?.chitinRough ?? null,
+    roughness: isClasper ? 0.5 : 0.58,
+    metalness: isClasper ? 0.16 : 0.1,
+    vertexColors: true,
+  });
+  const plateMat = new THREE.MeshStandardMaterial({
+    color: plateColor,
+    map: textures?.chitin ?? null,
+    normalMap: textures?.chitinNormal ?? null,
+    normalScale: new THREE.Vector2(isClasper ? 1.3 : 1.15, isClasper ? 1.3 : 1.15),
+    roughnessMap: textures?.chitinRough ?? null,
+    roughness: isClasper ? 0.48 : 0.52,
+    metalness: isClasper ? 0.18 : 0.14,
+    vertexColors: true,
+  });
+  const bellyMat = new THREE.MeshStandardMaterial({
+    color: bellyColor,
+    map: textures?.flesh ?? null,
+    normalMap: textures?.fleshNormal ?? null,
+    normalScale: new THREE.Vector2(isClasper ? 0.7 : 0.6, isClasper ? 0.7 : 0.6),
+    roughnessMap: textures?.fleshRough ?? null,
+    roughness: isClasper ? 0.44 : 0.46,
+    metalness: isClasper ? 0.04 : 0.03,
+    vertexColors: true,
+  });
+  const limbMat = new THREE.MeshStandardMaterial({
+    color: limbColor,
+    map: textures?.bone ?? null,
+    normalMap: textures?.boneNormal ?? null,
+    normalScale: new THREE.Vector2(isClasper ? 0.9 : 0.8, isClasper ? 0.9 : 0.8),
+    roughnessMap: textures?.boneRough ?? null,
+    roughness: isClasper ? 0.46 : 0.5,
+    metalness: isClasper ? 0.06 : 0.05,
+    vertexColors: true,
+  });
+  const clawMat = new THREE.MeshStandardMaterial({
+    color: clawColor,
+    map: textures?.bone ?? null,
+    normalMap: textures?.boneNormal ?? null,
+    roughness: isClasper ? 0.4 : 0.44,
+    metalness: isClasper ? 0.12 : 0.08,
+    vertexColors: true,
+  });
+  const mawMat = new THREE.MeshStandardMaterial({
+    color: mawColor,
+    map: textures?.flesh ?? null,
+    roughness: 0.36,
+    metalness: 0.02,
+    vertexColors: true,
+  });
+  const setaMat = new THREE.MeshStandardMaterial({
+    color: setaColor,
+    emissive: setaEmissive,
+    emissiveIntensity: 0.12,
+    roughness: 0.34,
+    metalness: 0.02,
+    transparent: true,
+    opacity: 0.82,
+    vertexColors: true,
+  });
+  // Clasper's bone-pale grip tips (tarsal claws, fingers, tail spike).
+  const gripMat = isClasper
+    ? new THREE.MeshStandardMaterial({
+        color: '#eadfbd',
+        map: textures?.bone ?? null,
+        normalMap: textures?.boneNormal ?? null,
+        roughnessMap: textures?.boneRough ?? null,
+        roughness: 0.42,
+        metalness: 0.04,
+        vertexColors: true,
+      })
+    : null;
+  // Skitter's dark banding on the pale chitin.
+  const bandMat = isSkitter
+    ? new THREE.MeshStandardMaterial({
+        color: '#33291f',
+        map: textures?.chitin ?? null,
+        normalMap: textures?.chitinNormal ?? null,
+        normalScale: new THREE.Vector2(1.0, 1.0),
+        roughnessMap: textures?.chitinRough ?? null,
+        roughness: 0.5,
+        metalness: 0.2,
+        vertexColors: true,
+      })
+    : null;
+  // Every body material takes the flash tint and is restored to its rest emissive;
+  // the optional grip/band materials join the list for their variants.
+  const flashTargets: FlashTarget[] = [
+    carapaceMat,
+    plateMat,
+    bellyMat,
+    limbMat,
+    clawMat,
+    mawMat,
+    setaMat,
+  ].map((mat) => flashTarget(mat, 0));
+  if (gripMat) flashTargets.push(flashTarget(gripMat, 0));
+  if (bandMat) flashTargets.push(flashTarget(bandMat, 0));
+
+  // ---- hull -----------------------------------------------------------------
+  // Low wide carapace: widest just behind the shoulders, tapering fore and aft.
+  const hullSpec = isClasper
+    ? {
+        rx: 0.142,
+        ry: 0.046,
+        rz: 0.122,
+        x: 0.008,
+        y: 0.056,
+        frontTaper: 0.7,
+        rearTaper: 0.68,
+        dorsalRidge: 0.12,
+        ventralPinch: 0.3,
+        ribFreq: 4,
+        ribDepth: 0.05,
+      }
+    : isSkitter
+      ? {
+          rx: 0.14,
+          ry: 0.038,
+          rz: 0.086,
+          x: 0.015,
+          y: 0.058,
+          frontTaper: 0.76,
+          rearTaper: 0.74,
+          dorsalRidge: 0.08,
+          ventralPinch: 0.36,
+          ribFreq: 5,
+          ribDepth: 0.04,
+        }
+      : {
+          rx: 0.135,
+          ry: 0.041,
+          rz: 0.104,
+          x: 0.015,
+          y: 0.058,
+          frontTaper: 0.74,
+          rearTaper: 0.72,
+          dorsalRidge: 0.1,
+          ventralPinch: 0.34,
+          ribFreq: 4,
+          ribDepth: 0.045,
+        };
+  const hull = new THREE.Mesh(
+    createSculptedSegmentGeo(hullSpec.rx, hullSpec.ry, hullSpec.rz, 20, 12, {
+      frontTaper: hullSpec.frontTaper,
+      rearTaper: hullSpec.rearTaper,
+      dorsalRidge: hullSpec.dorsalRidge,
+      ventralPinch: hullSpec.ventralPinch,
+      ribFreq: hullSpec.ribFreq,
+      ribDepth: hullSpec.ribDepth,
+    }),
+    carapaceMat
+  );
+  hull.position.set(hullSpec.x, hullSpec.y, 0);
+  hull.castShadow = true;
+  hull.receiveShadow = true;
+  coreGroup.add(hull);
+
+  // Darker dorsal carapace plate, overhanging the hull at the sides.
+  const shellSpec = isClasper
+    ? { rx: 0.126, ry: 0.028, rz: 0.124, x: 0, y: 0.071, frontTaper: 0.5, rearTaper: 0.72, ribDepth: 0.07 }
+    : isSkitter
+      ? { rx: 0.127, ry: 0.022, rz: 0.088, x: 0, y: 0.072, frontTaper: 0.56, rearTaper: 0.8, ribDepth: 0.05 }
+      : { rx: 0.12, ry: 0.024, rz: 0.104, x: 0, y: 0.072, frontTaper: 0.52, rearTaper: 0.76, ribDepth: 0.06 };
+  const shell = new THREE.Mesh(
+    createSculptedSegmentGeo(shellSpec.rx, shellSpec.ry, shellSpec.rz, 18, 10, {
+      frontTaper: shellSpec.frontTaper,
+      rearTaper: shellSpec.rearTaper,
+      dorsalRidge: isClasper ? 0.18 : isSkitter ? 0.12 : 0.16,
+      ribFreq: isSkitter ? 4 : 3,
+      ribDepth: shellSpec.ribDepth,
+    }),
+    plateMat
+  );
+  shell.position.set(shellSpec.x, shellSpec.y, 0);
+  shell.castShadow = true;
+  coreGroup.add(shell);
+
+  // Soft belly plate the sticky setae root into.
+  const bellySpec = isClasper
+    ? { rx: 0.134, ry: 0.031, rz: 0.108, x: 0.008, y: 0.036, frontTaper: 0.78, rearTaper: 0.72, ribDepth: 0.035 }
+    : isSkitter
+      ? { rx: 0.124, ry: 0.026, rz: 0.07, x: 0.012, y: 0.04, frontTaper: 0.82, rearTaper: 0.78, ribDepth: 0.028 }
+      : { rx: 0.122, ry: 0.028, rz: 0.086, x: 0.012, y: 0.038, frontTaper: 0.8, rearTaper: 0.74, ribDepth: 0.03 };
+  const belly = new THREE.Mesh(
+    createSculptedSegmentGeo(bellySpec.rx, bellySpec.ry, bellySpec.rz, 14, 9, {
+      frontTaper: bellySpec.frontTaper,
+      rearTaper: bellySpec.rearTaper,
+      dorsalRidge: 0.0,
+      ventralPinch: isClasper ? 0.14 : 0.12,
+      ribFreq: 3,
+      ribDepth: bellySpec.ribDepth,
+    }),
+    bellyMat
+  );
+  belly.position.set(bellySpec.x, bellySpec.y, 0);
+  belly.receiveShadow = true;
+  coreGroup.add(belly);
+
+  // Short neck housing that carries the face clamp; kept wide so the palm blends
+  // into the hull instead of reading as a ball on a stick.
+  const neckSpec = isClasper
+    ? { rx: 0.055, ry: 0.044, rz: 0.07, x: 0.16, y: 0.058 }
+    : isSkitter
+      ? { rx: 0.062, ry: 0.032, rz: 0.05, x: 0.164, y: 0.058 }
+      : { rx: 0.05, ry: 0.038, rz: 0.056, x: 0.158, y: 0.06 };
+  const neck = new THREE.Mesh(
+    createSculptedSegmentGeo(neckSpec.rx, neckSpec.ry, neckSpec.rz, 12, 9, {
+      frontTaper: 0.86,
+      rearTaper: 0.9,
+      dorsalRidge: 0.08,
+      ribFreq: 2,
+      ribDepth: 0.03,
+    }),
+    plateMat
+  );
+  neck.position.set(neckSpec.x, neckSpec.y, 0);
+  neck.castShadow = true;
+  coreGroup.add(neck);
+
+  // ---- mouth: flat palm + 8 finger clamps + dark maw --------------------------
+  // Palm is a flattened disc facing +X: the "headcrab mouth" faceplate. Clasper's
+  // clamp is bigger and heavier; skitter's is narrower, with longer fangs.
+  // Clasper's clamp sits a touch high on the hull so its heavier lip stays clear of
+  // the floor even through the latch squash; the tarsal claws remain the contact.
+  const mouthY = isClasper ? 0.06 : 0.058;
+  const mouthX = isClasper ? 0.214 : isSkitter ? 0.213 : 0.212;
+  const mouthZ = isClasper ? 0.06 : isSkitter ? 0.046 : 0.052;
+  const mouthRy = isClasper ? 0.048 : isSkitter ? 0.04 : 0.046;
+  const palm = new THREE.Mesh(
+    applyCavityAO(new THREE.SphereGeometry(1, 16, 12), (_x, y) => (y < 0 ? 0.7 : 1)),
+    limbMat
+  );
+  palm.scale.set(isClasper ? 0.018 : isSkitter ? 0.016 : 0.017, mouthRy, mouthZ);
+  palm.position.set(mouthX, mouthY, 0);
+  palm.castShadow = true;
+  coreGroup.add(palm);
+
+  // Raised keratin lip around the clamp ring (wider than it is tall, like a face).
+  const mouthLip = new THREE.Mesh(
+    applyCavityAO(new THREE.TorusGeometry(0.048, 0.006, 6, 20), () => 0.92),
+    plateMat
+  );
+  mouthLip.rotation.y = Math.PI * 0.5;
+  mouthLip.position.set(mouthX + 0.012, mouthY, 0);
+  mouthLip.scale.set(mouthZ / 0.048, mouthRy / 0.048, 1);
+  coreGroup.add(mouthLip);
+
+  // Small dark maw at the centre of the palm: the funnel's dark rim stands just
+  // proud of the faceplate so it reads as a mouth rather than being swallowed.
+  const maw = new THREE.Mesh(
+    createThroatCavityGeo(isClasper ? 0.025 : isSkitter ? 0.019 : 0.022, isClasper ? 0.03 : isSkitter ? 0.026 : 0.028),
+    mawMat
+  );
+  maw.position.set(mouthX, mouthY, 0);
+  maw.name = 'fhw_maw';
+  coreGroup.add(maw);
+
+  const mouthGroup = new THREE.Group();
+  mouthGroup.name = 'fhw_mouth';
+  coreGroup.add(mouthGroup);
+
+  // Fingers: the eight "fangs" around the clamp. Clasper's are thicker, skitter's
+  // are noticeably longer and thinner so they lead the silhouette; clasper's tips
+  // stay bone-pale while everyone else's darken to keratin.
+  const FINGER_LEN = isClasper ? 0.05 : isSkitter ? 0.08 : 0.052;
+  const FINGER_RING_Y = isClasper ? 0.046 : isSkitter ? 0.034 : 0.04;
+  const FINGER_RING_Z = isClasper ? 0.056 : isSkitter ? 0.041 : 0.047;
+  const PALM_X = mouthX + 0.007;
+  const FINGER_SPLAY_Y = isClasper ? 0.16 : isSkitter ? 0.2 : 0.14;
+  const FINGER_SPLAY_Z = isClasper ? 0.34 : isSkitter ? 0.38 : 0.26;
+  const FINGER_TIP_DARK = isClasper ? 0.14 : isSkitter ? 0.88 : 0.82;
+  const boneAxis = new THREE.Vector3(0, -1, 0);
+  const fingerGeo = createTaperedLimbGeo(
+    FINGER_LEN,
+    isClasper ? 0.0092 : isSkitter ? 0.0056 : 0.0074,
+    isClasper ? 0.0036 : isSkitter ? 0.0019 : 0.0026,
+    0.07,
+    0,
+    7,
+    6
+  );
+  // Bake keratin-dark tips into the finger vertex colours — dark tips without an
+  // extra mesh per finger (the whole rig stays under 70 meshes).
+  {
+    const fpos = fingerGeo.attributes.position;
+    const fcol = fingerGeo.attributes.color as THREE.BufferAttribute;
+    for (let i = 0; i < fpos.count; i++) {
+      const t = Math.min(1, Math.max(0, -fpos.getY(i) / FINGER_LEN));
+      const dark = 1 - FINGER_TIP_DARK * Math.pow(t, 2.1);
+      fcol.setXYZ(i, fcol.getX(i) * dark, fcol.getY(i) * dark, fcol.getZ(i) * dark);
+    }
+    fcol.needsUpdate = true;
+  }
+  const fingers: Array<{ pivot: THREE.Group; base: THREE.Quaternion; closeAxis: THREE.Vector3 }> = [];
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const radial = new THREE.Vector3(0, Math.sin(a), Math.cos(a));
+    // The clamp ring is wider than it is tall so it can cup a face; the fingers
+    // splay only slightly at rest and converge hard when they close.
+    const dir = new THREE.Vector3(1, radial.y * FINGER_SPLAY_Y, radial.z * FINGER_SPLAY_Z).normalize();
+    const pivot = new THREE.Group();
+    pivot.position.set(PALM_X, mouthY + radial.y * FINGER_RING_Y, radial.z * FINGER_RING_Z);
+    const base = new THREE.Quaternion().setFromUnitVectors(boneAxis, dir);
+    pivot.quaternion.copy(base);
+    const finger = new THREE.Mesh(fingerGeo, limbMat);
+    finger.name = 'fhw_maw_finger';
+    finger.castShadow = true;
+    pivot.add(finger);
+    mouthGroup.add(pivot);
+    // Rotating about -(dir x radial) drives the fingertip toward the maw axis.
+    const closeAxis = new THREE.Vector3().crossVectors(dir, radial).normalize().negate();
+    fingers.push({ pivot, base, closeAxis });
+  }
+
+  // ---- four pairs of two-segment limbs ---------------------------------------
+  // Every upper bone has the same length and the same hip-to-knee drop, and every
+  // lower bone shares one geometry whose tarsal apex lands exactly on y = 0, so all
+  // eight claws are co-planar on the floor by construction. Clasper shortens and
+  // thickens both bones and widens the stance; skitter lengthens and thins them.
+  const HIP_Y = isClasper ? 0.066 : isSkitter ? 0.086 : 0.062;
+  const UPPER_LEN = isClasper ? 0.1 : isSkitter ? 0.15 : 0.12;
+  const UPPER_DROP = isClasper ? 0.018 : isSkitter ? 0.02 : 0.017;
+  const KNEE_Y = HIP_Y - UPPER_DROP;
+  const LOWER_LEN = isClasper ? 0.07 : isSkitter ? 0.1 : 0.085;
+  const TIP_LEN = isClasper ? 0.016 : isSkitter ? 0.014 : 0.014;
+  const TARSUS_R = isClasper ? 0.0068 : isSkitter ? 0.004 : 0.0052;
+  const JOINT_R = isClasper ? 0.012 : isSkitter ? 0.0068 : 0.009;
+  const LOWER_VY = -KNEE_Y / (LOWER_LEN + TIP_LEN);
+  const UPPER_HORIZ = Math.sqrt(UPPER_LEN * UPPER_LEN - UPPER_DROP * UPPER_DROP);
+  const upperGeo = createTaperedLimbGeo(
+    UPPER_LEN,
+    isClasper ? 0.0155 : isSkitter ? 0.0082 : 0.0115,
+    isClasper ? 0.0105 : isSkitter ? 0.0052 : 0.0078,
+    0.035,
+    0,
+    8,
+    7
+  );
+  const lowerGeo = createTaperedLimbGeo(
+    LOWER_LEN,
+    isClasper ? 0.0102 : isSkitter ? 0.0054 : 0.0072,
+    isClasper ? 0.0054 : isSkitter ? 0.0024 : 0.0036,
+    0.02,
+    0,
+    7,
+    6
+  );
+  const tarsusMat = isClasper ? gripMat ?? clawMat : clawMat;
+  const tarsusGeo = applyCavityAO(new THREE.ConeGeometry(TARSUS_R, TIP_LEN, 5), (_x, y) =>
+    y < 0 ? 0.4 : 0.9
+  );
+  const jointGeo = applyCavityAO(new THREE.SphereGeometry(JOINT_R, 8, 6), () => 0.9);
+  const upAxis = new THREE.Vector3(0, 1, 0);
+  // Base `tipZ` values are the historic lower-bone z targets; clasper/skitter tipZ
+  // values are solved to land the tarsal apex on that z, so the wider/narrower
+  // stance is exact rather than a side-effect of limb length.
+  const tipSpan = isClasper || isSkitter ? LOWER_LEN + TIP_LEN : LOWER_LEN;
+  const legSpecs = isClasper
+    ? [
+        { hipX: 0.096, hipZ: 0.066, kx: 0.07, kz: 0.086, tipZ: 0.21 },
+        { hipX: 0.04, hipZ: 0.072, kx: 0.074, kz: 0.082, tipZ: 0.214 },
+        { hipX: -0.004, hipZ: 0.072, kx: 0.058, kz: 0.09, tipZ: 0.216 },
+        { hipX: -0.056, hipZ: 0.064, kx: 0.044, kz: 0.1, tipZ: 0.21 },
+      ]
+    : isSkitter
+      ? [
+          { hipX: 0.1, hipZ: 0.034, kx: 0.085, kz: 0.065, tipZ: 0.146 },
+          { hipX: 0.044, hipZ: 0.038, kx: 0.085, kz: 0.065, tipZ: 0.145 },
+          { hipX: -0.006, hipZ: 0.036, kx: 0.065, kz: 0.07, tipZ: 0.146 },
+          { hipX: -0.06, hipZ: 0.028, kx: 0.05, kz: 0.066, tipZ: 0.148 },
+        ]
+      : [
+          // hipX, hipZ, knee dir (x,z), tip z — every tip lands forward of its hip, so
+          // the four pairs fan forward and cage the face instead of sticking straight out.
+          { hipX: 0.105, hipZ: 0.048, kx: 0.075, kz: 0.092, tipZ: 0.17 },
+          { hipX: 0.045, hipZ: 0.055, kx: 0.08, kz: 0.088, tipZ: 0.16 },
+          { hipX: -0.005, hipZ: 0.055, kx: 0.06, kz: 0.098, tipZ: 0.166 },
+          { hipX: -0.06, hipZ: 0.048, kx: 0.045, kz: 0.11, tipZ: 0.162 },
+        ];
+  interface LegRig {
+    pivot: THREE.Group;
+    base: THREE.Quaternion;
+    knee: THREE.Group;
+    kneeBase: THREE.Quaternion;
+    kneeLiftAxis: THREE.Vector3;
+    liftAxis: THREE.Vector3;
+    inwardSign: number;
+    phase: number;
+  }
+  const legs: LegRig[] = [];
+  for (let p = 0; p < legSpecs.length; p++) {
+    const spec = legSpecs[p];
+    for (const side of [-1, 1] as const) {
+      const kSpread = Math.hypot(spec.kx, spec.kz);
+      const hip = new THREE.Vector3(spec.hipX, HIP_Y, side * spec.hipZ);
+      const knee = new THREE.Vector3(
+        spec.hipX + (spec.kx / kSpread) * UPPER_HORIZ,
+        KNEE_Y,
+        side * (spec.hipZ + (spec.kz / kSpread) * UPPER_HORIZ)
+      );
+      // Lower-bone direction solved so the tarsal apex reaches y = 0 exactly.
+      const vz = (side * spec.tipZ - knee.z) / tipSpan;
+      const vx = Math.sqrt(Math.max(0.02, 1 - LOWER_VY * LOWER_VY - vz * vz));
+      const lowerDir = new THREE.Vector3(vx, LOWER_VY, vz);
+      const tip = knee.clone().addScaledVector(lowerDir, LOWER_LEN);
+
+      const qHip = new THREE.Quaternion().setFromUnitVectors(boneAxis, knee.clone().sub(hip).normalize());
+      const qKneeWorld = new THREE.Quaternion().setFromUnitVectors(boneAxis, lowerDir.clone());
+      const qKneeLocal = qHip.clone().invert().multiply(qKneeWorld);
+
+      const pivot = new THREE.Group();
+      pivot.position.copy(hip);
+      pivot.quaternion.copy(qHip);
+      limbGroup.add(pivot);
+      const upper = new THREE.Mesh(upperGeo, limbMat);
+      upper.castShadow = true;
+      pivot.add(upper);
+
+      const kneePivot = new THREE.Group();
+      kneePivot.position.set(0, -UPPER_LEN, 0);
+      kneePivot.quaternion.copy(qKneeLocal);
+      pivot.add(kneePivot);
+      const lower = new THREE.Mesh(lowerGeo, limbMat);
+      lower.castShadow = true;
+      kneePivot.add(lower);
+
+      // Dark claw tip: cone centred so its apex sits exactly TIP_LEN past the bone.
+      const tarsus = new THREE.Mesh(tarsusGeo, tarsusMat);
+      tarsus.name = 'fhw_tarsus';
+      tarsus.rotation.x = Math.PI;
+      tarsus.position.set(0, -LOWER_LEN - TIP_LEN * 0.5, 0);
+      kneePivot.add(tarsus);
+      // Dark ball joint so the two-segment articulation reads at a distance.
+      const kneeBall = new THREE.Mesh(jointGeo, clawMat);
+      kneePivot.add(kneeBall);
+
+      const armDir = tip.clone().sub(hip);
+      armDir.y = 0;
+      armDir.normalize();
+      // Rotating about cross(arm, up) by a positive angle lifts the tarsus.
+      const liftAxis = new THREE.Vector3().crossVectors(armDir, upAxis).normalize();
+      const kneeLiftWorld = new THREE.Vector3().crossVectors(lowerDir, upAxis).normalize();
+      const kneeLiftAxis = kneeLiftWorld.applyQuaternion(qKneeWorld.clone().invert()).normalize();
+
+      legs.push({
+        pivot,
+        base: qHip,
+        knee: kneePivot,
+        kneeBase: qKneeLocal,
+        kneeLiftAxis,
+        liftAxis,
+        inwardSign: side,
+        phase: p * 0.9 + (side === 1 ? Math.PI : 0),
+      });
+    }
+  }
+
+  // ---- segmented tail: hooks out behind and under -----------------------------
+  // Clasper adds three segments and curls harder (with the tip lifting at the end);
+  // skitter drops two segments and keeps it short and stiff.
+  const TAIL_SEG_LEN = isClasper ? 0.031 : isSkitter ? 0.029 : 0.0339;
+  const TAIL_SEGMENTS = isClasper ? 10 : isSkitter ? 5 : 7;
+  const TAIL_REST_YAW = isClasper
+    ? [0.16, 0.15, 0.14, 0.13, 0.12, 0.11, 0.1, 0.09, 0.08, 0.07]
+    : isSkitter
+      ? [0.16, 0.14, 0.12, 0.1, 0.08]
+      : [0.18, 0.16, 0.14, 0.12, 0.1, 0.09, 0.07];
+  const TAIL_REST_PITCH = isClasper
+    ? [0.05, 0.04, 0.03, 0.02, 0.01, 0, -0.02, -0.05, -0.09, -0.13]
+    : isSkitter
+      ? [0.04, 0.03, 0.02, 0.01, 0]
+      : [0.05, 0.04, 0.03, 0.02, 0.01, 0.0, -0.012];
+  const TAIL_RADII = isClasper
+    ? [0.0135, 0.013, 0.0124, 0.0117, 0.011, 0.0102, 0.0093, 0.0083, 0.0072, 0.0058]
+    : isSkitter
+      ? [0.0095, 0.009, 0.0082, 0.007, 0.0055]
+      : [0.0115, 0.011, 0.0103, 0.0094, 0.0083, 0.007, 0.0056];
+  const tailBase = new THREE.Group();
+  tailBase.name = 'fhw_tail';
+  tailBase.position.set(isClasper ? -0.088 : isSkitter ? -0.078 : -0.082, isClasper ? 0.05 : isSkitter ? 0.056 : 0.052, 0);
+  coreGroup.add(tailBase);
+  const tailGeo = createSculptedSegmentGeo(1, 1, 1, 10, 7, {
+    frontTaper: 0.9,
+    rearTaper: 0.82,
+    dorsalRidge: 0.05,
+    ventralPinch: 0.06,
+    ribFreq: 2,
+    ribDepth: 0.03,
+  });
+  const tailTipLen = isClasper ? 0.017 : isSkitter ? 0.012 : 0.014;
+  const tailJointGeo = applyCavityAO(
+    new THREE.ConeGeometry(isClasper ? 0.006 : isSkitter ? 0.004 : 0.005, tailTipLen, 5),
+    (_x, y) => (y < 0 ? 0.42 : 0.88)
+  );
+  const tailJoints: THREE.Group[] = [];
+  let tailParent: THREE.Group = tailBase;
+  for (let i = 0; i < TAIL_SEGMENTS; i++) {
+    const joint = new THREE.Group();
+    joint.position.x = i === 0 ? 0 : -TAIL_SEG_LEN;
+    // Pose the hook at build time too, so the rest pose is already coiled before
+    // the first `animate` call; animate() replaces these with the swaying values.
+    joint.rotation.y = TAIL_REST_YAW[i];
+    joint.rotation.z = TAIL_REST_PITCH[i];
+    tailParent.add(joint);
+    const segMat = isSkitter && i % 2 === 1 ? bandMat ?? carapaceMat : carapaceMat;
+    const seg = new THREE.Mesh(tailGeo, segMat);
+    seg.position.x = -TAIL_SEG_LEN * 0.5;
+    seg.scale.set(TAIL_SEG_LEN * 0.62, TAIL_RADII[i], TAIL_RADII[i]);
+    seg.castShadow = true;
+    joint.add(seg);
+    tailJoints.push(joint);
+    tailParent = joint;
+  }
+  const tailTip = new THREE.Mesh(tailJointGeo, isClasper ? gripMat ?? clawMat : clawMat);
+  tailTip.name = 'fhw_tail_tip';
+  tailTip.rotation.z = Math.PI * 0.5; // apex points -X, away from the body
+  tailTip.position.x = -TAIL_SEG_LEN * 0.92;
+  tailParent.add(tailTip);
+
+  // ---- dark bands across skitter's pale hull --------------------------------
+  if (isSkitter) {
+    const bandGeo = applyCavityAO(new THREE.TorusGeometry(1, 0.085, 5, 22), () => 0.9);
+    const bandSpecs = [
+      { x: 0.07, y: 0.061, zr: 0.083, yr: 0.04 },
+      { x: 0.012, y: 0.06, zr: 0.089, yr: 0.042 },
+      { x: -0.045, y: 0.06, zr: 0.081, yr: 0.038 },
+    ];
+    for (const spec of bandSpecs) {
+      const band = new THREE.Mesh(bandGeo, bandMat ?? plateMat);
+      band.name = 'fhw_band';
+      band.rotation.y = Math.PI * 0.5;
+      band.position.set(spec.x, spec.y, 0);
+      band.scale.set(spec.zr, spec.yr, 0.32);
+      coreGroup.add(band);
+    }
+  }
+
+  // ---- sticky under-setae: the grub's belly detail, reduced -------------------
+  const SETA_LEN = isClasper ? 0.022 : isSkitter ? 0.027 : 0.024;
+  const setaGeo = applyCavityAO(
+    new THREE.ConeGeometry(isClasper ? 0.0052 : isSkitter ? 0.0034 : 0.0042, SETA_LEN, 4),
+    (_x, y) => (y < 0 ? 1 : 0.62)
+  );
+  const setaPivots: Array<{ pivot: THREE.Group; side: number }> = [];
+  const setaXs = isClasper
+    ? [0.08, 0.002, -0.078]
+    : isSkitter
+      ? [0.088, 0.038, -0.012, -0.062]
+      : [0.088, 0.028, -0.032, -0.09];
+  const setaZ = isClasper ? 0.042 : isSkitter ? 0.026 : 0.033;
+  const setaY = isClasper ? 0.026 : isSkitter ? 0.032 : 0.028;
+  for (let i = 0; i < setaXs.length; i++) {
+    for (const side of [-1, 1] as const) {
+      const pivot = new THREE.Group();
+      pivot.position.set(setaXs[i], setaY, side * setaZ);
+      coreGroup.add(pivot);
+      const seta = new THREE.Mesh(setaGeo, setaMat);
+      seta.rotation.x = Math.PI; // tip down
+      seta.position.y = -SETA_LEN * 0.5;
+      pivot.add(seta);
+      setaPivots.push({ pivot, side });
+    }
+  }
+
+  // Ground snap: measure the true lowest vertex (a Box3 over-estimates on the
+  // freely rotated limb bones) and drop the rig so the eight claws sit on y = 0.
+  snapLowestVertexToGround(rigGroup);
+
+  let latchBlend = 0;
+  let lastAnimTime = Number.NaN;
+  const _qSwing = new THREE.Quaternion();
+  const _qLift = new THREE.Quaternion();
+  const _qKnee = new THREE.Quaternion();
+
+  return {
+    root,
+    animate: ({ time, gaitPhase, speedRatio, isLatching, hitFlash = 0 }) => {
+      const move = THREE.MathUtils.clamp(speedRatio, 0, 1);
+      const flash = THREE.MathUtils.clamp(hitFlash, 0, 1);
+
+      // Frame-rate independent smoothing of the latch pose: tau = 85 ms settles the
+      // 0..1 blend in roughly 250 ms, so `isLatching` never snaps the model.
+      const dt = Number.isFinite(lastAnimTime) ? THREE.MathUtils.clamp(time - lastAnimTime, 0, 0.1) : 1 / 60;
+      lastAnimTime = time;
+      const rate = 1 - Math.exp(-dt / 0.085);
+      latchBlend += ((isLatching ? 1 : 0) - latchBlend) * rate;
+      const latch = THREE.MathUtils.clamp(latchBlend, 0, 1);
+      const stride = 1 - latch * 0.88;
+
+      // Hull: rides low, bobs only upward on the gait beat (never presses through
+      // the floor), then pulls down and inward onto the host while latching.
+      bodyGroup.position.y = Math.max(0, Math.sin(gaitPhase * 2)) * 0.0045 * move * stride - 0.003 * latch;
+      bodyGroup.position.x = -0.004 * latch;
+      bodyGroup.rotation.z = Math.sin(gaitPhase) * 0.018 * move * stride - 0.008 * latch;
+      bodyGroup.rotation.x = Math.sin(time * 1.7) * 0.009 * (1 - latch);
+      bodyGroup.scale.set(1 - 0.03 * latch, 1 - 0.06 * latch, 1 - 0.02 * latch);
+
+      // Limbs: insect ripple — alternating diagonal pairs sweep and lift — then
+      // sweep forward/inward and rise to wrap a host's head when latching.
+      for (let i = 0; i < legs.length; i++) {
+        const leg = legs[i];
+        const wave = Math.sin(gaitPhase + leg.phase);
+        const swing = wave * 0.12 * move * stride;
+        const lift = Math.max(0, -wave) * 0.08 * move * stride;
+        _qSwing.setFromAxisAngle(upAxis, swing + latch * 0.5 * leg.inwardSign);
+        _qLift.setFromAxisAngle(leg.liftAxis, lift + latch * 0.18);
+        leg.pivot.quaternion.copy(leg.base).premultiply(_qLift).premultiply(_qSwing);
+        // Knee hinge only ever folds the foot upward, so the claw cannot dip.
+        _qKnee.setFromAxisAngle(leg.kneeLiftAxis, Math.max(0, wave) * 0.06 * move * stride + latch * 0.3);
+        leg.knee.quaternion.copy(leg.kneeBase).multiply(_qKnee);
+      }
+
+      // Eight mouth clamps close over the host's face.
+      for (let i = 0; i < fingers.length; i++) {
+        const finger = fingers[i];
+        const press = latch * 0.95 + Math.sin(time * 2.6 + i * 0.8) * 0.045 * (1 - latch);
+        _qSwing.setFromAxisAngle(finger.closeAxis, press);
+        finger.pivot.quaternion.copy(finger.base).premultiply(_qSwing);
+      }
+
+      // Belly setae splay and press flat against the host, and bristle slightly.
+      for (let i = 0; i < setaPivots.length; i++) {
+        const seta = setaPivots[i];
+        seta.pivot.rotation.x = seta.side * 1.35 * latch + Math.sin(time * 6 + i * 1.1) * 0.04 * (1 - latch);
+      }
+
+      // Tail: lazy sway while scuttling, coiled tight and lifted when clamped on.
+      for (let i = 0; i < tailJoints.length; i++) {
+        const joint = tailJoints[i];
+        const sway = Math.sin(time * (1.5 + move * 2.5) - i * 0.6);
+        joint.rotation.y =
+          TAIL_REST_YAW[i] * (1 + 1.35 * latch) + sway * (0.06 + 0.05 * move) * (1 - latch * 0.75);
+        joint.rotation.z =
+          TAIL_REST_PITCH[i] * (1 - 0.85 * latch) -
+          0.03 * latch +
+          Math.sin(time * 1.2 - i * 0.45) * 0.012 * (1 - latch);
+      }
+
+      applyFlash(flashTargets, flash);
+    },
+    dispose: () => {
+      disposeObject3D(root);
+    },
+  };
+}
+
+/**
+ * The cocoon: a ribbed silk ovoid (~0.75 m tall) hanging from spun threads, with a
+ * faint inner glow breathing through the shell. Immobile — `isLatching` is ignored.
+ *
+ * Variants swap the ovoid for a different resting mass:
+ *  - `brood_sac`: a low, wide amber cluster of six fused egg ovoids studded with
+ *    smaller eggs, resting on the ground and pulsing lump-by-lump out of phase.
+ *  - `iron_sac`: a heavy blue-black metal ovoid banded and hex-plated, with thin
+ *    red glow seams between the plates and only two dark tether threads.
+ */
+export function buildCocoon3D(
+  textures?: SharedTextures,
+  variant: CocoonVariant = 'base'
+): LifeFormRig {
+  if (variant === 'brood_sac') return buildBroodSac3D(textures);
+  if (variant === 'iron_sac') return buildIronSac3D(textures);
+
+  const root = new THREE.Group();
+
+  const COCOON_HEIGHT = 0.75;
+  const MAX_RADIUS = 0.225;
+  const ANCHOR_Y = 1.02;
+  const radiusAt = (t: number) => {
+    const u = Math.max(0, Math.min(1, t));
+    const shape = Math.sin(Math.pow(u, 0.86) * Math.PI);
+    const band = 1 + 0.034 * Math.sin(u * Math.PI * 9.5);
+    return Math.max(0.004, MAX_RADIUS * shape * band);
+  };
+
+  const silkMat = new THREE.MeshStandardMaterial({
+    color: '#c8d39b',
+    emissive: '#6f7f42',
+    emissiveIntensity: 0.18,
+    map: textures?.bone ?? null,
+    normalMap: textures?.boneNormal ?? null,
+    normalScale: new THREE.Vector2(0.6, 0.6),
+    roughnessMap: textures?.boneRough ?? null,
+    roughness: 0.56,
+    metalness: 0.02,
+    transparent: true,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
+    vertexColors: true,
+  });
+  const bandMat = new THREE.MeshStandardMaterial({
+    color: '#a9b47a',
+    emissive: '#5c6a35',
+    emissiveIntensity: 0.14,
+    roughness: 0.62,
+    metalness: 0.02,
+    transparent: true,
+    opacity: 0.96,
+    vertexColors: true,
+  });
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: '#eaf2be',
+    emissive: '#cfe08a',
+    emissiveIntensity: 0.7,
+    roughness: 0.3,
+    metalness: 0.0,
+    transparent: true,
+    opacity: 0.58,
+    depthWrite: false,
+    vertexColors: true,
+  });
+
+  // Sway pivot sits at the implied anchor; everything hangs below it.
+  const hangPivot = new THREE.Group();
+  hangPivot.position.set(0, ANCHOR_Y, 0);
+  root.add(hangPivot);
+
+  // Body group origin is the cocoon's bottom tip, which rests at y = 0.
+  const cocoonGroup = new THREE.Group();
+  cocoonGroup.position.y = -ANCHOR_Y;
+  hangPivot.add(cocoonGroup);
+
+  const profile: THREE.Vector2[] = [];
+  const PROFILE_RINGS = 26;
+  for (let i = 0; i <= PROFILE_RINGS; i++) {
+    const t = i / PROFILE_RINGS;
+    profile.push(new THREE.Vector2(radiusAt(t), t * COCOON_HEIGHT));
+  }
+  const shellGeo = applyCavityAO(new THREE.LatheGeometry(profile, 24), (_x, y) =>
+    0.6 + 0.4 * Math.min(1, Math.max(0, y / (COCOON_HEIGHT * 0.42)))
+  );
+  const shell = new THREE.Mesh(shellGeo, silkMat);
+  shell.castShadow = true;
+  shell.receiveShadow = true;
+  cocoonGroup.add(shell);
+
+  // Inner pupa glow, seen through the translucent shell.
+  const innerGlow = new THREE.Mesh(
+    applyCavityAO(new THREE.SphereGeometry(1, 12, 10), (_x, y) => 0.7 + 0.3 * Math.max(-0.5, y)),
+    glowMat
+  );
+  innerGlow.scale.set(0.125, 0.185, 0.125);
+  innerGlow.position.y = COCOON_HEIGHT * 0.42;
+  innerGlow.renderOrder = 3;
+  cocoonGroup.add(innerGlow);
+
+  // Spun banding around the ribs.
+  for (const t of [0.16, 0.34, 0.52, 0.7]) {
+    const bandGeo = applyCavityAO(new THREE.TorusGeometry(radiusAt(t) * 1.015, 0.01, 5, 20), () => 0.9);
+    const band = new THREE.Mesh(bandGeo, bandMat);
+    band.rotation.x = Math.PI * 0.5;
+    band.position.y = t * COCOON_HEIGHT;
+    cocoonGroup.add(band);
+  }
+
+  // Silk threads up to the implied anchor, bundled in a knot.
+  const threadGeo = applyCavityAO(new THREE.CylinderGeometry(0.0045, 0.0045, 1, 4), () => 0.97);
+  const threadTop = new THREE.Vector3(0, ANCHOR_Y, 0);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    const base = new THREE.Vector3(Math.cos(a) * radiusAt(0.9) * 1.02, COCOON_HEIGHT * 0.9, Math.sin(a) * radiusAt(0.9) * 1.02);
+    const thread = new THREE.Mesh(threadGeo, bandMat);
+    orientStrut(thread, base, threadTop);
+    cocoonGroup.add(thread);
+  }
+  const knot = new THREE.Mesh(applyCavityAO(new THREE.DodecahedronGeometry(0.022, 0), () => 0.95), bandMat);
+  knot.position.copy(threadTop);
+  cocoonGroup.add(knot);
+
+  // The silk shell keeps its original additive red flash; the spun bands and the
+  // inner glow also take the flash tint and are restored to their rest emissive.
+  const flashingParts = [flashTarget(bandMat, 0.3), flashTarget(glowMat, 0.4)];
+
+  return {
+    root,
+    animate: ({ time, hitFlash = 0 }) => {
+      const flash = Math.max(0, Math.min(1, hitFlash));
+      const breath = Math.sin(time * 1.35);
+      const swell = 0.012 + 0.008 * breath;
+
+      // Slow breathing pulse swells the whole shell from the ground-anchored tip up.
+      cocoonGroup.scale.set(1 + swell, 1 + swell * 0.7, 1 + swell);
+
+      // Hanging sway around the anchor.
+      hangPivot.rotation.z = Math.sin(time * 0.55) * 0.02 + Math.sin(time * 1.35) * 0.003;
+      hangPivot.rotation.x = Math.cos(time * 0.43) * 0.016;
+
+      // Inner glow throbs a beat behind the shell.
+      const glow = 0.52 + 0.34 * Math.sin(time * 1.9 + 0.6);
+      glowMat.emissiveIntensity = glow;
+      glowMat.opacity = 0.42 + 0.2 * Math.sin(time * 1.9 + 0.6);
+      innerGlow.scale.set(0.125 + swell * 0.5, 0.185 + swell * 0.7, 0.125 + swell * 0.5);
+
+      silkMat.emissiveIntensity = 0.18 + 0.06 * breath + flash * 0.5;
+      silkMat.emissive.setRGB(0.43 + flash * 0.5, 0.5, 0.26);
+      applyFlash(flashingParts, flash);
+      // applyFlash owns the colour; the glow keeps its own throb on top.
+      glowMat.emissiveIntensity = glow + flash * 0.4;
+    },
+    dispose: () => {
+      disposeObject3D(root);
+    },
+  };
+}
+
+/**
+ * Brood Sac — six amber egg ovoids fused into a low cluster (0.8 m long / wide,
+ * ~0.68 m tall) that rests directly on the ground. A wide base ovoid glues the
+ * five smaller lumps together, and each lump carries two or three smaller egg
+ * studs. The whole cluster is a single warm amber body; every lump swells on its
+ * own slow cycle, so the mass kneads rather than breathing as one.
+ */
+function buildBroodSac3D(textures?: SharedTextures): LifeFormRig {
+  const root = new THREE.Group();
+  root.name = 'cocoon_brood_sac';
+  // The engine repositions `root` every frame, so ground alignment lives on this
+  // inner group instead of on root itself.
+  const alignGroup = new THREE.Group();
+  alignGroup.name = 'brood_align';
+  root.add(alignGroup);
+  const cluster = new THREE.Group();
+  cluster.name = 'brood_cluster';
+  alignGroup.add(cluster);
+
+  const sacMat = new THREE.MeshStandardMaterial({
+    color: '#d9984f',
+    emissive: '#96501a',
+    emissiveIntensity: 0.34,
+    map: textures?.bone ?? null,
+    normalMap: textures?.boneNormal ?? null,
+    normalScale: new THREE.Vector2(0.8, 0.8),
+    roughnessMap: textures?.boneRough ?? null,
+    roughness: 0.5,
+    metalness: 0.02,
+    transparent: true,
+    opacity: 0.96,
+    vertexColors: true,
+  });
+  const baseSacMat = new THREE.MeshStandardMaterial({
+    color: '#bd7a3c',
+    emissive: '#7f3e13',
+    emissiveIntensity: 0.3,
+    map: textures?.bone ?? null,
+    normalMap: textures?.boneNormal ?? null,
+    normalScale: new THREE.Vector2(0.9, 0.9),
+    roughnessMap: textures?.boneRough ?? null,
+    roughness: 0.56,
+    metalness: 0.02,
+    transparent: true,
+    opacity: 0.98,
+    vertexColors: true,
+  });
+  const studMat = new THREE.MeshStandardMaterial({
+    color: '#f8d79a',
+    emissive: '#dd923c',
+    emissiveIntensity: 0.58,
+    map: textures?.bone ?? null,
+    normalMap: textures?.boneNormal ?? null,
+    normalScale: new THREE.Vector2(0.7, 0.7),
+    roughnessMap: textures?.boneRough ?? null,
+    roughness: 0.34,
+    metalness: 0.02,
+    vertexColors: true,
+  });
+  const flashTargets = [flashTarget(sacMat, 0.5), flashTarget(baseSacMat, 0.5), flashTarget(studMat, 0.6)];
+
+  interface Lump {
+    group: THREE.Group;
+    amp: number;
+    speed: number;
+    phase: number;
+  }
+  const lumps: Lump[] = [];
+
+  interface LumpSpec {
+    x: number;
+    z: number;
+    baseY: number;
+    radius: number;
+    height: number;
+    rotX: number;
+    rotZ: number;
+    base: boolean;
+    /** [height fraction, angle around the ovoid, scale] for each egg stud. */
+    studs: Array<[number, number, number]>;
+    amp: number;
+    speed: number;
+    phase: number;
+  }
+  // 1 wide base + 1 tall centre + 4 flanking eggs. All six overlap enough to read
+  // as one fused mass; flanks lean outward and front/rear lean fore/aft.
+  const lumpSpecs: LumpSpec[] = [
+    {
+      x: 0,
+      z: 0,
+      baseY: 0,
+      radius: 0.262,
+      height: 0.35,
+      rotX: 0,
+      rotZ: 0,
+      base: true,
+      studs: [
+        [0.52, 0.8, 1.0],
+        [0.6, 2.6, 0.92],
+        [0.48, 4.6, 1.06],
+      ],
+      amp: 0.022,
+      speed: 0.85,
+      phase: 0.4,
+    },
+    {
+      x: -0.02,
+      z: 0.02,
+      baseY: 0.05,
+      radius: 0.188,
+      height: 0.62,
+      rotX: -0.05,
+      rotZ: 0.06,
+      base: false,
+      studs: [
+        [0.42, 0.45, 0.95],
+        [0.62, 2.3, 0.85],
+        [0.3, 4.2, 0.8],
+      ],
+      amp: 0.028,
+      speed: 1.05,
+      phase: 1.9,
+    },
+    {
+      x: 0,
+      z: 0.21,
+      baseY: 0,
+      radius: 0.16,
+      height: 0.48,
+      rotX: 0.16,
+      rotZ: 0,
+      base: false,
+      studs: [
+        [0.45, 0.35, 0.9],
+        [0.56, 3.2, 0.82],
+      ],
+      amp: 0.032,
+      speed: 1.35,
+      phase: 3.1,
+    },
+    {
+      x: 0,
+      z: -0.21,
+      baseY: 0,
+      radius: 0.16,
+      height: 0.48,
+      rotX: -0.16,
+      rotZ: 0,
+      base: false,
+      studs: [
+        [0.5, 2.0, 0.86],
+        [0.42, 5.0, 0.94],
+      ],
+      amp: 0.03,
+      speed: 1.22,
+      phase: 4.4,
+    },
+    {
+      x: 0.205,
+      z: 0.03,
+      baseY: 0,
+      radius: 0.155,
+      height: 0.44,
+      rotX: 0.03,
+      rotZ: -0.16,
+      base: false,
+      studs: [
+        [0.46, 0.9, 0.92],
+        [0.58, 3.9, 0.8],
+      ],
+      amp: 0.034,
+      speed: 1.5,
+      phase: 0.9,
+    },
+    {
+      x: -0.225,
+      z: -0.02,
+      baseY: 0,
+      radius: 0.155,
+      height: 0.46,
+      rotX: -0.03,
+      rotZ: 0.14,
+      base: false,
+      studs: [
+        [0.5, 2.8, 0.88],
+        [0.4, 5.5, 0.9],
+      ],
+      amp: 0.03,
+      speed: 1.14,
+      phase: 2.7,
+    },
+  ];
+  const OVOID_POWER = 0.86;
+  const OVOID_ROUNDNESS = 0.62;
+  const ovoidRadius = (radius: number, height: number, u: number) =>
+    radius * Math.pow(Math.sin(Math.pow(u, OVOID_POWER) * Math.PI), OVOID_ROUNDNESS);
+  const studGeo = applyCavityAO(new THREE.SphereGeometry(1, 8, 6), (_x, y) => (y < 0 ? 0.72 : 1));
+
+  for (const spec of lumpSpecs) {
+    const group = new THREE.Group();
+    group.position.set(spec.x, spec.baseY, spec.z);
+    group.rotation.x = spec.rotX;
+    group.rotation.z = spec.rotZ;
+    cluster.add(group);
+
+    const ovoid = new THREE.Mesh(
+      createEggLatheGeo(spec.radius, spec.height, 16, 20, OVOID_POWER, 0, 0, OVOID_ROUNDNESS),
+      spec.base ? baseSacMat : sacMat
+    );
+    ovoid.castShadow = true;
+    ovoid.receiveShadow = true;
+    group.add(ovoid);
+
+    for (const [u, theta, s] of spec.studs) {
+      // The egg studs are children of the lump, so they knead and tilt with it.
+      const stud = new THREE.Mesh(studGeo, studMat);
+      const r = ovoidRadius(spec.radius, spec.height, u) * 1.025;
+      stud.position.set(Math.cos(theta) * r, u * spec.height, Math.sin(theta) * r);
+      stud.scale.set(0.04 * s, 0.056 * s, 0.04 * s);
+      stud.name = 'brood_egg_stud';
+      stud.castShadow = true;
+      group.add(stud);
+    }
+
+    lumps.push({ group, amp: spec.amp, speed: spec.speed, phase: spec.phase });
+  }
+
+  // Align the inner group (not root) so the cluster's lowest egg touches y = 0.
+  snapLowestVertexToGround(alignGroup);
+
+  return {
+    root,
+    animate: ({ time, hitFlash = 0 }) => {
+      const flash = THREE.MathUtils.clamp(hitFlash, 0, 1);
+      const breath = Math.sin(time * 1.15);
+
+      // A very slow whole-cluster turn around the vertical axis: no y change, so the
+      // resting eggs stay planted on the ground plane.
+      cluster.rotation.y = Math.sin(time * 0.24) * 0.03;
+
+      // Each lump kneads on its own slow cycle; pivot at its base keeps the bottom
+      // planted while the crown swells.
+      for (const lump of lumps) {
+        const pulse = lump.amp * Math.sin(time * lump.speed + lump.phase);
+        lump.group.scale.set(1 + pulse, 1 + pulse * 1.35, 1 + pulse);
+      }
+
+      applyFlash(flashTargets, flash);
+      // Warm inner light keeps breathing after the flash tint has been laid down.
+      sacMat.emissiveIntensity = 0.34 + 0.08 * breath + flash * 0.5;
+      baseSacMat.emissiveIntensity = 0.3 + 0.06 * Math.sin(time * 1.15 + 0.7) + flash * 0.5;
+      studMat.emissiveIntensity = 0.58 + 0.22 * Math.sin(time * 1.8 + 1.1) + flash * 0.6;
+    },
+    dispose: () => disposeObject3D(root),
+  };
+}
+
+/**
+ * Iron Chrysalis — a heavy, ridged blue-black metal ovoid (0.8 m tall, ~0.57 m
+ * across) hanging from just two dark tether threads. Four thick bands girdle the
+ * shell; four staggered rows of hex plates tile its surface; thin red seams glow in
+ * the crevices between plates and bands. The metal is mostly opaque, so the body
+ * reads as a hard cocoon instead of spun silk.
+ */
+function buildIronSac3D(textures?: SharedTextures): LifeFormRig {
+  const root = new THREE.Group();
+  root.name = 'cocoon_iron_sac';
+  const HEIGHT = 0.8;
+  const MAX_RADIUS = 0.265;
+  const ANCHOR_Y = 1.02;
+  const radiusAt = (t: number) => {
+    const u = Math.max(0, Math.min(1, t));
+    const shape = Math.sin(Math.pow(u, 0.86) * Math.PI);
+    const band = 1 + 0.05 * Math.sin(u * Math.PI * 7.5);
+    return Math.max(0.004, MAX_RADIUS * shape * band);
+  };
+
+  const shellMat = new THREE.MeshStandardMaterial({
+    color: '#2b3a48',
+    emissive: '#050a10',
+    emissiveIntensity: 0.4,
+    normalMap: textures?.chitinNormal ?? null,
+    normalScale: new THREE.Vector2(1.35, 1.35),
+    roughnessMap: textures?.chitinRough ?? null,
+    roughness: 0.38,
+    metalness: 0.72,
+    vertexColors: true,
+  });
+  const plateMat = new THREE.MeshStandardMaterial({
+    color: '#1a2733',
+    emissive: '#03070b',
+    emissiveIntensity: 0.35,
+    normalMap: textures?.chitinNormal ?? null,
+    normalScale: new THREE.Vector2(1.0, 1.0),
+    roughness: 0.3,
+    metalness: 0.82,
+    vertexColors: true,
+  });
+  const bandMat = new THREE.MeshStandardMaterial({
+    color: '#0e1720',
+    emissive: '#02060a',
+    emissiveIntensity: 0.3,
+    roughness: 0.34,
+    metalness: 0.88,
+    vertexColors: true,
+  });
+  const seamMat = new THREE.MeshStandardMaterial({
+    color: '#ff6a4a',
+    emissive: '#ff2a14',
+    emissiveIntensity: 1.7,
+    roughness: 0.35,
+    metalness: 0.1,
+    vertexColors: true,
+  });
+  const wireMat = new THREE.MeshStandardMaterial({
+    color: '#3a4652',
+    emissive: '#060a0e',
+    emissiveIntensity: 0.25,
+    roughness: 0.5,
+    metalness: 0.35,
+    vertexColors: true,
+  });
+  const flashTargets = [
+    flashTarget(shellMat, 0.35),
+    flashTarget(plateMat, 0.35),
+    flashTarget(bandMat, 0.35),
+    flashTarget(seamMat, 0.8),
+    flashTarget(wireMat, 0.25),
+  ];
+
+  // Sway pivot at the implied anchor; the body bottom sits at y = 0.
+  const hangPivot = new THREE.Group();
+  hangPivot.position.set(0, ANCHOR_Y, 0);
+  root.add(hangPivot);
+  const cocoonGroup = new THREE.Group();
+  cocoonGroup.position.y = -ANCHOR_Y;
+  hangPivot.add(cocoonGroup);
+
+  // Banded metal shell: the lathe profile itself carries shallow girdle ridges.
+  const shell = new THREE.Mesh(
+    createEggLatheGeo(MAX_RADIUS, HEIGHT, 32, 28, 0.86, 0.05, 7.5),
+    shellMat
+  );
+  shell.castShadow = true;
+  shell.receiveShadow = true;
+  cocoonGroup.add(shell);
+
+  // Crown nub closes the top pole and gives the two tethers something to grip.
+  const crown = new THREE.Mesh(
+    applyCavityAO(new THREE.SphereGeometry(0.036, 10, 8), (_x, y) => (y > 0 ? 0.95 : 0.7)),
+    bandMat
+  );
+  crown.position.set(0, HEIGHT * 0.985, 0);
+  crown.scale.set(1, 0.62, 1);
+  cocoonGroup.add(crown);
+
+  // Four heavy girdle bands; their tube radius is what makes the shell read ridged.
+  for (const t of [0.14, 0.34, 0.54, 0.72]) {
+    const band = new THREE.Mesh(
+      applyCavityAO(new THREE.TorusGeometry(radiusAt(t) * 1.02, 0.023, 6, 26), () => 0.86),
+      bandMat
+    );
+    band.rotation.x = Math.PI * 0.5;
+    band.position.y = t * HEIGHT;
+    band.castShadow = true;
+    cocoonGroup.add(band);
+  }
+
+  // Thin red seams sit inside the crevices, just under the plates, and glow out
+  // through the gaps between hex tiles.
+  for (const t of [0.24, 0.44, 0.635, 0.82]) {
+    const seam = new THREE.Mesh(
+      applyCavityAO(new THREE.TorusGeometry(radiusAt(t) * 1.005, 0.0065, 5, 26), () => 1),
+      seamMat
+    );
+    seam.rotation.x = Math.PI * 0.5;
+    seam.position.y = t * HEIGHT;
+    seam.renderOrder = 2;
+    cocoonGroup.add(seam);
+  }
+
+  // Hex plates: four staggered rings tiling the shell. Each hex is a short
+  // six-sided cylinder laid tangent to the ovoid (axis pointing radially out).
+  const hexGeo = applyCavityAO(new THREE.CylinderGeometry(1, 1, 1, 6), (_x, y) => (y > 0 ? 0.96 : 0.68));
+  const plateRows = [
+    { t: 0.255, radius: 0.058, count: 9 },
+    { t: 0.45, radius: 0.07, count: 10 },
+    { t: 0.645, radius: 0.062, count: 9 },
+    { t: 0.79, radius: 0.045, count: 7 },
+  ];
+  const up = new THREE.Vector3(0, 1, 0);
+  const radial = new THREE.Vector3();
+  for (let row = 0; row < plateRows.length; row++) {
+    const spec = plateRows[row];
+    const ringRadius = radiusAt(spec.t);
+    const thetaOffset = (row % 2) * (Math.PI / spec.count);
+    for (let k = 0; k < spec.count; k++) {
+      const theta = (k / spec.count) * Math.PI * 2 + thetaOffset;
+      radial.set(Math.sin(theta), 0, Math.cos(theta));
+      const plate = new THREE.Mesh(hexGeo, plateMat);
+      plate.name = 'iron_hex_plate';
+      plate.position.set(radial.x * (ringRadius + 0.004), spec.t * HEIGHT, radial.z * (ringRadius + 0.004));
+      plate.quaternion.setFromUnitVectors(up, radial);
+      plate.scale.set(spec.radius, 0.026, spec.radius);
+      plate.castShadow = true;
+      cocoonGroup.add(plate);
+    }
+  }
+
+  // Almost no silk: two dark tether threads and a small knot.
+  const threadGeo = applyCavityAO(new THREE.CylinderGeometry(0.006, 0.006, 1, 4), () => 0.9);
+  const threadTop = new THREE.Vector3(0, ANCHOR_Y, 0);
+  for (const a of [0.75, 3.9]) {
+    const base = new THREE.Vector3(
+      Math.cos(a) * radiusAt(0.9) * 1.02,
+      HEIGHT * 0.9,
+      Math.sin(a) * radiusAt(0.9) * 1.02
+    );
+    const thread = new THREE.Mesh(threadGeo, wireMat);
+    orientStrut(thread, base, threadTop);
+    cocoonGroup.add(thread);
+  }
+  const knot = new THREE.Mesh(
+    applyCavityAO(new THREE.DodecahedronGeometry(0.026, 0), () => 0.9),
+    bandMat
+  );
+  knot.position.copy(threadTop);
+  cocoonGroup.add(knot);
+
+  // The shell's base pole is authored at y = 0, so no inner alignment is needed;
+  // this also keeps the body bottom planted while `root` is repositioned.
+  return {
+    root,
+    animate: ({ time, hitFlash = 0 }) => {
+      const flash = THREE.MathUtils.clamp(hitFlash, 0, 1);
+      const breath = Math.sin(time * 1.05);
+      const swell = 0.006 + 0.004 * breath;
+
+      // A restrained swell: heavy metal barely breathes compared to silk.
+      cocoonGroup.scale.set(1 + swell, 1 + swell * 0.55, 1 + swell);
+
+      // Slow, damped hanging sway around the anchor.
+      hangPivot.rotation.z = Math.sin(time * 0.5) * 0.014 + Math.sin(time * 1.05) * 0.002;
+      hangPivot.rotation.x = Math.cos(time * 0.42) * 0.011;
+
+      applyFlash(flashTargets, flash);
+      // Red seams beat slowly; the metal keeps a faint cold sheen under the flash.
+      seamMat.emissiveIntensity = 1.7 + 0.55 * Math.sin(time * 2.1) + flash * 0.8;
+      shellMat.emissiveIntensity = 0.4 + 0.06 * breath + flash * 0.35;
+      plateMat.emissiveIntensity = 0.35 + 0.05 * breath + flash * 0.35;
+      bandMat.emissiveIntensity = 0.3 + 0.04 * breath + flash * 0.35;
+    },
+    dispose: () => disposeObject3D(root),
+  };
+}
+
+/**
+ * The nymph: ~1.1 m long, six-legged and low to the ground. Harder than the grub,
+ * with a wedge of chitin, a small mandibled head, two glowing eyes, a short
+ * tapering abdomen and the first dorsal spines.
+ *
+ * Variants are part swaps on the same thorax/legs/head:
+ *  - `pyre_nymph`: three glowing orange heat sacs replace the middle dorsal spines,
+ *    six flank vent slits glow on the thorax, embers drift near the vents, and the
+ *    chitin shifts to a darker red-brown with ember-orange eyes.
+ *  - `stalker_nymph`: every tibia ends in a forward-curving talon hook, four folded
+ *    wing-bud membranes sit where the middle spines were, the thorax/abdomen slim
+ *    down and the palette turns dark teal/black.
+ *  - `brood_nymph`: the abdomen swells into a rear egg-bulge with three glowing egg
+ *    bumps, two thick rear plates over it, a thicker shoulder shield and legs, pale
+ *    green chitin and a faint bioluminescent underglow.
+ */
+export function buildNymph3D(
+  textures?: SharedTextures,
+  variant: NymphVariant = 'base'
+): LifeFormRig {
+  const isPyre = variant === 'pyre_nymph';
+  const isStalker = variant === 'stalker_nymph';
+  const isBrood = variant === 'brood_nymph';
+
+  const root = new THREE.Group();
+  // The engine repositions `root` every frame, so ground alignment lives on this
+  // inner group instead of on root itself.
+  const groundGroup = new THREE.Group();
+  root.add(groundGroup);
+  const bodyGroup = new THREE.Group();
+  groundGroup.add(bodyGroup);
+  // The torso rides on its own group so latching can press it down while the
+  // feet stay planted.
+  const torsoGroup = new THREE.Group();
+  bodyGroup.add(torsoGroup);
+
+  const chitinColor = isPyre ? '#3c2016' : isStalker ? '#0f292d' : isBrood ? '#7d9e72' : '#2a3439';
+  const legColor = isPyre ? '#4b291b' : isStalker ? '#17383d' : isBrood ? '#688a60' : '#39454b';
+  const spineColor = isPyre ? '#c9ad80' : isStalker ? '#9fb6ad' : isBrood ? '#dbe8c4' : '#cabfa4';
+  const setaColor = isPyre ? '#e6cfae' : isStalker ? '#cfe6dd' : isBrood ? '#e6f0d0' : '#e8dcc0';
+  const setaEmissive = isPyre ? '#c9a67a' : isStalker ? '#a9cfc6' : isBrood ? '#cfe6b0' : '#cbb88f';
+  const eyeColor = isPyre ? '#ffd58a' : isStalker ? '#c8ffff' : isBrood ? '#e0ffb8' : '#d9f78a';
+  const eyeEmissive = isPyre ? '#ff8a2a' : isStalker ? '#4fe6e0' : isBrood ? '#8dff5a' : '#b6e84f';
+  const eyeIntensity = isPyre ? 1.9 : isStalker ? 1.7 : 1.6;
+
+  const chitinMat = new THREE.MeshStandardMaterial({
+    color: chitinColor,
+    emissive: '#000000',
+    map: textures?.chitin ?? null,
+    normalMap: textures?.chitinNormal ?? null,
+    normalScale: new THREE.Vector2(isBrood ? 1.25 : 1.1, isBrood ? 1.25 : 1.1),
+    roughnessMap: textures?.chitinRough ?? null,
+    roughness: isBrood ? 0.56 : 0.62,
+    metalness: isBrood ? 0.18 : 0.14,
+    vertexColors: true,
+  });
+  const legMat = new THREE.MeshStandardMaterial({
+    color: legColor,
+    map: textures?.chitin ?? null,
+    normalMap: textures?.chitinNormal ?? null,
+    normalScale: new THREE.Vector2(1.0, 1.0),
+    roughnessMap: textures?.chitinRough ?? null,
+    roughness: isBrood ? 0.54 : 0.58,
+    metalness: isBrood ? 0.16 : 0.12,
+    vertexColors: true,
+  });
+  const spineMat = new THREE.MeshStandardMaterial({
+    color: spineColor,
+    map: textures?.bone ?? null,
+    normalMap: textures?.boneNormal ?? null,
+    roughnessMap: textures?.boneRough ?? null,
+    roughness: 0.78,
+    metalness: 0.04,
+    vertexColors: true,
+  });
+  const eyeMat = new THREE.MeshStandardMaterial({
+    color: eyeColor,
+    emissive: eyeEmissive,
+    emissiveIntensity: eyeIntensity,
+    roughness: 0.2,
+    metalness: 0.0,
+    vertexColors: true,
+  });
+  const setaMat = new THREE.MeshStandardMaterial({
+    color: setaColor,
+    emissive: setaEmissive,
+    emissiveIntensity: 0.1,
+    roughness: 0.36,
+    metalness: 0.02,
+    transparent: true,
+    opacity: 0.86,
+    vertexColors: true,
+  });
+
+  // ---- variant materials ------------------------------------------------------
+  // Pyre: glowing heat sacs, flank vents and drifting embers.
+  const sacMat = isPyre
+    ? new THREE.MeshStandardMaterial({
+        color: '#ff9a3c',
+        emissive: '#ff6a1a',
+        emissiveIntensity: 1.45,
+        map: textures?.flesh ?? null,
+        normalMap: textures?.fleshNormal ?? null,
+        normalScale: new THREE.Vector2(0.8, 0.8),
+        roughnessMap: textures?.fleshRough ?? null,
+        roughness: 0.36,
+        metalness: 0.02,
+        vertexColors: true,
+      })
+    : null;
+  const ventMat = isPyre
+    ? new THREE.MeshStandardMaterial({
+        color: '#ffb066',
+        emissive: '#ff5a1e',
+        emissiveIntensity: 1.8,
+        roughness: 0.34,
+        metalness: 0.02,
+        vertexColors: true,
+      })
+    : null;
+  const emberMat = isPyre
+    ? new THREE.MeshStandardMaterial({
+        color: '#ffe0a0',
+        emissive: '#ff9a2e',
+        emissiveIntensity: 2.2,
+        roughness: 0.3,
+        metalness: 0.0,
+        vertexColors: true,
+      })
+    : null;
+  // Stalker: near-black talon hooks and translucent folded wing buds.
+  const hookMat = isStalker
+    ? new THREE.MeshStandardMaterial({
+        color: '#0b1a1d',
+        emissive: '#041214',
+        emissiveIntensity: 0.3,
+        map: textures?.bone ?? null,
+        normalMap: textures?.boneNormal ?? null,
+        roughness: 0.32,
+        metalness: 0.28,
+        vertexColors: true,
+      })
+    : null;
+  const wingMat = isStalker
+    ? new THREE.MeshStandardMaterial({
+        color: '#1c5a61',
+        emissive: '#0d3438',
+        emissiveIntensity: 0.45,
+        map: textures?.chitin ?? null,
+        normalMap: textures?.chitinNormal ?? null,
+        normalScale: new THREE.Vector2(0.8, 0.8),
+        roughnessMap: textures?.chitinRough ?? null,
+        roughness: 0.4,
+        metalness: 0.12,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+        vertexColors: true,
+      })
+    : null;
+  // Brood: swollen egg-bulge, glowing egg bumps, additive underglow and a darker
+  // plate material for the extra rear armour.
+  const bulgeMat = isBrood
+    ? new THREE.MeshStandardMaterial({
+        color: '#9fbd8b',
+        emissive: '#4fae4a',
+        emissiveIntensity: 0.38,
+        map: textures?.flesh ?? null,
+        normalMap: textures?.fleshNormal ?? null,
+        normalScale: new THREE.Vector2(0.7, 0.7),
+        roughnessMap: textures?.fleshRough ?? null,
+        roughness: 0.44,
+        metalness: 0.04,
+        vertexColors: true,
+      })
+    : null;
+  const eggMat = isBrood
+    ? new THREE.MeshStandardMaterial({
+        color: '#e4f7c4',
+        emissive: '#7dff6a',
+        emissiveIntensity: 0.95,
+        map: textures?.flesh ?? null,
+        normalMap: textures?.fleshNormal ?? null,
+        roughnessMap: textures?.fleshRough ?? null,
+        roughness: 0.32,
+        metalness: 0.02,
+        vertexColors: true,
+      })
+    : null;
+  const underglowMat = isBrood
+    ? new THREE.MeshStandardMaterial({
+        color: '#8affa8',
+        emissive: '#4dff7a',
+        emissiveIntensity: 1.15,
+        roughness: 1.0,
+        metalness: 0.0,
+        transparent: true,
+        opacity: 0.3,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        vertexColors: true,
+      })
+    : null;
+  const broodPlateMat = isBrood
+    ? new THREE.MeshStandardMaterial({
+        color: '#5f7d58',
+        emissive: '#000000',
+        map: textures?.chitin ?? null,
+        normalMap: textures?.chitinNormal ?? null,
+        normalScale: new THREE.Vector2(1.25, 1.25),
+        roughnessMap: textures?.chitinRough ?? null,
+        roughness: 0.54,
+        metalness: 0.2,
+        vertexColors: true,
+      })
+    : null;
+
+  // Every body material (eyes included) takes the flash tint and is restored to its
+  // rest emissive; variant ornaments join the list below.
+  const flashTargets: FlashTarget[] = [chitinMat, legMat, spineMat, setaMat, eyeMat].map((mat) =>
+    flashTarget(mat, 0)
+  );
+  if (sacMat) flashTargets.push(flashTarget(sacMat, 0.5));
+  if (ventMat) flashTargets.push(flashTarget(ventMat, 0.5));
+  if (emberMat) flashTargets.push(flashTarget(emberMat, 0.6));
+  if (hookMat) flashTargets.push(flashTarget(hookMat, 0.3));
+  if (wingMat) flashTargets.push(flashTarget(wingMat, 0.3));
+  if (bulgeMat) flashTargets.push(flashTarget(bulgeMat, 0.35));
+  if (eggMat) flashTargets.push(flashTarget(eggMat, 0.5));
+  if (underglowMat) flashTargets.push(flashTarget(underglowMat, 0.5));
+  if (broodPlateMat) flashTargets.push(flashTarget(broodPlateMat, 0.35));
+
+  // Low wedge thorax, tallest at the shoulders, narrowing toward the head.
+  const thorax = new THREE.Mesh(
+    createSculptedSegmentGeo(
+      isStalker ? 0.37 : 0.36,
+      isStalker ? 0.185 : isBrood ? 0.196 : 0.19,
+      isStalker ? 0.18 : isBrood ? 0.215 : 0.21,
+      16,
+      11,
+      {
+        frontTaper: 0.72,
+        rearTaper: 0.9,
+        dorsalRidge: 0.3,
+        ventralPinch: 0.22,
+        ribFreq: 4,
+        ribDepth: 0.05,
+      }
+    ),
+    chitinMat
+  );
+  thorax.position.set(0.1, 0.267, 0);
+  thorax.castShadow = true;
+  thorax.receiveShadow = true;
+  torsoGroup.add(thorax);
+
+  // Dorsal shield plate over the shoulders. Brood's is thicker and uses the darker
+  // plate material; stalker's is slimmer to match the sleeker shell.
+  const shield = new THREE.Mesh(
+    isBrood
+      ? createCarapaceScaleGeo(0.54, 0.32, 0.08, 0.075)
+      : isStalker
+        ? createCarapaceScaleGeo(0.46, 0.24, 0.05, 0.065)
+        : isPyre
+          ? createCarapaceScaleGeo(0.5, 0.28, 0.062, 0.07)
+          : createCarapaceScaleGeo(0.52, 0.3, 0.055, 0.07),
+    isBrood ? broodPlateMat ?? chitinMat : chitinMat
+  );
+  shield.position.set(0.08, isBrood ? 0.405 : isStalker ? 0.392 : 0.4, 0);
+  shield.castShadow = true;
+  torsoGroup.add(shield);
+
+  // Short, tapering abdomen — one shared unit segment geometry scaled down.
+  const abdGeo = createSculptedSegmentGeo(1, 1, 1, 14, 10, {
+    frontTaper: 0.9,
+    rearTaper: 0.72,
+    dorsalRidge: 0.2,
+    ribFreq: 3,
+    ribDepth: 0.05,
+  });
+  const abdSpec = isBrood
+    ? [
+        { x: -0.3, y: 0.245, rx: 0.115, ry: 0.13, rz: 0.155 },
+        { x: -0.42, y: 0.234, rx: 0.12, ry: 0.125, rz: 0.155 },
+        { x: -0.54, y: 0.224, rx: 0.105, ry: 0.11, rz: 0.135 },
+      ]
+    : isStalker
+      ? [
+          { x: -0.3, y: 0.245, rx: 0.098, ry: 0.107, rz: 0.114 },
+          { x: -0.4, y: 0.23, rx: 0.083, ry: 0.082, rz: 0.09 },
+          { x: -0.485, y: 0.215, rx: 0.066, ry: 0.058, rz: 0.066 },
+        ]
+      : [
+          { x: -0.3, y: 0.245, rx: 0.1, ry: 0.115, rz: 0.135 },
+          { x: -0.4, y: 0.23, rx: 0.085, ry: 0.088, rz: 0.105 },
+          { x: -0.485, y: 0.215, rx: 0.068, ry: 0.062, rz: 0.075 },
+        ];
+  for (let i = 0; i < abdSpec.length; i++) {
+    const spec = abdSpec[i];
+    const seg = new THREE.Mesh(abdGeo, chitinMat);
+    seg.position.set(spec.x, spec.y, 0);
+    seg.scale.set(spec.rx, spec.ry, spec.rz);
+    seg.castShadow = true;
+    torsoGroup.add(seg);
+  }
+
+  // Small forward head with mandibles and two glowing eyes.
+  const head = new THREE.Mesh(
+    createSculptedSegmentGeo(0.125, 0.1, 0.115, 12, 9, {
+      frontTaper: 0.6,
+      rearTaper: 0.92,
+      dorsalRidge: 0.24,
+      ribFreq: 3,
+      ribDepth: 0.04,
+    }),
+    chitinMat
+  );
+  head.position.set(0.425, 0.265, 0);
+  head.castShadow = true;
+  torsoGroup.add(head);
+
+  const eyeGeo = applyCavityAO(new THREE.SphereGeometry(1, 8, 6), () => 1);
+  for (const side of [-1, 1] as const) {
+    const eye = new THREE.Mesh(eyeGeo, eyeMat);
+    eye.scale.setScalar(0.018);
+    eye.position.set(0.505, 0.29, side * 0.076);
+    torsoGroup.add(eye);
+  }
+
+  const mandibles: THREE.Mesh[] = [];
+  for (const side of [-1, 1] as const) {
+    const mandible = new THREE.Mesh(createCurvedClawGeo(0.078, 0.016, 0.55), spineMat);
+    mandible.rotation.z = -Math.PI * 0.5 - 0.16;
+    mandible.rotation.y = side * 0.3;
+    mandible.position.set(0.515, 0.243, side * 0.042);
+    torsoGroup.add(mandible);
+    mandibles.push(mandible);
+  }
+
+  // Faint dorsal spines just starting to form. Pyre and stalker swap the middle
+  // three for their back ornaments, leaving the front and rear pair.
+  const spineGeo = applyCavityAO(new THREE.ConeGeometry(0.018, 0.1, 5), (_x, y) => (y < 0 ? 0.7 : 1));
+  const spineSpecAll = [
+    { x: 0.3, baseY: 0.4, s: 0.86, tilt: 0.3 },
+    { x: 0.17, baseY: 0.435, s: 1.02, tilt: 0.26 },
+    { x: 0.05, baseY: 0.455, s: 1.0, tilt: 0.22 },
+    { x: -0.09, baseY: 0.44, s: 0.9, tilt: 0.26 },
+    { x: -0.22, baseY: 0.385, s: 0.8, tilt: 0.34 },
+    { x: -0.35, baseY: 0.33, s: 0.7, tilt: 0.42 },
+  ];
+  const spineSpec =
+    isPyre || isStalker
+      ? [spineSpecAll[0], spineSpecAll[4], spineSpecAll[5]]
+      : spineSpecAll;
+  for (let i = 0; i < spineSpec.length; i++) {
+    const spec = spineSpec[i];
+    const spine = new THREE.Mesh(spineGeo, spineMat);
+    spine.scale.setScalar(spec.s);
+    spine.position.set(spec.x, spec.baseY + 0.05 * spec.s, 0);
+    spine.rotation.z = -spec.tilt;
+    spine.rotation.x = (i % 2 === 0 ? 1 : -1) * 0.12;
+    spine.castShadow = true;
+    torsoGroup.add(spine);
+  }
+
+  // ---- pyre ornaments: heat sacs, flank vents, embers ------------------------
+  const sacs: Array<{ mesh: THREE.Mesh; base: THREE.Vector3; phase: number }> = [];
+  const vents: Array<{ mesh: THREE.Mesh; base: THREE.Vector3; phase: number }> = [];
+  const embers: Array<{ mesh: THREE.Mesh; baseX: number; baseY: number; baseScale: number; phase: number }> = [];
+  if (isPyre && sacMat && ventMat && emberMat) {
+    // Three glowing sacs sit in the gaps left by the removed spines; their lower
+    // halves sink into the back so they read as organs, not stuck-on balls.
+    const sacGeo = applyCavityAO(new THREE.SphereGeometry(1, 12, 10), (_x, y) => (y < 0 ? 0.62 : 0.95));
+    const sacSpecs = [
+      { x: 0.18, y: 0.482, z: 0, base: new THREE.Vector3(0.062, 0.058, 0.07), phase: 0 },
+      { x: 0.052, y: 0.505, z: 0, base: new THREE.Vector3(0.068, 0.064, 0.076), phase: 0.9 },
+      { x: -0.078, y: 0.482, z: 0, base: new THREE.Vector3(0.06, 0.056, 0.068), phase: 1.8 },
+    ];
+    for (const spec of sacSpecs) {
+      const sac = new THREE.Mesh(sacGeo, sacMat);
+      sac.name = 'nymph_heat_sac';
+      sac.position.set(spec.x, spec.y, spec.z);
+      sac.scale.copy(spec.base);
+      sac.castShadow = true;
+      torsoGroup.add(sac);
+      sacs.push({ mesh: sac, base: spec.base, phase: spec.phase });
+    }
+
+    // Three glowing vent slits per flank, laid along the side of the thorax.
+    const ventGeo = applyCavityAO(new THREE.SphereGeometry(1, 10, 7), () => 0.95);
+    const ventXs = [0.2, 0.07, -0.06];
+    const ventYs = [0.303, 0.295, 0.272];
+    const ventZs = [0.19, 0.205, 0.17];
+    const ventBase = new THREE.Vector3(0.052, 0.011, 0.017);
+    for (const side of [-1, 1] as const) {
+      for (let i = 0; i < ventXs.length; i++) {
+        const vent = new THREE.Mesh(ventGeo, ventMat);
+        vent.name = 'nymph_vent';
+        vent.position.set(ventXs[i], ventYs[i], side * ventZs[i]);
+        vent.scale.copy(ventBase);
+        vent.rotation.x = side * 0.16;
+        vent.rotation.z = -0.12;
+        torsoGroup.add(vent);
+        vents.push({ mesh: vent, base: ventBase, phase: i * 1.1 + (side > 0 ? 0 : 0.5) });
+      }
+    }
+
+    // Embers: tiny glowing specks drifting near the vents, four per side.
+    const emberGeo = applyCavityAO(new THREE.SphereGeometry(1, 6, 5), () => 1);
+    const emberSpecs = [
+      { x: 0.205, y: 0.335, z: 0.205, s: 0.009, ph: 0.2 },
+      { x: 0.085, y: 0.33, z: 0.225, s: 0.007, ph: 1.1 },
+      { x: -0.055, y: 0.305, z: 0.195, s: 0.01, ph: 2.0 },
+      { x: 0.145, y: 0.36, z: 0.225, s: 0.006, ph: 2.9 },
+      { x: 0.21, y: 0.34, z: -0.205, s: 0.008, ph: 0.7 },
+      { x: 0.075, y: 0.325, z: -0.228, s: 0.01, ph: 1.6 },
+      { x: -0.06, y: 0.3, z: -0.2, s: 0.007, ph: 2.5 },
+      { x: 0.15, y: 0.365, z: -0.22, s: 0.006, ph: 3.3 },
+    ];
+    for (const spec of emberSpecs) {
+      const ember = new THREE.Mesh(emberGeo, emberMat);
+      ember.name = 'nymph_ember';
+      ember.position.set(spec.x, spec.y, spec.z);
+      ember.scale.setScalar(spec.s);
+      torsoGroup.add(ember);
+      embers.push({ mesh: ember, baseX: spec.x, baseY: spec.y, baseScale: spec.s, phase: spec.ph });
+    }
+  }
+
+  // ---- brood ornaments: swollen egg-bulge, egg bumps, underglow, rear plates --
+  let broodBulge: THREE.Mesh | null = null;
+  const bulgeRadii = new THREE.Vector3(0.16, 0.155, 0.18);
+  const bulgeCenter = new THREE.Vector3(-0.6, 0.232, 0);
+  const broodEggs: Array<{ mesh: THREE.Mesh; baseScale: THREE.Vector3; phase: number }> = [];
+  if (isBrood && bulgeMat && eggMat && underglowMat) {
+    // Rear egg-bulge: a big ovoid overlapping the last two abdomen segments so the
+    // whole rear visibly distends (rear reaches ~ -0.80 m).
+    broodBulge = new THREE.Mesh(
+      applyCavityAO(new THREE.SphereGeometry(1, 16, 12), (_x, y) => 0.6 + 0.4 * Math.max(0, (y + 1) * 0.5)),
+      bulgeMat
+    );
+    broodBulge.name = 'nymph_brood_bulge';
+    broodBulge.position.copy(bulgeCenter);
+    broodBulge.scale.copy(bulgeRadii);
+    broodBulge.castShadow = true;
+    torsoGroup.add(broodBulge);
+
+    const eggGeo = applyCavityAO(new THREE.SphereGeometry(1, 10, 8), (_x, y) => (y < 0 ? 0.7 : 1));
+    // Three egg bumps showing through the stretched rear wall (right-upper,
+    // left-upper, rear tip).
+    const eggDirs = [
+      new THREE.Vector3(-0.58, 0.38, 0.72),
+      new THREE.Vector3(-0.66, 0.18, -0.73),
+      new THREE.Vector3(-0.9, -0.18, 0.12),
+    ];
+    for (let i = 0; i < eggDirs.length; i++) {
+      const dir = eggDirs[i].clone().normalize();
+      const baseScale = new THREE.Vector3(0.052, 0.062, 0.05);
+      const egg = new THREE.Mesh(eggGeo, eggMat);
+      egg.name = 'nymph_egg_bump';
+      egg.position.set(
+        bulgeCenter.x + dir.x * bulgeRadii.x * 0.94,
+        bulgeCenter.y + dir.y * bulgeRadii.y * 0.94,
+        bulgeCenter.z + dir.z * bulgeRadii.z * 0.94
+      );
+      egg.scale.copy(baseScale);
+      egg.castShadow = true;
+      torsoGroup.add(egg);
+      broodEggs.push({ mesh: egg, baseScale, phase: i * 1.3 });
+    }
+
+    // A faint green pool of light under the swollen rear, plus three glowing
+    // flecks on the underside of the abdomen.
+    const underGeo = applyCavityAO(new THREE.SphereGeometry(1, 14, 8), () => 0.9);
+    const under = new THREE.Mesh(underGeo, underglowMat);
+    under.name = 'nymph_underglow';
+    under.position.set(-0.54, 0.085, 0);
+    under.scale.set(0.25, 0.034, 0.17);
+    under.renderOrder = 4;
+    torsoGroup.add(under);
+
+    const fleckSpecs = [
+      { x: -0.42, y: 0.135, z: 0.085, s: 0.022, ph: 0.3 },
+      { x: -0.53, y: 0.11, z: -0.1, s: 0.026, ph: 1.4 },
+      { x: -0.65, y: 0.1, z: 0.07, s: 0.02, ph: 2.5 },
+    ];
+    for (const spec of fleckSpecs) {
+      const baseScale = new THREE.Vector3(spec.s * 1.5, spec.s * 0.8, spec.s * 1.2);
+      const fleck = new THREE.Mesh(eggGeo, eggMat);
+      fleck.name = 'nymph_glow_fleck';
+      fleck.position.set(spec.x, spec.y, spec.z);
+      fleck.scale.copy(baseScale);
+      torsoGroup.add(fleck);
+      broodEggs.push({ mesh: fleck, baseScale, phase: spec.ph });
+    }
+
+    // Thicker plating: two extra carapace plates over the distended rear.
+    const rearPlateMat = broodPlateMat ?? chitinMat;
+    const rearPlate1 = new THREE.Mesh(createCarapaceScaleGeo(0.36, 0.38, 0.08, 0.085), rearPlateMat);
+    rearPlate1.position.set(-0.39, 0.386, 0);
+    rearPlate1.rotation.z = 0.02;
+    rearPlate1.castShadow = true;
+    torsoGroup.add(rearPlate1);
+    const rearPlate2 = new THREE.Mesh(createCarapaceScaleGeo(0.3, 0.3, 0.07, 0.075), rearPlateMat);
+    rearPlate2.position.set(-0.63, 0.376, 0);
+    rearPlate2.rotation.z = 0.11;
+    rearPlate2.castShadow = true;
+    torsoGroup.add(rearPlate2);
+  }
+
+  // The same sticky underside as the grub, in miniature.
+  const bellySetaGeo = applyCavityAO(new THREE.ConeGeometry(0.005, 0.036, 4), (_x, y) => (y < 0 ? 1 : 0.62));
+  for (let i = 0; i < 6; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const seta = new THREE.Mesh(bellySetaGeo, setaMat);
+    seta.rotation.x = Math.PI;
+    seta.position.set(0.2 - Math.floor(i / 2) * 0.15, 0.072, side * 0.05);
+    torsoGroup.add(seta);
+  }
+
+  // Six legs in the adult's fan: femur out and down, tibia back to vertical, so
+  // the tarsus lands exactly on the ground plane.
+  const LEG_SPREAD = 1.0;
+  const LEG_BEND = 0.8;
+  const FEMUR_LEN = 0.18;
+  const TIBIA_LEN = 0.145;
+  // The tarsal ring at the end of the tibia is tilted, so its outer edge hangs a
+  // hair below the joint axis — lift the hips by that hair and the tarsus rests
+  // exactly on y = 0.
+  const TARSUS_CLEARANCE = 0.0011;
+  const HIP_Y =
+    FEMUR_LEN * Math.cos(LEG_SPREAD) +
+    TIBIA_LEN * Math.cos(LEG_SPREAD - LEG_BEND) +
+    TARSUS_CLEARANCE;
+  const femurGeo = createTaperedLimbGeo(
+    FEMUR_LEN,
+    isBrood ? 0.062 : isStalker ? 0.05 : 0.055,
+    isBrood ? 0.037 : isStalker ? 0.03 : 0.032,
+    0.02,
+    0,
+    8,
+    7
+  );
+  const tibiaGeo = createTaperedLimbGeo(
+    TIBIA_LEN,
+    isBrood ? 0.034 : isStalker ? 0.027 : 0.03,
+    isBrood ? 0.009 : isStalker ? 0.0075 : 0.008,
+    0.02,
+    0,
+    9,
+    6
+  );
+  const legSpec = [
+    { x: 0.235, yaw: 0.3 },
+    { x: 0.055, yaw: 0.02 },
+    { x: -0.135, yaw: -0.34 },
+  ];
+  const legs: Array<{ hip: THREE.Group; tilt: THREE.Group; knee: THREE.Group; side: -1 | 1; baseYaw: number; phase: number }> = [];
+  // Stalker's hooked feet: one shared curved talon per leg, rooted at the tibia
+  // tip and pointing forward/up (in each knee's local frame) so it reads as a
+  // pronounced raptor hook. Hooks follow the knee through the gait.
+  const yAxis = new THREE.Vector3(0, 1, 0);
+  const hookGeo = isStalker ? createCurvedClawGeo(0.088, 0.019, 0.95, 7, 5) : null;
+  for (let i = 0; i < legSpec.length; i++) {
+    const spec = legSpec[i];
+    for (const side of [-1, 1] as const) {
+      const hip = new THREE.Group();
+      hip.position.set(spec.x, HIP_Y, side * 0.13);
+      hip.rotation.y = side * spec.yaw;
+      bodyGroup.add(hip);
+
+      const tilt = new THREE.Group();
+      tilt.rotation.x = -side * LEG_SPREAD;
+      hip.add(tilt);
+
+      const femur = new THREE.Mesh(femurGeo, legMat);
+      femur.castShadow = true;
+      tilt.add(femur);
+
+      const knee = new THREE.Group();
+      knee.position.set(0, -FEMUR_LEN, 0);
+      knee.rotation.x = side * LEG_BEND;
+      tilt.add(knee);
+
+      const tibia = new THREE.Mesh(tibiaGeo, legMat);
+      tibia.castShadow = true;
+      knee.add(tibia);
+
+      if (isStalker && hookMat && hookGeo) {
+        const hookDir = new THREE.Vector3(0.9, 0.45, side * 0.18).normalize();
+        const hook = new THREE.Mesh(hookGeo, hookMat);
+        hook.name = 'nymph_hook';
+        hook.position.set(0, -TIBIA_LEN, 0);
+        hook.quaternion.setFromUnitVectors(yAxis, hookDir);
+        hook.castShadow = true;
+        knee.add(hook);
+      }
+
+      legs.push({ hip, tilt, knee, side, baseYaw: spec.yaw, phase: ((i + (side === 1 ? 1 : 0)) % 2) * Math.PI });
+    }
+  }
+
+  // ---- stalker wing buds: two folded membranes per side on the back -----------
+  const wings: Array<{ mesh: THREE.Mesh; baseRotX: number; baseRotZ: number; phase: number }> = [];
+  if (isStalker && wingMat) {
+    const wingGeoA = createCarapaceScaleGeo(0.28, 0.12, 0.018, 0.06);
+    const wingGeoB = createCarapaceScaleGeo(0.22, 0.09, 0.015, 0.05);
+    for (const side of [-1, 1] as const) {
+      // Inner bud: longer, tucked close to the spine line; rolled outward so the
+      // outer edge lifts clear of the back, tip swept up and slightly back/out.
+      const budA = new THREE.Mesh(wingGeoA, wingMat);
+      budA.name = 'nymph_wing_bud';
+      budA.position.set(0.06, 0.472, side * 0.05);
+      const rxA = -side * 0.62;
+      const ryA = side * 0.16;
+      const rzA = -0.22;
+      budA.rotation.set(rxA, ryA, rzA);
+      budA.castShadow = true;
+      torsoGroup.add(budA);
+      wings.push({ mesh: budA, baseRotX: rxA, baseRotZ: rzA, phase: side > 0 ? 0 : 1.6 });
+
+      // Outer bud: shorter and steeper, flaring past the shoulder.
+      const budB = new THREE.Mesh(wingGeoB, wingMat);
+      budB.name = 'nymph_wing_bud';
+      budB.position.set(0.02, 0.452, side * 0.092);
+      const rxB = -side * 0.9;
+      const ryB = side * 0.26;
+      const rzB = -0.16;
+      budB.rotation.set(rxB, ryB, rzB);
+      budB.castShadow = true;
+      torsoGroup.add(budB);
+      wings.push({ mesh: budB, baseRotX: rxB, baseRotZ: rzB, phase: side > 0 ? 0.8 : 2.4 });
+    }
+  }
+
+  // Ground snap (on the inner group, not root): hooks or a wider tarsal ring change
+  // the true lowest vertex, so measure it rather than trusting the leg formula.
+  snapLowestVertexToGround(groundGroup);
+
+  let gripBlend = 0;
+
+  return {
+    root,
+    animate: ({ time, gaitPhase, speedRatio, isLatching, hitFlash = 0 }) => {
+      const target = isLatching ? 1 : 0;
+      gripBlend += (target - gripBlend) * 0.18;
+      const move = Math.max(0, Math.min(1, speedRatio));
+      const flash = Math.max(0, Math.min(1, hitFlash));
+
+      // Alternating tripod gait: one tripod sweeps back while planted, the other
+      // swings forward lifted, then they swap. `swing` drives the yaw sweep, so a
+      // leg lifts on the forward half of its own cycle.
+      for (let i = 0; i < legs.length; i++) {
+        const leg = legs[i];
+        const swing = Math.sin(gaitPhase + leg.phase);
+        const lift = Math.max(0, -swing) * move;
+        const walkSplay = LEG_SPREAD + lift * 0.3;
+        const walkBend = LEG_BEND - lift * 0.42;
+        const plantedSplay = LEG_SPREAD + 0.22;
+        const plantedBend = LEG_BEND + 0.3;
+        leg.tilt.rotation.x = -leg.side * (walkSplay + (plantedSplay - walkSplay) * gripBlend);
+        leg.knee.rotation.x = leg.side * (walkBend + (plantedBend - walkBend) * gripBlend);
+        leg.hip.rotation.y =
+          leg.side * (leg.baseYaw + (leg.baseYaw * 0.25) * gripBlend) + swing * 0.24 * move * (1 - gripBlend);
+      }
+
+      // Press the torso down and stop the gait trampoline while gripping. The bob
+      // only ever lifts, so planted tarsi never sink through the ground plane.
+      const breathe = Math.sin(time * 2.2) * 0.004 * (1 - move);
+      torsoGroup.position.y = -0.022 * gripBlend + breathe;
+      torsoGroup.rotation.z = -0.03 * gripBlend;
+      bodyGroup.position.y = Math.max(0, Math.sin(gaitPhase * 2)) * 0.006 * move * (1 - gripBlend);
+
+      for (let i = 0; i < mandibles.length; i++) {
+        mandibles[i].rotation.y = (i === 0 ? -1 : 1) * (0.3 + gripBlend * 0.22);
+      }
+
+      // ---- pyre: sacs swell, vents flicker, embers drift ----------------------
+      if (isPyre) {
+        for (let i = 0; i < sacs.length; i++) {
+          const sac = sacs[i];
+          const pulse = Math.sin(time * 2.3 + sac.phase);
+          sac.mesh.scale.set(
+            sac.base.x * (1 + 0.045 * pulse),
+            sac.base.y * (1 + 0.07 * pulse),
+            sac.base.z * (1 + 0.045 * pulse)
+          );
+        }
+        for (let i = 0; i < vents.length; i++) {
+          const vent = vents[i];
+          const flicker = Math.sin(time * 2.9 + vent.phase);
+          vent.mesh.scale.set(vent.base.x, vent.base.y * (1 + 0.35 * flicker), vent.base.z);
+        }
+        for (let i = 0; i < embers.length; i++) {
+          const ember = embers[i];
+          ember.mesh.position.y = ember.baseY + Math.sin(time * 2.4 + ember.phase) * 0.009;
+          ember.mesh.position.x = ember.baseX + Math.sin(time * 1.7 + ember.phase * 1.3) * 0.006;
+          ember.mesh.scale.setScalar(ember.baseScale * (1 + 0.16 * Math.sin(time * 3.6 + ember.phase)));
+        }
+      }
+
+      // ---- stalker: folded wing buds twitch with the gait ---------------------
+      if (isStalker) {
+        for (let i = 0; i < wings.length; i++) {
+          const wing = wings[i];
+          const flutter = Math.sin(time * 1.7 + wing.phase) * (0.02 + 0.035 * move);
+          wing.mesh.rotation.z = wing.baseRotZ - flutter;
+          wing.mesh.rotation.x = wing.baseRotX * (1 + 0.035 * Math.sin(time * 1.3 + wing.phase));
+        }
+      }
+
+      // ---- brood: egg-bulge breathes, eggs and underglow pulse ----------------
+      if (isBrood) {
+        if (broodBulge) {
+          const p = 1 + 0.016 * Math.sin(time * 1.6 + 0.5);
+          broodBulge.scale.set(bulgeRadii.x * p, bulgeRadii.y * p, bulgeRadii.z * p);
+        }
+        for (let i = 0; i < broodEggs.length; i++) {
+          const egg = broodEggs[i];
+          const p = 1 + 0.05 * Math.sin(time * 2.0 + egg.phase);
+          egg.mesh.scale.copy(egg.baseScale).multiplyScalar(p);
+        }
+      }
+
+      // Tint every body material with the hit flash and restore the rest emissive;
+      // the glowing parts then re-apply their own pulse on top of that.
+      applyFlash(flashTargets, flash);
+
+      if (isPyre && sacMat && ventMat && emberMat) {
+        sacMat.emissiveIntensity = 1.45 + 0.45 * Math.sin(time * 2.3) + flash * 0.5;
+        ventMat.emissiveIntensity = 1.8 + 0.5 * Math.sin(time * 2.8 + 0.7) + flash * 0.5;
+        emberMat.emissiveIntensity = 2.2 + 0.6 * Math.sin(time * 3.4 + 1.3) + flash * 0.6;
+      }
+      if (isBrood && bulgeMat && eggMat && underglowMat) {
+        bulgeMat.emissiveIntensity = 0.38 + 0.12 * Math.sin(time * 1.6 + 0.5) + flash * 0.35;
+        eggMat.emissiveIntensity = 0.95 + 0.3 * Math.sin(time * 2.0 + 0.9) + flash * 0.5;
+        underglowMat.emissiveIntensity = 1.15 + 0.35 * Math.sin(time * 1.9 + 0.4) + flash * 0.5;
+      }
+    },
+    dispose: () => {
+      disposeObject3D(root);
+    },
+  };
+}

@@ -12,7 +12,11 @@ import {
   recordFaunaKill,
 } from './bestiary';
 import {
+  AFFINITY_PATH_LABELS,
+  AffinityPath,
+  canActivateForm,
   CharacterAppearance,
+  commitLineage,
   computeBroodStats,
   computeMatriarchStats,
   createDefaultAppearance,
@@ -20,17 +24,59 @@ import {
   EvolutionState,
   EvolutionUpgradeId,
   getEvolvedFormName,
+  getUpgradeAffinityPath,
+  getUpgradeBlockReason,
+  grantAffinity,
   purchaseUpgrade,
   resolveEvolvedForm,
   sanitizeAppearance,
+  UpgradeBlockReason,
 } from './evolution';
 import {
+  advanceQuests,
+  allQuestsComplete,
+  chainQuests,
+  createQuestLog,
+  questChainViews,
+  questCompletion,
+  QUEST_CATEGORIES,
+  QUEST_TOTAL,
+  QuestLog,
+  QuestMetric,
+} from './quests';
+import {
+  COCOON_DAMAGE_REDUCTION,
+  COCOON_SECONDS,
+  EGG_HATCH_MIN_SECONDS,
+  EGG_HATCH_PROMPT_SECONDS,
+  EGG_HATCH_SECONDS,
+  FACEHUGGER_CHOICE_BIOMASS,
+  GESTATION_BONUS_BIOMASS,
+  GESTATION_SECONDS,
+  formsForStage,
+  getLifeStageDef,
+  isLaterStage,
+  LifeStage,
+  lineageFormFor,
+  stageCanUse,
+  stageChoosesOnEntry,
+  stageForBiomass,
+  stageProgress,
+  STAGE_FORMS,
+  StageFormId,
+  StageFormDef,
+  StageFormPassive,
+} from './lifecycle';
+import {
   buildAlly3D,
+  buildCocoon3D,
   buildEgg3D,
   buildEnemy3D,
   buildFirstPersonRig,
+  buildFacehugger3D,
   buildNest3D,
   buildNestPreview3D,
+  buildNymph3D,
   buildPickup3D,
   buildProp3D,
   buildTree3D,
@@ -41,6 +87,7 @@ import {
   Egg3DHandle,
   Enemy3DRig,
   FirstPersonRig,
+  LifeFormRig,
   Nest3DHandle,
   SharedTextures,
   Tree3DHandle,
@@ -151,6 +198,7 @@ import {
   GamePhase,
   Hatchling,
   HudSnapshot,
+  LifeChoiceView,
   NestPreview,
   NestWall,
   Particle,
@@ -175,6 +223,38 @@ const RIPPLE_POOL_SIZE = 20;
 const BEST_SCORE_STORAGE_KEY = 'xenogorgon_best_score_v1';
 const BESTIARY_STORAGE_KEY = 'xenogorgon_bestiary_v1';
 const APPEARANCE_STORAGE_KEY = 'xenogorgon_appearance_v1';
+const BIOMES_STORAGE_KEY = 'xenogorgon_biomes_v1';
+const ASCENSION_STORAGE_KEY = 'xenogorgon_ascensions_v1';
+
+/** All nine biome ids, used for the discovery strip's total. */
+const BIOME_TOTAL = 9;
+const BIOME_IDS: BiomeId[] = [
+  'canopy',
+  'fernglade',
+  'ruins',
+  'caldera',
+  'glacier',
+  'high_canopy',
+  'sky_ledges',
+  'cavern',
+  'thermal_abyss',
+];
+
+/** Props a larva can cling to: solid, climbable cover. */
+const LATCHABLE_PROP_KINDS: string[] = [
+  'tree',
+  'boulder',
+  'barricade',
+  'outpost',
+  'altar',
+  'stalagmite',
+  'crystal_cluster',
+  'cave_pillar',
+  'wind_spire',
+];
+
+/** What the larval sticky under-setae are currently holding on to. */
+type LatchTarget = { kind: 'enemy'; enemy: Enemy } | { kind: 'prop'; prop: WorldProp };
 
 const SPORE_COUNT = 180;
 const _vec3 = new THREE.Vector3();
@@ -383,6 +463,43 @@ export class GameEngine {
   private appearance: CharacterAppearance = createDefaultAppearance();
   private modalFrozen = false;
 
+  // Run goals, the goals' pay-out banner, and the biome collection that outlives a run.
+  private questLog: QuestLog = createQuestLog();
+  private questBanner: { seq: number; title: string; rewardBiomass: number } | null = null;
+  private questBannerSeq = 0;
+  private questBannerTimer = 0;
+  private biomesDiscovered: BiomeId[] = [];
+  private runBiomesDiscovered = new Set<BiomeId>();
+  private upgradesPurchased = 0;
+  private mobilityDistanceAccum = 0;
+  private biomeCheckTimer = 0;
+  private ascensions = 0;
+  private victoryTriggered = false;
+  private lastPlayerX = 0;
+  private lastPlayerY = 0;
+  private thermalAffinityTicks = 0;
+
+  // Lifecycle: a run starts as an egg and grows through the stages in lifecycle.ts.
+  private lifeStage: LifeStage = 'egg';
+  private biomassEarned = 0;
+  private eggHatchTimer = EGG_HATCH_SECONDS;
+  private eggAge = 0;
+  private eggMesh: Egg3DHandle | null = null;
+  private cocoonTimer = 0;
+  private larvalRig: LifeFormRig | null = null;
+
+  // Selection-based evolution: the form picked for the current stage, the choice the
+  // run is waiting on, and the forms taken so far (for the run summary).
+  private lifeForm: StageFormId | null = null;
+  private pendingChoice: { stage: LifeStage; options: StageFormId[] } | null = null;
+  private formChain: StageFormId[] = [];
+
+  // Larval clinging: a facehugger can hold cover, or clamp onto a host's face and pupate inside it.
+  private latchTarget: LatchTarget | null = null;
+  private latchDrainTimer = 0;
+  private latchPromptKind: 'enemy' | 'prop' | null = null;
+  private gestationTimer = 0;
+
   // Input state
   private keysHeld = new Set<string>();
   private justPressed = new Set<string>();
@@ -400,6 +517,8 @@ export class GameEngine {
     this.bestScore = this.loadBestScore();
     this.bestiary = this.loadBestiary();
     this.appearance = this.loadAppearance();
+    this.biomesDiscovered = this.loadBiomesDiscovered();
+    this.ascensions = this.loadAscensions();
 
     // Probe software WebGL renderer before creating main renderer
     const probeCanvas = document.createElement('canvas');
@@ -586,6 +705,41 @@ export class GameEngine {
 
     this.fpRig = buildFirstPersonRig(this.appearance, this.evolution, this.textures);
     this.fpHolder.add(this.fpRig.root);
+
+    // Larval bodies (grub, cocoon, nymph) are their own models; the adult rig stays hidden behind them.
+    if (this.larvalRig) {
+      this.scene.remove(this.larvalRig.root);
+      this.larvalRig.dispose();
+      this.larvalRig = null;
+    }
+    const stageForm = this.currentForm();
+    const body = stageForm?.body ?? getLifeStageDef(this.lifeStage).body;
+    const isEgg = this.lifeStage === 'egg' && this.phase !== 'title';
+    const isLarval = this.phase !== 'title' && (body === 'facehugger' || body === 'cocoon' || body === 'nymph' || stageForm !== null);
+    if (isLarval) {
+      this.larvalRig =
+        body === 'cocoon' || body === 'brood_sac' || body === 'iron_sac'
+          ? buildCocoon3D(this.textures, body === 'brood_sac' || body === 'iron_sac' ? body : 'base')
+          : body === 'nymph' ||
+              body === 'pyre_nymph' ||
+              body === 'stalker_nymph' ||
+              body === 'brood_nymph'
+            ? buildNymph3D(
+                this.textures,
+                body === 'pyre_nymph' || body === 'stalker_nymph' || body === 'brood_nymph' ? body : 'base'
+              )
+            : buildFacehugger3D(
+                this.textures,
+                body === 'clasper' || body === 'skitter' ? body : 'base'
+              );
+      this.scene.add(this.larvalRig.root);
+    }
+
+    const stageScale = this.displayStageScale();
+    this.thirdPersonRig.root.scale.setScalar(stageScale);
+    this.fpRig.root.scale.setScalar(stageScale);
+    this.thirdPersonRig.root.visible = !isEgg && !isLarval;
+    this.fpRig.root.visible = false;
   }
 
   public setMinimapCanvas(canvas: HTMLCanvasElement | null): void {
@@ -598,6 +752,7 @@ export class GameEngine {
   }
 
   public toggleViewMode(): ViewMode {
+    if (!stageCanUse(this.lifeStage, 'switchView')) return this.viewMode;
     this.viewMode = this.viewMode === 'first' ? 'third' : 'first';
     this.emitHud();
     return this.viewMode;
@@ -670,29 +825,839 @@ export class GameEngine {
 
   public grantBiomass(amount: number): void {
     if (!Number.isFinite(amount) || amount <= 0) return;
-    this.biomass += Math.floor(amount);
+    this.awardBiomass(amount);
     this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
     this.emitHud();
   }
 
+  /** Adds biomass and counts it as earned — earned biomass is what grows the lifecycle. */
+  private awardBiomass(amount: number): void {
+    const value = Math.floor(amount);
+    if (!Number.isFinite(value) || value <= 0) return;
+    this.biomass += value;
+    this.biomassEarned += value;
+    this.checkLifecycleGrowth();
+  }
+
+  private checkLifecycleGrowth(): void {
+    if (this.lifeStage === 'egg' || this.lifeStage === 'cocoon') return;
+    if (this.pendingChoice) return;
+    const apexReached = this.evolution.activeForm !== 'base';
+    // The facehugger first specialises (after a little hunting), then spins in.
+    if (this.lifeStage === 'facehugger') {
+      if (!this.lifeForm && this.biomassEarned >= FACEHUGGER_CHOICE_BIOMASS) {
+        this.openLifeChoice('facehugger');
+        return;
+      }
+      if (this.biomassEarned >= 20) this.enterLifeStage('cocoon');
+      return;
+    }
+    const target = stageForBiomass(this.biomassEarned, apexReached);
+    if (isLaterStage(target, this.lifeStage)) this.enterLifeStage(target);
+  }
+
+  /** Body size used for rendering; the title screen always shows the adult matriarch. */
+  private displayStageScale(): number {
+    if (this.phase === 'title') return 1;
+    return getLifeStageDef(this.lifeStage).radiusScale;
+  }
+
+  /** Health, body size and reach for the current stage, on top of the evolution bonuses. */
+  private applyStageStats(healToFull: boolean): void {
+    const p = this.player;
+    if (!p) return;
+    const matStats = computeMatriarchStats(this.evolution, this.appearance);
+    const def = getLifeStageDef(this.lifeStage);
+    const formHp = this.formStats().hp;
+    const prevMax = Math.max(1, p.maxHp);
+    const nextMax = Math.max(1, Math.round((def.hpBase + matStats.maxHpBonus) * formHp));
+    p.maxHp = nextMax;
+    p.radius = 21 * matStats.radiusMultiplier * def.radiusScale;
+    if (healToFull) {
+      p.hp = nextMax;
+      p.ghostHp = nextMax;
+    } else {
+      const ratio = nextMax / prevMax;
+      p.hp = clamp(p.hp * ratio, 1, nextMax);
+      p.ghostHp = clamp(Math.max(p.ghostHp, p.hp), 0, nextMax);
+    }
+  }
+
+  /** Growing into a new stage: a heal, a burst and a camera kick, like the apex payoff. */
+  private enterLifeStage(next: LifeStage): void {
+    if (next === this.lifeStage) return;
+    this.lifeStage = next;
+    // Forms belong to the stage that chose them; the accumulated passives live on in formChain.
+    this.lifeForm = null;
+    if (next !== 'egg') this.removeEggMesh();
+    if (next === 'cocoon') this.cocoonTimer = COCOON_SECONDS;
+    this.latchTarget = null;
+    this.latchPromptKind = null;
+    this.applyStageStats(true);
+    this.rebuildPlayer3DRigs();
+
+    const p = this.player;
+    if (!p) return;
+    p.invulnTimer = Math.max(p.invulnTimer, 1.4);
+    this.trauma = Math.min(1, this.trauma + 0.6);
+    this.audio.playHatch();
+    for (let i = 0; i < 26; i++) {
+      const a = (i / 26) * Math.PI * 2;
+      const spd = 70 + Math.random() * 150;
+      this.spawnParticle({
+        x: p.x,
+        y: p.y,
+        z: 16,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: 60 + Math.random() * 120,
+        size: 3 + Math.random() * 3,
+        color: i % 2 === 0 ? '#67e8f9' : '#fde047',
+        alpha: 1,
+        maxLife: 0.85,
+        gravity: 120,
+        kind: 'spark',
+      });
+    }
+    this.spawnFloatingText(p.x, p.y, `GREW · ${getLifeStageDef(next).name}`, '#67e8f9', 1.3, '🦴', 'alert');
+    this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
+    // A stage that asks for a form pauses here until one is picked.
+    if (stageChoosesOnEntry(next)) this.openLifeChoice(next);
+    this.emitHud();
+  }
+
+  private ensureEggMesh(): void {
+    if (this.eggMesh || this.lifeStage !== 'egg' || this.phase === 'title') return;
+    const handle = buildEgg3D('skirmisher', this.textures);
+    handle.root.scale.setScalar(2.2);
+    this.scene.add(handle.root);
+    this.eggMesh = handle;
+  }
+
+  private removeEggMesh(): void {
+    if (!this.eggMesh) return;
+    this.scene.remove(this.eggMesh.root);
+    this.eggMesh.dispose();
+    this.eggMesh = null;
+  }
+
+  /** The egg beat at the start of every run: hatch on its own, faster if the player helps. */
+  private updateEggStage(dt: number): void {
+    this.eggAge += dt;
+    const prompted =
+      this.justPressed.has('KeyE') || this.justPressed.has('Space') || this.mouseLeftBuffered > 0;
+    this.eggHatchTimer -= dt + (prompted ? EGG_HATCH_PROMPT_SECONDS : 0);
+    this.ensureEggMesh();
+    if (this.eggHatchTimer <= 0 && this.eggAge >= EGG_HATCH_MIN_SECONDS) {
+      this.hatchEgg();
+    }
+  }
+
+  private hatchEgg(): void {
+    this.eggHatchTimer = 0;
+    this.removeEggMesh();
+    this.audio.playRoar();
+    this.enterLifeStage('facehugger');
+    this.spawnFloatingText(this.player.x, this.player.y, 'HATCHED', '#fde047', 1.6, '🥚', 'alert');
+    this.emitHud();
+  }
+
+  /** Test hook, only reachable from URL parameters: jump straight to a life stage. */
+  public debugSetStage(stage: LifeStage): void {
+    if (stage === 'egg') return;
+    const threshold =
+      stage === 'facehugger' ? 0 : stage === 'nymph' ? 20 : stage === 'juvenile' ? 60 : 130;
+    this.biomassEarned = Math.max(this.biomassEarned, threshold);
+    this.removeEggMesh();
+    this.enterLifeStage(stage);
+    this.pendingChoice = null;
+    if (stage === 'facehugger') this.lifeForm = null;
+  }
+
+  /** Test hook (URL parameter): pick a form without going through the choice screen. */
+  public debugChooseForm(id: string): void {
+    const form = STAGE_FORMS[id as StageFormId];
+    if (!form) return;
+    this.pendingChoice = { stage: form.stage, options: formsForStage(form.stage).map((f) => f.id) };
+    this.chooseLifeForm(id);
+  }
+
+  /** Test hook (URL parameter): open the evolution choice for a stage straight away. */
+  public debugOpenChoice(stage: string): void {
+    if (stage === 'facehugger' || stage === 'cocoon' || stage === 'nymph') {
+      this.openLifeChoice(stage as LifeStage);
+    }
+  }
+
+  // ---- Selection-based evolution --------------------------------------------------------
+
+  /** The form chosen for the current body, if any. */
+  private currentForm(): StageFormDef | null {
+    return this.lifeForm ? STAGE_FORMS[this.lifeForm] : null;
+  }
+
+  /** Stat multipliers accumulated from every form taken this run. */
+  private formStats(): { hp: number; speed: number; slash: number; range: number } {
+    let hp = 1;
+    let speed = 1;
+    let slash = 1;
+    let range = 1;
+    for (const id of this.formChain) {
+      const mods = STAGE_FORMS[id].statMods;
+      hp *= mods.hpScale ?? 1;
+      speed *= mods.speedScale ?? 1;
+      slash *= mods.slashScale ?? 1;
+      range *= mods.rangeScale ?? 1;
+    }
+    return { hp, speed, slash, range };
+  }
+
+  /** Accumulated passive numbers across the forms taken this run. */
+  private formPassive(key: keyof StageFormPassive, mode: 'mul' | 'max' | 'sum' = 'mul'): number {
+    let acc = mode === 'mul' ? 1 : 0;
+    for (const id of this.formChain) {
+      const value = STAGE_FORMS[id].passive[key];
+      if (typeof value !== 'number') continue;
+      if (mode === 'mul') acc *= value;
+      else if (mode === 'max') acc = Math.max(acc, value);
+      else acc += value;
+    }
+    return acc;
+  }
+
+  private formPassiveFlag(key: keyof StageFormPassive): boolean {
+    return this.formChain.some((id) => Boolean(STAGE_FORMS[id].passive[key]));
+  }
+
+  private gestationSeconds(): number {
+    return GESTATION_SECONDS * this.formPassive('gestationScale', 'mul');
+  }
+
+  private latchReach(): number {
+    return 78 * this.formPassive('latchRangeScale', 'mul');
+  }
+
+  private drainInterval(): number {
+    return 0.5 * this.formPassive('drainIntervalScale', 'mul');
+  }
+
+  /** Opens the evolution choice for a stage; the run pauses until a form is picked. */
+  private openLifeChoice(stage: LifeStage): void {
+    if (this.pendingChoice) return;
+    const options = formsForStage(stage).map((form) => form.id);
+    if (options.length === 0) return;
+    this.pendingChoice = { stage, options };
+    this.clearInputState();
+    this.exitPointerLock();
+    this.audio.playHatch();
+    this.emitHud();
+  }
+
+  /** Public entry point for the evolution choice screen. */
+  public chooseLifeForm(id: string): boolean {
+    const pending = this.pendingChoice;
+    if (!pending) return false;
+    const form = STAGE_FORMS[id as StageFormId];
+    if (!form || form.stage !== pending.stage) return false;
+
+    this.pendingChoice = null;
+    this.lifeForm = form.id;
+    this.formChain = [...this.formChain, form.id];
+    if (form.lineage) {
+      this.evolution = commitLineage(this.evolution, form.lineage);
+      this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
+    }
+    this.applyStageStats(true);
+    this.rebuildPlayer3DRigs();
+    if (pending.stage === 'cocoon') this.cocoonTimer = COCOON_SECONDS;
+    this.audio.playHatch();
+    this.audio.playRoar();
+    this.trauma = Math.min(1, this.trauma + 0.5);
+    this.spawnFloatingText(
+      this.player.x,
+      this.player.y,
+      `EVOLVED · ${form.name}`,
+      '#fde047',
+      1.4,
+      '⚡',
+      'alert'
+    );
+    if (this.phase === 'playing') this.requestPointerLock();
+    this.emitHud();
+    return true;
+  }
+
+  /** Human-readable effect lines for a form card. */
+  private formStatLines(form: StageFormDef): string[] {
+    const lines: string[] = [];
+    const pct = (value: number | undefined, label: string) => {
+      if (typeof value !== 'number' || value === 1) return;
+      const delta = Math.round((value - 1) * 100);
+      lines.push(`${delta > 0 ? '+' : ''}${delta}% ${label}`);
+    };
+    pct(form.statMods.speedScale, 'speed');
+    pct(form.statMods.hpScale, 'vitality');
+    pct(form.statMods.slashScale, 'bite');
+    pct(form.statMods.rangeScale, 'reach');
+    const passive = form.passive;
+    if (typeof passive.gestationScale === 'number' && passive.gestationScale < 1) {
+      lines.push(`${Math.round((1 - passive.gestationScale) * 100)}% faster pupation`);
+    }
+    if (typeof passive.latchHoldScale === 'number' && passive.latchHoldScale > 1) {
+      lines.push(`${Math.round((passive.latchHoldScale - 1) * 100)}% longer hold`);
+    }
+    if (typeof passive.latchRangeScale === 'number') pct(passive.latchRangeScale, 'latch reach');
+    if (typeof passive.drainIntervalScale === 'number' && passive.drainIntervalScale < 1) {
+      lines.push(`${Math.round((1 - passive.drainIntervalScale) * 100)}% faster drain`);
+    }
+    if (passive.stealthCling) lines.push('Cling unseen to cover');
+    if (passive.broodCapBonus) lines.push(`+${passive.broodCapBonus} swarm cap`);
+    if (passive.clutchEggs && passive.clutchEggs > 1) lines.push(`${passive.clutchEggs} eggs per clutch`);
+    if (passive.cocoonDamageReduction) {
+      lines.push(`${Math.round(passive.cocoonDamageReduction * 100)}% cocoon armour`);
+    }
+    if (passive.burstShockwave) lines.push(`Burst shockwave ${passive.burstShockwave} dmg`);
+    if (typeof passive.acidCooldownScale === 'number' && passive.acidCooldownScale < 1) {
+      lines.push(`${Math.round((1 - passive.acidCooldownScale) * 100)}% acid cooldown`);
+    }
+    if (typeof passive.acidDamageScale === 'number' && passive.acidDamageScale !== 1) {
+      lines.push(`+${Math.round((passive.acidDamageScale - 1) * 100)}% acid damage`);
+    }
+    if (form.lineage) lines.push(`Commits the ${AFFINITY_PATH_LABELS[form.lineage]} lineage`);
+    return lines.slice(0, 5);
+  }
+
+  private buildLifeChoiceView(): LifeChoiceView | null {
+    const pending = this.pendingChoice;
+    if (!pending) return null;
+    const affinity = this.evolution.affinity;
+    const paths: AffinityPath[] = ['thermal', 'mobility', 'brood'];
+    const best = paths.reduce((a, b) => (affinity[b] > affinity[a] ? b : a), paths[0]);
+    const options = pending.options.map((id) => {
+      const form = STAGE_FORMS[id];
+      return {
+        id,
+        name: form.name,
+        blurb: form.blurb,
+        stats: this.formStatLines(form),
+        recommended: form.recommends === best,
+      };
+    });
+    const title =
+      pending.stage === 'facehugger'
+        ? 'Hatch into what?'
+        : pending.stage === 'cocoon'
+          ? 'Pupate into what?'
+          : 'Commit to a lineage';
+    const subtitle =
+      pending.stage === 'nymph'
+        ? `Your play leans ${AFFINITY_PATH_LABELS[best]}. This locks the other two lineages for the rest of the run.`
+        : pending.stage === 'facehugger'
+          ? 'Your first hunt is behind you — the larva is ready to specialise.'
+          : 'The shell is spinning. Choose what grows inside.';
+    return { stage: pending.stage, title, subtitle, options };
+  }
+
+  // ---- Larval clinging (the sticky under-setae) -------------------------------------------
+
+  /** Nearest thing the under-setae could grab: a living host first, then solid cover. */
+  private findLatchTarget(): LatchTarget | null {
+    if (!stageCanUse(this.lifeStage, 'latch')) return null;
+    const p = this.player;
+    let best: LatchTarget | null = null;
+    let bestGap = this.latchReach();
+    for (const en of this.enemies) {
+      if (en.aiState === 'ko' || (en.layer ?? 'surface') !== this.currentLayer) continue;
+      const gap = Math.hypot(en.x - p.x, en.y - p.y) - en.radius;
+      if (gap < bestGap) {
+        bestGap = gap;
+        best = { kind: 'enemy', enemy: en };
+      }
+    }
+    for (const chunk of this.getActiveLayerChunks()) {
+      for (const prop of chunk.props) {
+        if (!LATCHABLE_PROP_KINDS.includes(prop.kind)) continue;
+        const gap = Math.hypot(prop.x - p.x, prop.y - p.y) - prop.radius;
+        if (gap < bestGap) {
+          bestGap = gap;
+          best = { kind: 'prop', prop };
+        }
+      }
+    }
+    return best;
+  }
+
+  private isPropStillActive(prop: WorldProp): boolean {
+    for (const chunk of this.getActiveLayerChunks()) {
+      if (chunk.props.includes(prop)) return true;
+    }
+    return false;
+  }
+
+  private updateLatchPrompt(): void {
+    const target = this.latchTarget ? null : this.findLatchTarget();
+    const kind = target ? target.kind : null;
+    if (kind !== this.latchPromptKind) {
+      this.latchPromptKind = kind;
+      this.emitHud();
+    }
+  }
+
+  public toggleLatch(): void {
+    if (!stageCanUse(this.lifeStage, 'latch')) return;
+    if (this.latchTarget) {
+      this.releaseLatch();
+      return;
+    }
+    const target = this.findLatchTarget();
+    const p = this.player;
+    if (!target) {
+      this.spawnFloatingText(p.x, p.y, 'Nothing to latch onto', '#a78bfa', 0.9);
+      return;
+    }
+    this.latchTarget = target;
+    this.latchDrainTimer = 0;
+    this.gestationTimer = 0;
+    this.audio.playNestClaim();
+    this.spawnFloatingText(
+      p.x,
+      p.y,
+      target.kind === 'enemy' ? 'FACE-HUGGED · pupating' : 'LATCHED · clinging',
+      '#a3e635',
+      1.05,
+      '🪱'
+    );
+    this.emitHud();
+  }
+
+  private releaseLatch(): void {
+    if (!this.latchTarget) return;
+    this.latchTarget = null;
+    this.latchDrainTimer = 0;
+    this.gestationTimer = 0;
+    this.audio.playSplinter();
+    this.emitHud();
+  }
+
+  /** Returns true while the larva is holding on, so normal movement is skipped. */
+  private updateLatch(dt: number): boolean {
+    const target = this.latchTarget;
+    if (!target) return false;
+    const p = this.player;
+    const moving =
+      this.keysHeld.has('KeyW') ||
+      this.keysHeld.has('KeyA') ||
+      this.keysHeld.has('KeyS') ||
+      this.keysHeld.has('KeyD') ||
+      this.keysHeld.has('ArrowUp') ||
+      this.keysHeld.has('ArrowDown') ||
+      this.keysHeld.has('ArrowLeft') ||
+      this.keysHeld.has('ArrowRight');
+    if (moving) {
+      this.releaseLatch();
+      return false;
+    }
+
+    if (target.kind === 'enemy') {
+      const en = target.enemy;
+      if (!this.enemies.includes(en)) {
+        this.releaseLatch();
+        return false;
+      }
+      // A host that dies in the grip is still a host: pupate in the corpse.
+      if (en.aiState === 'ko') {
+        this.burstFromHost(en);
+        return false;
+      }
+
+      // Ride the FACE: clamp to the front of the host's head, facing back into it.
+      p.x = en.x + Math.cos(en.angle) * en.radius * 0.9;
+      p.y = en.y + Math.sin(en.angle) * en.radius * 0.9;
+      p.elev = 16; // lifted onto the head, not sitting at its feet
+      p.velZ = 0;
+      p.vx = 0;
+      p.vy = 0;
+      p.bodyAngle = en.angle + Math.PI;
+      p.angle = p.bodyAngle;
+      p.gaitPhase += dt * 6;
+
+      // A hugged host is held: it cannot act while the facehugger is on it.
+      en.stunTimer = Math.max(en.stunTimer, 0.4);
+      en.hasToken = false;
+      en.vx = 0;
+      en.vy = 0;
+
+      // Gestation: hold the host long enough and it pupates inside it.
+      this.gestationTimer += dt;
+      if (this.gestationTimer >= this.gestationSeconds()) {
+        this.burstFromHost(en);
+        return false;
+      }
+
+      this.latchDrainTimer -= dt;
+      if (this.latchDrainTimer <= 0) {
+        this.latchDrainTimer = this.drainInterval();
+        this.damageEnemy(en, 4, p.bodyAngle, 0, true, 'latch');
+        p.hunger = clamp(p.hunger + 2, 0, p.maxHunger);
+        this.emitHud();
+      }
+      return true;
+    }
+
+    const prop = target.prop;
+    if (!this.isPropStillActive(prop)) {
+      this.releaseLatch();
+      return false;
+    }
+    const a = Math.atan2(p.y - prop.y, p.x - prop.x);
+    p.x = prop.x + Math.cos(a) * (prop.radius + 7);
+    p.y = prop.y + Math.sin(a) * (prop.radius + 7);
+    p.vx = 0;
+    p.vy = 0;
+    p.hunger = clamp(p.hunger + 6 * dt, 0, p.maxHunger);
+    p.thermal = clamp(p.thermal + 9 * dt, 0, p.maxThermal);
+    return true;
+  }
+
+  /** The host gives birth to the pupa: it dies, the run bursts out of it as a cocoon. */
+  private burstFromHost(host: Enemy): void {
+    const hx = host.x;
+    const hy = host.y;
+    this.releaseLatch();
+    this.latchTarget = null;
+    this.damageEnemy(host, Math.max(host.hp, 1) + 999, this.player.bodyAngle, 0, false, 'latch');
+    this.awardBiomass(GESTATION_BONUS_BIOMASS);
+    this.audio.playEggLay();
+    this.trauma = Math.min(1, this.trauma + 0.7);
+    for (let i = 0; i < 34; i++) {
+      const a = (i / 34) * Math.PI * 2;
+      const spd = 90 + Math.random() * 190;
+      this.spawnParticle({
+        x: hx,
+        y: hy,
+        z: 18,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: 50 + Math.random() * 140,
+        size: 3 + Math.random() * 4,
+        color: i % 3 === 0 ? '#f87171' : i % 3 === 1 ? '#fde047' : '#a3e635',
+        alpha: 1,
+        maxLife: 1.0,
+        gravity: 130,
+        kind: 'spark',
+      });
+    }
+    this.spawnFloatingText(hx, hy, 'HOST BURST · PUPATING', '#f87171', 1.5, '🩸', 'alert');
+    // An iron chrysalis bursts outward: anything close by takes the shockwave.
+    const shock = this.formPassive('burstShockwave', 'max');
+    if (shock > 0) {
+      for (const en of this.enemies) {
+        if (en.aiState === 'ko' || (en.layer ?? 'surface') !== this.currentLayer) continue;
+        if (Math.hypot(en.x - hx, en.y - hy) <= 240 + en.radius) {
+          this.damageEnemy(en, shock, Math.atan2(en.y - hy, en.x - hx), 240, false, 'claw');
+        }
+      }
+    }
+    this.enterLifeStage('cocoon');
+    this.player.x = hx;
+    this.player.y = hy;
+    this.player.elev = 0;
+    this.player.velZ = 0;
+    this.player.altZ2D = this.getGroundHeight2D(hx, hy);
+    this.emitHud();
+  }
+
+  /** The cocoon is a clutch: it can lay a brood egg on the spot before it bursts. */
+  private layBroodFromCocoon(): void {
+    const p = this.player;
+    const cost = EGG_HUNGER_COST;
+    if (p.hunger < cost + 4) {
+      this.spawnFloatingText(p.x, p.y, 'Need Hunger', '#fbbf24', 0.9);
+      return;
+    }
+    const broodStats = computeBroodStats(this.evolution);
+    if (this.eggs.length + this.hatchlings.length >= this.broodCap()) {
+      this.spawnFloatingText(p.x, p.y, 'Swarm at capacity', '#a78bfa', 0.9);
+      return;
+    }
+    p.hunger = clamp(p.hunger - cost, 0, p.maxHunger);
+    // A brood sac lays a double clutch.
+    const clutch = Math.max(1, Math.round(this.formPassive('clutchEggs', 'max')));
+    for (let e = 0; e < clutch; e++) {
+      const a = Math.random() * Math.PI * 2;
+      this.eggs.push({
+        id: this.nextEntityId++,
+        x: p.x + Math.cos(a) * 30,
+        y: p.y + Math.sin(a) * 30,
+        radius: 13,
+        age: 0,
+        hatchTime: broodStats.eggHatchTime,
+        pulsePhase: Math.random() * Math.PI * 2,
+        variant: this.evolution.broodVariant > 0 ? 'spitter' : 'skirmisher',
+        layer: this.currentLayer,
+        altZ2D: p.altZ2D,
+        fromBirthingSac: false,
+      });
+    }
+    this.audio.playEggLay();
+    this.spawnFloatingText(
+      p.x,
+      p.y,
+      clutch > 1 ? `CLUTCH LAID ×${clutch}` : 'CLUTCH LAID',
+      '#a3e635',
+      1.05,
+      '🥚'
+    );
+    this.emitHud();
+  }
+
+  /** Real swarm ceiling — the Swarm Clutch upgrade, the brood branch and the forms raise it. */
+  private broodCap(): number {
+    return computeBroodStats(this.evolution).maxBrood + this.formPassive('broodCapBonus', 'sum');
+  }
+
+  private isEliteKind(kind: EnemyKind): boolean {
+    return (
+      kind === 'brute' ||
+      kind === 'hunter' ||
+      kind === 'crystal_beetle' ||
+      kind === 'crag_raptor' ||
+      kind === 'boss'
+    );
+  }
+
+  /**
+   * Feed one event into the quest log. A completed quest pays biomass — the same
+   * currency the upgrades cost — and finishing all twelve ends the run in victory.
+   */
+  private advanceQuest(metric: QuestMetric, amount = 1): void {
+    const res = advanceQuests(this.questLog, metric, amount);
+    if (res.log !== this.questLog) this.questLog = res.log;
+    if (res.completed.length === 0) return;
+
+    for (const def of res.completed) {
+      this.questBannerSeq += 1;
+      this.questBanner = { seq: this.questBannerSeq, title: def.title, rewardBiomass: def.rewardBiomass };
+      this.questBannerTimer = 5;
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y,
+        `QUEST COMPLETE · ${def.title} · +${def.rewardBiomass} Bio`,
+        '#fde047',
+        1.2,
+        '★',
+        'alert'
+      );
+    }
+    if (res.rewardBiomass > 0) this.grantBiomass(res.rewardBiomass);
+    this.emitHud();
+    if (allQuestsComplete(this.questLog)) this.triggerVictory();
+  }
+
+  /** Affinity is earned by acting like that lineage; it gates what biomass can buy. */
+  private grantAffinityPath(path: AffinityPath, amount: number): void {
+    const next = grantAffinity(this.evolution, path, amount);
+    if (next === this.evolution) return;
+    this.evolution = next;
+    this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
+    this.emitHud();
+  }
+
+  /** Records the biome the player is standing in, including the cavern and sky layers. */
+  private trackBiomeDiscovery(): void {
+    let biome: BiomeId;
+    if (this.currentLayer === 'cavern') {
+      biome = getCavernBiomeAt(this.player.x, this.player.y, this.seed, this.caveEntrances);
+    } else {
+      const skyZone = this.player.skyZone ?? 'surface';
+      biome =
+        skyZone === 'high_canopy'
+          ? 'high_canopy'
+          : skyZone === 'sky_ledges'
+            ? 'sky_ledges'
+            : getBiomeAt(this.player.x, this.player.y, this.seed);
+    }
+    const firstThisRun = !this.runBiomesDiscovered.has(biome);
+    const firstEver = !this.biomesDiscovered.includes(biome);
+    if (!firstThisRun && !firstEver) return;
+
+    if (firstThisRun) {
+      this.runBiomesDiscovered.add(biome);
+      this.advanceQuest('biomesDiscovered', 1);
+    }
+    if (firstEver) {
+      this.biomesDiscovered = [...this.biomesDiscovered, biome];
+      this.saveBiomesDiscovered(this.biomesDiscovered);
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y,
+        `NEW BIOME · ${getBiomeDisplayName(biome)}`,
+        '#67e8f9',
+        1.2,
+        '🌿',
+        'alert'
+      );
+    }
+    this.emitHud();
+  }
+  private buildRunSummary(outcome: RunSummary['outcome']): RunSummary {
+    const biomeId = this.getPlayerBiomeId();
+    const completion = questCompletion(this.questLog);
+    return {
+      score: Math.round(this.score),
+      bestScore: Math.round(this.bestScore),
+      day: calculateDayNumber(this.elapsedSec),
+      kills: this.kills,
+      elapsedSec: Math.round(this.elapsedSec),
+      biomeName: getBiomeDisplayName(biomeId),
+      hatchlingsHatched: this.hatchlingsHatched,
+      causeOfDeath: outcome === 'ascension' ? 'Ascended' : this.lastDamageSource,
+      outcome,
+      questsCompleted: completion.completed,
+      biomesDiscovered: this.biomesDiscovered.length,
+      lifeStage: this.lifeStage,
+      formChain: this.formChain.map((id) => STAGE_FORMS[id].name),
+    };
+  }
+
+  private triggerVictory(): void {
+    if (this.victoryTriggered || this.phase !== 'playing') return;
+    this.victoryTriggered = true;
+    this.ascensions += 1;
+    this.saveAscensions(this.ascensions);
+    this.trauma = 1;
+    this.audio.playRoar();
+    this.audio.playHatch();
+    for (let i = 0; i < 40; i++) {
+      const a = (i / 40) * Math.PI * 2;
+      const spd = 120 + Math.random() * 180;
+      this.spawnParticle({
+        x: this.player.x,
+        y: this.player.y,
+        z: 24,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: 90 + Math.random() * 130,
+        size: 4 + Math.random() * 4,
+        color: i % 2 === 0 ? '#fde047' : '#67e8f9',
+        alpha: 1,
+        maxLife: 1.1,
+        gravity: 90,
+        kind: 'spark',
+      });
+    }
+    this.setPhase('victory', this.buildRunSummary('ascension'));
+  }
+
+  /** Victory is a milestone, not a dead end: the player can walk back into the run. */
+  public resumeAfterVictory(): void {
+    if (this.phase !== 'victory') return;
+    this.clearInputState();
+    this.setPhase('playing');
+    this.requestPointerLock();
+  }
+
+  public getAscensions(): number {
+    return this.ascensions;
+  }
+
+  /**
+   * Test hook, only reachable from URL parameters on the game screen:
+   * hands the run a pile of lineage affinity so the gated upgrades can be tried out.
+   */
+  public debugGrantAffinity(amount: number): void {
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    for (const path of ['thermal', 'mobility', 'brood'] as AffinityPath[]) {
+      this.grantAffinityPath(path, Math.floor(amount));
+    }
+  }
+
+  /**
+   * Test hook, only reachable from URL parameters: marks the first N trials done so
+   * the panel, the rewards and the ascension ending can be seen without a long run.
+   */
+  public debugCompleteTrials(count: number): void {
+    if (!Number.isFinite(count) || count <= 0) return;
+    const target = Math.min(QUEST_TOTAL, Math.floor(count));
+    const next: QuestLog = { ...this.questLog };
+    let done = 0;
+    for (const category of QUEST_CATEGORIES) {
+      for (const def of chainQuests(category)) {
+        if (done >= target) break;
+        next[def.id] = { id: def.id, progress: def.target, completed: true };
+        done += 1;
+      }
+    }
+    this.questLog = next;
+    this.emitHud();
+    if (allQuestsComplete(this.questLog)) this.triggerVictory();
+  }
+
+  private notifyUpgradeBlocked(reason: UpgradeBlockReason | null): void {
+    if (!reason) return;
+    const p = this.player;
+    if (reason === 'affinity') {
+      this.spawnFloatingText(p.x, p.y, 'Needs more lineage affinity', '#a78bfa', 1.0);
+    } else if (reason === 'lineage') {
+      this.spawnFloatingText(p.x, p.y, 'Lineage closed — one apex per run', '#f87171', 1.05);
+    } else if (reason === 'biomass') {
+      this.spawnFloatingText(p.x, p.y, 'Not enough biomass', '#fbbf24', 0.95);
+    }
+  }
+
+  /** The evolve payoff: a full heal, a burst, a beat of invulnerability and a camera kick. */
+  private playMetamorphosisPayoff(form: EvolvedForm): void {
+    const p = this.player;
+    p.hp = p.maxHp;
+    p.ghostHp = p.maxHp;
+    p.invulnTimer = Math.max(p.invulnTimer, 1.8);
+    this.trauma = Math.min(1, this.trauma + 0.9);
+    this.audio.playHatch();
+    this.audio.playRoar();
+    this.emitAcousticRipple(p.x, p.y, 620, 100, '#fde047', true, p.angle, p.altZ2D);
+    for (let i = 0; i < 34; i++) {
+      const a = (i / 34) * Math.PI * 2;
+      const spd = 90 + Math.random() * 210;
+      this.spawnParticle({
+        x: p.x,
+        y: p.y,
+        z: 20,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        vz: 70 + Math.random() * 150,
+        size: 3 + Math.random() * 4,
+        color: i % 3 === 0 ? '#fde047' : i % 3 === 1 ? '#67e8f9' : '#f472b6',
+        alpha: 1,
+        maxLife: 0.9,
+        gravity: 110,
+        kind: 'spark',
+      });
+    }
+    this.spawnFloatingText(p.x, p.y, `METAMORPHOSIS · ${getEvolvedFormName(form)}`, '#fde047', 1.5, '⚡', 'alert');
+  }
+
   public purchaseEvolutionUpgrade(id: EvolutionUpgradeId): boolean {
     const res = purchaseUpgrade(this.evolution, this.biomass, id);
-    if (!res.purchased) return false;
+    if (!res.purchased) {
+      this.notifyUpgradeBlocked(res.blockedReason);
+      return false;
+    }
 
     const prevForm = resolveEvolvedForm(this.evolution);
-    const prevMaxHpBonus = computeMatriarchStats(this.evolution, this.appearance).maxHpBonus;
     this.evolution = res.nextState;
     this.biomass = res.nextBiomass;
+    this.upgradesPurchased += 1;
 
     const matStats = computeMatriarchStats(this.evolution, this.appearance);
-    if (matStats.maxHpBonus > prevMaxHpBonus) {
-      const nextMaxHp = 100 + matStats.maxHpBonus;
-      const gained = Math.max(0, nextMaxHp - this.player.maxHp);
+    const stageDef = getLifeStageDef(this.lifeStage);
+    const nextMaxHp = Math.max(1, stageDef.hpBase + matStats.maxHpBonus);
+    if (nextMaxHp > this.player.maxHp) {
+      const gained = nextMaxHp - this.player.maxHp;
       this.player.maxHp = nextMaxHp;
       this.player.hp = clamp(this.player.hp + gained, 0, this.player.maxHp);
       this.player.ghostHp = Math.max(this.player.ghostHp, this.player.hp);
     }
-    this.player.radius = 21 * matStats.radiusMultiplier;
+    this.player.radius = 21 * matStats.radiusMultiplier * stageDef.radiusScale;
 
     if (id === 'broodDps' || id === 'broodBranch') {
       const broodStats = computeBroodStats(this.evolution);
@@ -708,28 +1673,28 @@ export class GameEngine {
     this.audio.unlock();
     this.audio.playHatch();
     const newForm = resolveEvolvedForm(this.evolution);
-    if (newForm !== prevForm && newForm !== 'base') {
+    if (res.newlyUnlockedForm) {
+      this.playMetamorphosisPayoff(res.newlyUnlockedForm);
+      this.advanceQuest('apexReached', 1);
+    } else if (newForm !== prevForm && newForm !== 'base') {
       this.spawnFloatingText(this.player.x, this.player.y, `APEX: ${getEvolvedFormName(newForm)}!`, '#fde047', 1.3, '⚡');
     } else {
       this.spawnFloatingText(this.player.x, this.player.y, 'Evolved!', '#67e8f9', 1.15);
     }
+    this.advanceQuest('upgradesPurchased', 1);
+    this.checkLifecycleGrowth();
     this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
     this.emitHud();
     return true;
   }
 
   public setActiveEvolvedForm(form: EvolvedForm): void {
-    if (
-      (form === 'pyre_maw' && this.evolution.thermalBranch < 3) ||
-      (form === 'stalker_arachnid' && this.evolution.mobilityBranch < 3) ||
-      (form === 'brood_matriarch' && this.evolution.broodBranch < 3)
-    ) {
-      return;
-    }
+    if (!canActivateForm(this.evolution, form)) return;
     this.evolution = { ...this.evolution, activeForm: form };
     const matStats = computeMatriarchStats(this.evolution, this.appearance);
-    this.player.radius = 21 * matStats.radiusMultiplier;
+    this.player.radius = 21 * matStats.radiusMultiplier * getLifeStageDef(this.lifeStage).radiusScale;
     this.rebuildPlayer3DRigs();
+    this.checkLifecycleGrowth();
     this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
     this.emitHud();
   }
@@ -747,6 +1712,10 @@ export class GameEngine {
 
   public toggleNestBuildMode(): void {
     if (this.phase !== 'playing') return;
+    if (!stageCanUse(this.lifeStage, 'buildNest')) {
+      this.spawnFloatingText(this.player.x, this.player.y, 'Nest building needs a Matriarch', '#a78bfa', 0.95);
+      return;
+    }
     this.nestBuildMode = !this.nestBuildMode;
     if (this.nestBuildMode) {
       this.player.isBreathing = false;
@@ -1026,6 +1995,44 @@ export class GameEngine {
     }
   }
 
+  private loadBiomesDiscovered(): BiomeId[] {
+    try {
+      const raw = localStorage.getItem(BIOMES_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((id): id is BiomeId => BIOME_IDS.includes(id as BiomeId));
+    } catch {
+      return [];
+    }
+  }
+
+  private saveBiomesDiscovered(list: BiomeId[]): void {
+    try {
+      localStorage.setItem(BIOMES_STORAGE_KEY, JSON.stringify(list));
+    } catch {
+      // ignore
+    }
+  }
+
+  private loadAscensions(): number {
+    try {
+      const raw = localStorage.getItem(ASCENSION_STORAGE_KEY);
+      const parsed = raw ? Number(raw) : 0;
+      return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  private saveAscensions(val: number): void {
+    try {
+      localStorage.setItem(ASCENSION_STORAGE_KEY, String(Math.floor(val)));
+    } catch {
+      // ignore
+    }
+  }
+
   private initPools(): void {
     this.particles = Array.from({ length: PARTICLE_POOL_SIZE }, () => ({
       active: false,
@@ -1198,6 +2205,17 @@ export class GameEngine {
     this.biomass = 0;
     this.wood = 0;
     this.evolution = createInitialEvolutionState();
+    this.questLog = createQuestLog();
+    this.questBanner = null;
+    this.questBannerTimer = 0;
+    this.runBiomesDiscovered = new Set<BiomeId>();
+    this.upgradesPurchased = 0;
+    this.mobilityDistanceAccum = 0;
+    this.biomeCheckTimer = 0;
+    this.victoryTriggered = false;
+    this.lastPlayerX = 0;
+    this.lastPlayerY = 0;
+    this.thermalAffinityTicks = 0;
     this.kills = 0;
     this.hatchlingsHatched = 0;
     this.lastDamageSource = 'Jungle Predators';
@@ -1336,6 +2354,18 @@ export class GameEngine {
     this.ensureChunksAround(0, 0);
     this.spawnEnemyAtRing(480, 'stalker');
     this.spawnEnemyAtRing(560, 'stalker');
+
+    // Every run starts as an egg in the clearing.
+    this.lifeStage = 'egg';
+    this.lifeForm = null;
+    this.pendingChoice = null;
+    this.formChain = [];
+    this.biomassEarned = 0;
+    this.eggHatchTimer = EGG_HATCH_SECONDS;
+    this.eggAge = 0;
+    this.removeEggMesh();
+    this.applyStageStats(true);
+    this.rebuildPlayer3DRigs();
 
     this.setPhase(targetPhase);
     this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
@@ -2028,6 +3058,7 @@ export class GameEngine {
 
     const toLayer: WorldLayer = this.currentLayer === 'surface' ? 'cavern' : 'surface';
     this.tunnelTransition = { entrance: nearby.entrance, toLayer, progress: 0 };
+    if (toLayer === 'cavern') this.advanceQuest('cavernVisited', 1);
     this.nestBuildMode = false;
     this.nestPreview = null;
     this.player.isBreathing = false;
@@ -2051,13 +3082,51 @@ export class GameEngine {
       return;
     }
 
-    if (this.phase === 'paused' || this.phase === 'gameover') {
-      if (this.phase === 'gameover') {
+    // An evolution choice pauses the run: the world holds while the form is picked.
+    if (this.pendingChoice) {
+      this.updateParticles(dt);
+      this.updateFloatingTexts(dt);
+      this.justPressed.clear();
+      this.mouseLeftBuffered = 0;
+      return;
+    }
+
+    if (this.phase === 'paused' || this.phase === 'gameover' || this.phase === 'victory') {
+      if (this.phase === 'gameover' || this.phase === 'victory') {
         this.updateParticles(dt);
         this.updateFloatingTexts(dt);
       }
       this.justPressed.clear();
       return;
+    }
+
+    // Quest, biome and lineage bookkeeping (cheap, a few times a second)
+    this.biomeCheckTimer -= dt;
+    if (this.biomeCheckTimer <= 0) {
+      this.biomeCheckTimer = 0.4;
+      this.trackBiomeDiscovery();
+      if (this.currentLayer === 'surface' && (this.player.skyZone ?? 'surface') !== 'surface') {
+        this.advanceQuest('skyVisited', 1);
+      }
+    }
+    if (this.questBannerTimer > 0) {
+      this.questBannerTimer -= dt;
+      if (this.questBannerTimer <= 0) {
+        this.questBanner = null;
+        this.emitHud();
+      }
+    }
+    const prevX = this.lastPlayerX;
+    const prevY = this.lastPlayerY;
+    this.lastPlayerX = this.player.x;
+    this.lastPlayerY = this.player.y;
+    const travelled = Math.hypot(this.player.x - prevX, this.player.y - prevY);
+    if (travelled > 0 && travelled < 240) {
+      this.mobilityDistanceAccum += travelled;
+      while (this.mobilityDistanceAccum >= 700) {
+        this.mobilityDistanceAccum -= 700;
+        this.grantAffinityPath('mobility', 1);
+      }
     }
 
     this.player.hitFlash = Math.max(0, this.player.hitFlash - dt);
@@ -2332,6 +3401,40 @@ export class GameEngine {
     this.portalCooldown = Math.max(0, this.portalCooldown - dt);
     this.echoPulseTimer = Math.max(0, this.echoPulseTimer - dt);
 
+    // The egg beat: no movement, no attacks, just hatching.
+    if (this.lifeStage === 'egg') {
+      p.vx = 0;
+      p.vy = 0;
+      p.velZ = 0;
+      p.elev = 0;
+      p.isBreathing = false;
+      p.isLeaping = false;
+      p.isGliding = false;
+      p.slashCooldown = 0;
+      p.gaitPhase += dt * 0.6;
+      p.tailPhase += dt * 0.5;
+      this.updateEggStage(dt);
+      return;
+    }
+
+    // The pupation: immobile and shelled, and now able to lay a brood clutch before it bursts.
+    if (this.lifeStage === 'cocoon') {
+      p.vx = 0;
+      p.vy = 0;
+      p.velZ = 0;
+      p.isBreathing = false;
+      p.isLeaping = false;
+      p.gaitPhase += dt * 0.4;
+      if (this.justPressed.has('KeyE')) this.layBroodFromCocoon();
+      this.cocoonTimer -= dt;
+      if (this.cocoonTimer <= 0) this.enterLifeStage('nymph');
+      return;
+    }
+
+    // Larval clinging: while the under-setae hold on, the worm does not walk.
+    this.updateLatchPrompt();
+    if (this.updateLatch(dt)) return;
+
     // Smooth continuous slope crawl between Surface sinkholes and Subterranean Cavern chambers
     if (this.tunnelTransition) {
       const tr = this.tunnelTransition;
@@ -2533,7 +3636,13 @@ export class GameEngine {
         : getWeatherModifiers(this.activeWeatherVisual, this.weatherIntensity);
     const sprintMult = p.isSprinting ? 1.38 : 1.0;
     const glideMult = p.isGliding ? 1.28 : 1.0;
-    const baseSpeed = (p.isBreathing ? 210 : 275) * matStats.moveSpeedMultiplier * sprintMult * glideMult;
+    const baseSpeed =
+      (p.isBreathing ? 210 : 275) *
+      matStats.moveSpeedMultiplier *
+      getLifeStageDef(this.lifeStage).speedScale *
+      this.formStats().speed *
+      sprintMult *
+      glideMult;
     const netFactor = p.netSlowTimer > 0 ? 0.52 : 1.0;
     const layBraceFactor = isBracingForDrop ? 0.35 : 1.0;
     const moveSpeed = baseSpeed * (p.inOverhang ? 1.0 : weatherMods.moveSpeedMultiplier) * netFactor * layBraceFactor;
@@ -2738,7 +3847,8 @@ export class GameEngine {
     // Thermal Breath (RMB or KeyT backup)
     const wantBreath = !this.nestBuildMode && (this.mouseRightHeld || this.keysHeld.has('KeyT'));
     const canStartBreath = p.thermal > 8;
-    p.isBreathing = wantBreath && (p.isBreathing ? p.thermal > 0.5 : canStartBreath);
+    p.isBreathing =
+      wantBreath && stageCanUse(this.lifeStage, 'breath') && (p.isBreathing ? p.thermal > 0.5 : canStartBreath);
 
     // Survival metabolism step
     const prevHp = p.hp;
@@ -2801,7 +3911,11 @@ export class GameEngine {
     }
 
     if (this.justPressed.has('KeyE')) {
-      this.tryLayBroodEgg('standard');
+      if (stageCanUse(this.lifeStage, 'latch')) {
+        this.toggleLatch();
+      } else {
+        this.tryLayBroodEgg('standard');
+      }
     } else if (this.justPressed.has('KeyF')) {
       this.tryLayBroodEgg('drone');
     }
@@ -2825,7 +3939,7 @@ export class GameEngine {
   private tryPerformLeap(): void {
     const p = this.player;
     const matStats = computeMatriarchStats(this.evolution, this.appearance);
-    if (!matStats.leapUnlocked || p.leapCooldown > 0 || p.isLeaping) return;
+    if (!stageCanUse(this.lifeStage, 'leap') || !matStats.leapUnlocked || p.leapCooldown > 0 || p.isLeaping) return;
 
     p.isLeaping = true;
     p.leapTimer = LEAP_DURATION;
@@ -2837,6 +3951,7 @@ export class GameEngine {
     p.vy = Math.sin(leapAngle) * spd;
     p.bodyAngle = leapAngle;
     this.audio.playLeap();
+    this.grantAffinityPath('mobility', 1);
   }
 
   private finishGlacierLeap(matStats: ReturnType<typeof computeMatriarchStats>): void {
@@ -2859,6 +3974,7 @@ export class GameEngine {
   }
 
   private performRoar(): void {
+    if (!stageCanUse(this.lifeStage, 'roar')) return;
     const p = this.player;
     if (p.roarCooldown > 0) return;
     p.roarCooldown = ROAR_COOLDOWN;
@@ -2932,6 +4048,7 @@ export class GameEngine {
   }
 
   private performMeleeSlash(): void {
+    if (!stageCanUse(this.lifeStage, 'slash')) return;
     const p = this.player;
     p.slashCooldown = SLASH_COOLDOWN;
     p.slashTimer = 0.18;
@@ -2944,7 +4061,9 @@ export class GameEngine {
     p.vy += Math.sin(p.angle) * 115;
 
     const matStats = computeMatriarchStats(this.evolution, this.appearance);
-    const slashRange = matStats.slashRangeTotal;
+    const stageDef = getLifeStageDef(this.lifeStage);
+    const form = this.formStats();
+    const slashRange = matStats.slashRangeTotal * stageDef.rangeScale * form.range;
     const pAlt = p.altZ2D ?? this.getGroundHeight2D(p.x, p.y);
 
     this.audio.playSlash();
@@ -2960,7 +4079,9 @@ export class GameEngine {
       const enAlt = en.altZ2D ?? this.getGroundHeight2D(en.x, en.y);
       if (this.currentLayer === 'surface' && Math.abs(enAlt - pAlt) > 135) continue;
       if (isTargetInCone(p.x, p.y, p.angle, slashRange, SLASH_ARC_RAD * 0.5, en.x, en.y, en.radius)) {
-        const dmg = Math.round((32 + matStats.slashDamageBonus) * (1 - en.armor * 0.55));
+        const dmg = Math.round(
+          (32 + matStats.slashDamageBonus) * stageDef.slashDamageScale * form.slash * (1 - en.armor * 0.55)
+        );
         this.damageEnemy(en, dmg, p.angle, 300, false, 'claw');
         hitAny = true;
         if (en.hp <= 0) heavyHit = true;
@@ -2976,7 +4097,7 @@ export class GameEngine {
         if (isTargetInCone(p.x, p.y, p.angle, slashRange, SLASH_ARC_RAD * 0.5, prop.x, prop.y, prop.radius)) {
           const woodDmg = matStats.instantWoodDestruction
             ? prop.hp + 10
-            : 24 + Math.round(matStats.slashDamageBonus * 0.5);
+            : Math.max(1, Math.round((24 + matStats.slashDamageBonus * 0.5) * stageDef.slashDamageScale));
           this.damageProp(chunk, i, woodDmg);
           hitAny = true;
         }
@@ -3061,6 +4182,7 @@ export class GameEngine {
     }
 
     const thermalTickDmg = Math.round(9 * matStats.thermalDamageMultiplier * (p.inAcid ? 1.25 : 1));
+    let thermalHits = 0;
     for (const en of this.enemies) {
       if (en.aiState === 'ko' || (en.layer ?? 'surface') !== this.currentLayer) continue;
       const enAlt = en.altZ2D ?? this.getLayerGroundHeight2D(en.x, en.y, this.currentLayer);
@@ -3069,6 +4191,7 @@ export class GameEngine {
         en.armor = Math.max(0, en.armor - 0.12);
         en.burnTimer = 2.6;
         this.damageEnemy(en, thermalTickDmg, p.angle, 65, true, 'thermal');
+        thermalHits += 1;
       }
     }
 
@@ -3087,16 +4210,30 @@ export class GameEngine {
           }
           const woodDmg = matStats.instantWoodDestruction ? prop.hp + 10 : 9;
           this.damageProp(chunk, i, woodDmg, true);
+          thermalHits += 1;
         }
+      }
+    }
+
+    // Burning things is what feeds the thermal lineage; throttled so it is earned, not farmed per tick.
+    if (thermalHits > 0) {
+      this.thermalAffinityTicks += 1;
+      if (this.thermalAffinityTicks >= 3) {
+        this.thermalAffinityTicks = 0;
+        this.grantAffinityPath('thermal', 1);
       }
     }
   }
 
   private performAcidSpit(): void {
+    if (!stageCanUse(this.lifeStage, 'acid')) {
+      this.spawnFloatingText(this.player.x, this.player.y, 'Acid glands mature at Matriarch', '#a78bfa', 0.95);
+      return;
+    }
     const p = this.player;
     if (p.acidSpitCooldown > 0) return;
 
-    p.acidSpitCooldown = ACID_SPIT_COOLDOWN;
+    p.acidSpitCooldown = ACID_SPIT_COOLDOWN * this.formPassive('acidCooldownScale', 'mul');
     p.acidSpitTimer = 0.34;
     this.audio.playAcidSpit();
     this.trauma = Math.min(1, this.trauma + 0.14);
@@ -3121,7 +4258,7 @@ export class GameEngine {
       vz: sinP * ACID_SPIT_SPEED + 45,
       gravity: 340,
       radius: 10,
-      damage: ACID_SPIT_DIRECT_DAMAGE,
+      damage: ACID_SPIT_DIRECT_DAMAGE * this.formPassive('acidDamageScale', 'mul'),
       life: 1.5,
       maxLife: 1.5,
       kind: 'player_acid',
@@ -3227,8 +4364,10 @@ export class GameEngine {
       const isDirect = directEnemy === en;
       const d = Math.hypot(en.x - ax, en.y - ay);
       if (isDirect || d <= ACID_SPIT_SPLASH_RADIUS + en.radius) {
-        const dmg = isDirect ? ACID_SPIT_DIRECT_DAMAGE : ACID_SPIT_SPLASH_DAMAGE;
+        const acidScale = this.formPassive('acidDamageScale', 'mul');
+        const dmg = (isDirect ? ACID_SPIT_DIRECT_DAMAGE : ACID_SPIT_SPLASH_DAMAGE) * acidScale;
         this.meltEnemyWithAcid(en, dmg, Math.atan2(en.y - ay, en.x - ax));
+        this.grantAffinityPath('thermal', isDirect ? 2 : 1);
       }
     }
 
@@ -3302,7 +4441,7 @@ export class GameEngine {
       const pts = prop.kind === 'altar' || prop.kind === 'outpost' ? 40 : isCrystal ? 35 : prop.kind === 'boulder' ? 25 : 18;
       const bio = prop.kind === 'altar' || prop.kind === 'outpost' ? 10 : isCrystal ? 12 : prop.kind === 'boulder' ? 6 : 4;
       this.score += pts;
-      this.biomass += bio;
+      this.awardBiomass(bio);
       if (this.score > this.bestScore) {
         this.bestScore = this.score;
         this.saveBestScore(this.bestScore);
@@ -3350,11 +4489,22 @@ export class GameEngine {
 
   private tryLayBroodEgg(mode: 'standard' | 'drone'): void {
     const p = this.player;
+    // The cocoon is immobile, so its clutch is laid straight from the shell.
+    if (this.lifeStage === 'cocoon') {
+      this.layBroodFromCocoon();
+      return;
+    }
+    if (!stageCanUse(this.lifeStage, 'layEggs')) {
+      this.spawnFloatingText(p.x, p.y, 'A brood needs a Matriarch', '#a78bfa', 0.95);
+      return;
+    }
     if (p.eggLayTimer > 0) return;
     const cost = mode === 'drone' ? DRONE_EGG_HUNGER_COST : EGG_HUNGER_COST;
-    if (!canLayBroodEgg(p.hunger, this.eggs.length, this.hatchlings.length, p.eggCooldown, Infinity, cost)) {
+    if (!canLayBroodEgg(p.hunger, this.eggs.length, this.hatchlings.length, p.eggCooldown, this.broodCap(), cost)) {
       if (p.hunger < cost + 4) {
         this.spawnFloatingText(p.x, p.y, 'Need Hunger', '#fbbf24', 0.9);
+      } else if (this.eggs.length + this.hatchlings.length >= this.broodCap()) {
+        this.spawnFloatingText(p.x, p.y, 'Swarm at capacity', '#a78bfa', 0.9);
       }
       return;
     }
@@ -3386,6 +4536,7 @@ export class GameEngine {
       p.sacTransferMode = null;
     }
     this.audio.playEggBrace();
+    this.grantAffinityPath('brood', 3);
     this.emitHud();
   }
 
@@ -3496,6 +4647,8 @@ export class GameEngine {
   ): void {
     const broodStats = computeBroodStats(this.evolution);
     this.hatchlingsHatched += 1;
+    this.advanceQuest('hatchlingsHatched', 1);
+    this.grantAffinityPath('brood', 2);
     this.hatchlings.push({
       id: this.nextEntityId++,
       x: ex,
@@ -3629,6 +4782,8 @@ export class GameEngine {
       if (egg.age >= egg.hatchTime) {
         this.eggs.splice(i, 1);
         this.hatchlingsHatched += 1;
+        this.advanceQuest('hatchlingsHatched', 1);
+        this.grantAffinityPath('brood', 2);
         const variant: Hatchling['variant'] = egg.variant ?? 'skirmisher';
 
         // Hand off existing 3D egg mesh into post-hatch shell-burst animation
@@ -3937,7 +5092,7 @@ export class GameEngine {
       if (prop.hp <= 0) {
         chunk.props.splice(propIndex, 1);
         this.score += 35;
-        this.biomass += 12;
+        this.awardBiomass(12);
         this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
         this.spawnFloatingText(prop.x, prop.y, '+35 · Crystal Shards', '#67e8f9', 1.05, '💎');
         const shardCount = 1 + (Math.random() < 0.5 ? 1 : 0);
@@ -4020,7 +5175,7 @@ export class GameEngine {
         prop.fallAngle = this.player.angle + (Math.random() - 0.5) * 0.6;
 
         this.score += 20;
-        this.biomass += 4;
+        this.awardBiomass(4);
         this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
         this.emitAcousticRipple(prop.x, prop.y, 410, 92, fromThermal ? '#f97316' : '#86efac');
         this.spawnFloatingText(prop.x, prop.y, fromThermal ? 'Charred Stump' : '+2 Wood!', fromThermal ? '#fb923c' : '#fde68a', 1.0);
@@ -4113,7 +5268,7 @@ export class GameEngine {
       const pts = isOutpost ? 45 : 15;
       const bio = isOutpost ? 8 : 3;
       this.score += pts;
-      this.biomass += bio;
+      this.awardBiomass(bio);
       this.alertLevel = clamp(this.alertLevel + (isOutpost ? 16 : 4), 0, 100);
       this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
       this.spawnFloatingText(prop.x, prop.y, `+${pts} · +${bio} Bio`, '#fbbf24', 0.95);
@@ -4218,6 +5373,9 @@ export class GameEngine {
       en.koDuration = en.kind === 'boss' ? 0.75 : 0.36;
       en.koTimer = en.koDuration;
       this.kills += 1;
+      this.advanceQuest('kills', 1);
+      if (this.isEliteKind(en.kind)) this.advanceQuest('eliteKills', 1);
+      if (en.kind === 'boss') this.advanceQuest('bossKills', 1);
       this.alertLevel = clamp(this.alertLevel + (en.kind === 'hunter' ? 14 : 6), 0, 100);
       this.bestiary = recordFaunaKill(this.bestiary, en.kind, this.elapsedSec);
       this.saveBestiary(this.bestiary);
@@ -4255,7 +5413,7 @@ export class GameEngine {
                     ? 6
                     : 4;
       this.score += pts;
-      this.biomass += killBio;
+      this.awardBiomass(killBio);
       this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
       if (this.score > this.bestScore) {
         this.bestScore = this.score;
@@ -4361,7 +5519,15 @@ export class GameEngine {
     attacker?: Enemy
   ): void {
     const p = this.player;
+    if (this.lifeStage === 'egg') return;
     if (p.invulnTimer > 0 || this.phase !== 'playing') return;
+    // The cocoon shell is a resting stage: it eats most of the damage rather than fighting.
+    if (this.lifeStage === 'cocoon') {
+      const shell = Math.max(COCOON_DAMAGE_REDUCTION, this.formPassive('cocoonDamageReduction', 'max'));
+      amount *= 1 - shell;
+    }
+    // A clasper clinging to cover is hunkered down behind it.
+    if (this.latchTarget?.kind === 'prop' && this.formPassiveFlag('stealthCling')) amount *= 0.5;
     p.hp = clamp(p.hp - amount, 0, p.maxHp);
     p.invulnTimer = 0.45;
     p.hitFlash = 0.12;
@@ -4568,6 +5734,8 @@ export class GameEngine {
               }
             }
           }
+
+          if (spotted && this.latchTarget?.kind === 'prop') spotted = false;
 
           if (spotted) {
             en.aggroState = 'combat';
@@ -5408,7 +6576,7 @@ export class GameEngine {
             const woodGain = pk.woodValue ?? 2;
             const bioGain = pk.biomassValue ?? 12;
             this.wood += woodGain;
-            this.biomass += bioGain;
+            this.awardBiomass(bioGain);
             p.hunger = clamp(p.hunger + pk.hungerRestore, 0, p.maxHunger);
             p.hp = clamp(p.hp + pk.hpRestore, 0, p.maxHp);
             this.score += pk.scoreValue;
@@ -5438,7 +6606,7 @@ export class GameEngine {
             p.hunger = clamp(p.hunger + pk.hungerRestore, 0, p.maxHunger);
             p.hp = clamp(p.hp + pk.hpRestore, 0, p.maxHp);
             this.score += pk.scoreValue;
-            this.biomass += bioGain;
+            this.awardBiomass(bioGain);
             this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
             if (this.score > this.bestScore) {
               this.bestScore = this.score;
@@ -5938,18 +7106,7 @@ export class GameEngine {
       this.bestScore = this.score;
       this.saveBestScore(this.bestScore);
     }
-    const biomeId = this.getPlayerBiomeId();
-    const summary: RunSummary = {
-      score: Math.round(this.score),
-      bestScore: Math.round(this.bestScore),
-      day: calculateDayNumber(this.elapsedSec),
-      kills: this.kills,
-      elapsedSec: Math.round(this.elapsedSec),
-      biomeName: getBiomeDisplayName(biomeId),
-      hatchlingsHatched: this.hatchlingsHatched,
-      causeOfDeath: this.lastDamageSource,
-    };
-    this.setPhase('gameover', summary);
+    this.setPhase('gameover', this.buildRunSummary('death'));
   }
 
   private emitOverlay(): void {
@@ -6049,7 +7206,7 @@ export class GameEngine {
       droneCount,
       eggCount: this.eggs.length,
       maxBrood: broodStats.maxBrood,
-      unlimitedBrood: true,
+      unlimitedBrood: false,
       biomass: this.biomass,
       wood: this.wood,
       evolution: this.evolution,
@@ -6062,8 +7219,8 @@ export class GameEngine {
       slashReadyRatio: 1 - clamp(p.slashCooldown / SLASH_COOLDOWN, 0, 1),
       acidSpitReady: p.acidSpitCooldown <= 0,
       acidSpitCooldownRatio: 1 - clamp(p.acidSpitCooldown / ACID_SPIT_COOLDOWN, 0, 1),
-      eggReady: p.eggLayTimer <= 0 && canLayBroodEgg(p.hunger, this.eggs.length, this.hatchlings.length, p.eggCooldown, Infinity, EGG_HUNGER_COST),
-      droneEggReady: p.eggLayTimer <= 0 && canLayBroodEgg(p.hunger, this.eggs.length, this.hatchlings.length, p.eggCooldown, Infinity, DRONE_EGG_HUNGER_COST),
+      eggReady: p.eggLayTimer <= 0 && canLayBroodEgg(p.hunger, this.eggs.length, this.hatchlings.length, p.eggCooldown, broodStats.maxBrood, EGG_HUNGER_COST),
+      droneEggReady: p.eggLayTimer <= 0 && canLayBroodEgg(p.hunger, this.eggs.length, this.hatchlings.length, p.eggCooldown, broodStats.maxBrood, DRONE_EGG_HUNGER_COST),
       eggCooldownRatio:
         1 -
         clamp(
@@ -6148,6 +7305,32 @@ export class GameEngine {
             : null,
       sacTransferElapsedSec: p.eggLayTimer > 0 ? Math.max(0, p.eggLayDuration - p.eggLayTimer) : 0,
       sacTransferDurationSec: p.eggLayTimer > 0 ? p.eggLayDuration : 0,
+      quests: questChainViews(this.questLog),
+      questBanner: this.questBanner,
+      questsCompleted: questCompletion(this.questLog).completed,
+      questsTotal: QUEST_TOTAL,
+      biomesDiscovered: this.biomesDiscovered,
+      biomeTotal: BIOME_TOTAL,
+      affinity: this.evolution.affinity,
+      lifeStage: this.lifeStage,
+      stageName: getLifeStageDef(this.lifeStage).name,
+      stageProgress: this.biomassEarned,
+      stageNextAt: stageProgress(this.biomassEarned, this.lifeStage).next,
+      stageRatio: stageProgress(this.biomassEarned, this.lifeStage).ratio,
+      eggHatchRatio:
+        this.lifeStage === 'egg' ? clamp(1 - this.eggHatchTimer / EGG_HATCH_SECONDS, 0, 1) : 1,
+      lifeChoice: this.buildLifeChoiceView(),
+      lifeForm: this.currentForm()?.name ?? null,
+      lineage: this.evolution.lineage,
+      latched: this.latchTarget !== null,
+      latchPrompt: this.latchTarget ? null : this.latchPromptKind,
+      latchKind: this.latchTarget ? this.latchTarget.kind : null,
+      gestationRatio:
+        this.latchTarget?.kind === 'enemy'
+          ? clamp(this.gestationTimer / GESTATION_SECONDS, 0, 1)
+          : 0,
+      cocoonRatio:
+        this.lifeStage === 'cocoon' ? clamp(1 - this.cocoonTimer / COCOON_SECONDS, 0, 1) : 0,
     });
   }
 
@@ -7028,6 +8211,65 @@ export class GameEngine {
       const orbitA = this.time * 0.28 + 0.55;
       this.camera.position.set(pxM + Math.cos(orbitA) * 5.6, pGroundM + 2.4, pzM + Math.sin(orbitA) * 5.6);
       this.camera.lookAt(pxM + 0.4, pGroundM + 1.0, pzM);
+      return;
+    }
+
+    // The egg beat: the camera circles the clutch, no player rig on screen.
+    if (this.lifeStage === 'egg') {
+      this.ensureEggMesh();
+      this.thirdPersonRig.root.visible = false;
+      this.fpRig.root.visible = false;
+      if (this.eggMesh) {
+        this.eggMesh.root.position.set(pxM, pGroundM, pzM);
+        this.eggMesh.root.visible = true;
+        this.eggMesh.animate({
+          time: this.time,
+          age: this.eggAge,
+          hatchProgress: clamp(1 - this.eggHatchTimer / EGG_HATCH_SECONDS, 0, 1),
+          pulsePhase: this.time * 2,
+        });
+      }
+      const orbitA = this.time * 0.45 + 0.7;
+      const orbitR = 3.6;
+      this.camera.position.set(
+        pxM + Math.cos(orbitA) * orbitR,
+        pGroundM + 1.75 + Math.sin(this.time * 0.8) * 0.12,
+        pzM + Math.sin(orbitA) * orbitR
+      );
+      this.camera.lookAt(pxM, pGroundM + 0.55, pzM);
+      return;
+    }
+
+    // Larval stages: their own low-slung body, third-person only, camera close to the ground.
+    if (this.larvalRig) {
+      this.thirdPersonRig.root.visible = false;
+      this.fpRig.root.visible = false;
+      const def = getLifeStageDef(this.lifeStage);
+      const latching = this.latchTarget !== null;
+      this.larvalRig.root.position.set(pxM, pGroundM + pElevM, pzM);
+      this.larvalRig.root.rotation.y = -p.bodyAngle;
+      this.larvalRig.animate({
+        time: this.time,
+        gaitPhase: p.gaitPhase,
+        speedRatio,
+        isLatching: latching,
+        hitFlash: p.hitFlash,
+      });
+
+      const dist = 2.4 + (this.thirdPersonZoomCurrent - THIRD_PERSON_ZOOM_DEFAULT) * 0.45;
+      const camX = pxM - Math.cos(p.angle) * dist + sx;
+      const camZ = pzM - Math.sin(p.angle) * dist;
+      const terrainUnderCam = this.getGroundHeightMeters(camX / WORLD_SCALE, camZ / WORLD_SCALE);
+      const camY = Math.max(
+        terrainUnderCam + 0.45,
+        pGroundM + pElevM + def.eyeHeight + 0.75 + sy
+      );
+      this.camera.position.set(camX, camY, camZ);
+      this.camera.lookAt(
+        pxM + Math.cos(p.angle) * 0.5,
+        pGroundM + pElevM + def.eyeHeight * 0.75,
+        pzM + Math.sin(p.angle) * 0.5
+      );
       return;
     }
 

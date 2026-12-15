@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BestiaryModal } from './components/BestiaryModal';
+import { EvolutionChoiceModal } from './components/EvolutionChoiceModal';
 import { EvolutionModal, EvolutionTab } from './components/EvolutionModal';
 import { GameHud } from './components/GameHud';
 import { StatusModal } from './components/StatusModal';
@@ -14,6 +15,7 @@ import { GameEngine } from './game/engine';
 import {
   CharacterAppearance,
   createDefaultAppearance,
+  createInitialAffinity,
   createInitialEvolutionState,
   EvolutionState,
   EvolutionUpgradeId,
@@ -44,7 +46,7 @@ const INITIAL_HUD: HudSnapshot = {
   droneCount: 0,
   eggCount: 0,
   maxBrood: 5,
-  unlimitedBrood: true,
+  unlimitedBrood: false,
   biomass: 0,
   wood: 0,
   evolution: INITIAL_EVOLUTION,
@@ -100,6 +102,27 @@ const INITIAL_HUD: HudSnapshot = {
   sacTransferMode: null,
   sacTransferElapsedSec: 0,
   sacTransferDurationSec: 0,
+  quests: [],
+  questBanner: null,
+  questsCompleted: 0,
+  questsTotal: 12,
+  biomesDiscovered: [],
+  biomeTotal: 9,
+  affinity: createInitialAffinity(),
+  lifeStage: 'egg',
+  stageName: 'Egg',
+  stageProgress: 0,
+  stageNextAt: null,
+  stageRatio: 0,
+  eggHatchRatio: 0,
+  latched: false,
+  latchPrompt: null,
+  latchKind: null,
+  gestationRatio: 0,
+  cocoonRatio: 0,
+  lifeChoice: null,
+  lifeForm: null,
+  lineage: null,
 };
 
 export default function App() {
@@ -176,6 +199,34 @@ export default function App() {
     if (Number.isFinite(biomassParam) && biomassParam > 0) {
       engine.grantBiomass(biomassParam);
     }
+    // Test shortcuts: ?affinity=N unlocks the gated upgrade levels, ?trials=N marks
+    // the first N trials done (N=12 shows the ascension screen immediately).
+    const affinityParam = Number(params.get('affinity'));
+    if (Number.isFinite(affinityParam) && affinityParam > 0) {
+      engine.debugGrantAffinity(affinityParam);
+    }
+    const trialsParam = Number(params.get('trials'));
+    if (Number.isFinite(trialsParam) && trialsParam > 0) {
+      engine.debugCompleteTrials(trialsParam);
+    }
+    // Test shortcut: ?stage=hatchling|juvenile|matriarch skips the egg and the early growth.
+    const stageParam = params.get('stage');
+    if (
+      stageParam === 'facehugger' ||
+      stageParam === 'nymph' ||
+      stageParam === 'juvenile' ||
+      stageParam === 'matriarch'
+    ) {
+      engine.debugSetStage(stageParam);
+    }
+    const formParam = params.get('form');
+    if (formParam) {
+      engine.debugChooseForm(formParam);
+    }
+    const choiceParam = params.get('choice');
+    if (choiceParam) {
+      engine.debugOpenChoice(choiceParam);
+    }
 
     engine.startLoop();
 
@@ -243,6 +294,10 @@ export default function App() {
     engineRef.current?.togglePause();
   }, []);
 
+  const handleContinueAfterVictory = useCallback(() => {
+    engineRef.current?.resumeAfterVictory();
+  }, []);
+
   const handleRestart = useCallback(() => {
     setBestiaryOpen(false);
     setEvolutionOpen(false);
@@ -276,6 +331,10 @@ export default function App() {
 
   const handleUpgradeEvolution = useCallback((id: EvolutionUpgradeId) => {
     engineRef.current?.purchaseEvolutionUpgrade(id);
+  }, []);
+
+  const handleChooseLifeForm = useCallback((id: string) => {
+    engineRef.current?.chooseLifeForm(id);
   }, []);
 
   const handleSelectForm = useCallback((form: EvolvedForm) => {
@@ -385,12 +444,12 @@ export default function App() {
         />
       )}
 
-      {(phase === 'paused' || phase === 'gameover') && !anyModalOpen && (
+      {(phase === 'paused' || phase === 'gameover' || phase === 'victory') && !anyModalOpen && (
         <StatusModal
           phase={phase}
           seed={hud.seed}
           summary={summary}
-          onResume={handleTogglePause}
+          onResume={phase === 'victory' ? handleContinueAfterVictory : handleTogglePause}
           onRestart={handleRestart}
           onNewSeed={handleNewSeedAndStart}
           onTitle={handleTitle}
@@ -408,12 +467,12 @@ export default function App() {
       )}
 
       {evolutionOpen && (
-        <EvolutionModal
-          evolution={evolution}
+        <EvolutionModal          evolution={evolution}
           biomass={biomass}
           appearance={appearance}
           initialTab={evolutionTab}
           inActiveRun={phase === 'playing' || phase === 'paused'}
+          lifeStage={hud.lifeStage}
           onUpgrade={handleUpgradeEvolution}
           onSelectForm={handleSelectForm}
           onChangeAppearance={handleChangeAppearance}
@@ -421,6 +480,8 @@ export default function App() {
           onClose={handleCloseEvolution}
         />
       )}
+
+      <EvolutionChoiceModal lifeChoice={hud.lifeChoice} onChoose={handleChooseLifeForm} />
     </main>
   );
 }

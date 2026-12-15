@@ -123,11 +123,42 @@ export interface CharacterAppearance {
   limbs: LimbsAnatomicalConfig;
 }
 
+/**
+ * Which of the three lineages the matriarch is actually living. Affinity is earned
+ * by playing a certain way — burning things feeds thermal, moving and leaping feeds
+ * mobility, laying and hatching eggs feeds brood — and each upgrade level asks for a
+ * minimum affinity in its own path before biomass alone can buy it.
+ */
+export type AffinityPath = 'thermal' | 'mobility' | 'brood';
+
+export interface AffinityState {
+  thermal: number;
+  mobility: number;
+  brood: number;
+}
+
+/** Affinity needed to buy the *next* level of an upgrade, indexed by that level. */
+export const AFFINITY_REQUIREMENT_BY_LEVEL: Record<number, number> = {
+  1: 0,
+  2: 10,
+  3: 24,
+  4: 40,
+};
+
+export const AFFINITY_PATH_LABELS: Record<AffinityPath, string> = {
+  thermal: 'Thermal',
+  mobility: 'Mobility',
+  brood: 'Brood',
+};
+
 export interface EvolutionState {
   thermalBranch: number;
   mobilityBranch: number;
   broodBranch: number;
   activeForm: EvolvedForm;
+  /** The lineage committed to at the nymph stage; null before that choice. */
+  lineage: AffinityPath | null;
+  affinity: AffinityState;
   broodSpeed: number;
   broodDps: number;
   broodCap: number;
@@ -136,6 +167,16 @@ export interface EvolutionState {
   glacierLeap: number;
   spikedCarapace: number;
   broodVariant: number;
+}
+
+export type UpgradeBlockReason = 'maxed' | 'biomass' | 'affinity' | 'lineage';
+
+export interface UpgradePurchaseResult {
+  nextState: EvolutionState;
+  nextBiomass: number;
+  purchased: boolean;
+  newlyUnlockedForm: EvolvedForm | null;
+  blockedReason: UpgradeBlockReason | null;
 }
 
 export interface EvolutionUpgradeDef {
@@ -683,12 +724,18 @@ export function sanitizeAppearance(raw: unknown): CharacterAppearance {
   };
 }
 
+export function createInitialAffinity(): AffinityState {
+  return { thermal: 0, mobility: 0, brood: 0 };
+}
+
 export function createInitialEvolutionState(): EvolutionState {
   return {
     thermalBranch: 0,
     mobilityBranch: 0,
     broodBranch: 0,
     activeForm: 'base',
+    lineage: null,
+    affinity: createInitialAffinity(),
     broodSpeed: 0,
     broodDps: 0,
     broodCap: 0,
@@ -723,35 +770,97 @@ export function getEvolvedFormName(form: EvolvedForm): string {
   }
 }
 
-export function resolveEvolvedForm(state: EvolutionState): EvolvedForm {
-  if (state.activeForm === 'pyre_maw' && state.thermalBranch >= 3) return 'pyre_maw';
-  if (state.activeForm === 'stalker_arachnid' && state.mobilityBranch >= 3) return 'stalker_arachnid';
-  if (state.activeForm === 'brood_matriarch' && state.broodBranch >= 3) return 'brood_matriarch';
-  if (state.thermalBranch >= 3) return 'pyre_maw';
-  if (state.mobilityBranch >= 3) return 'stalker_arachnid';
-  if (state.broodBranch >= 3) return 'brood_matriarch';
-  return 'base';
+/** Every upgrade belongs to the lineage of its category, so the branch you feed is the branch you grow. */
+export function getUpgradeAffinityPath(id: EvolutionUpgradeId): AffinityPath {
+  const category = getUpgradeDef(id).category;
+  if (category === 'Thermal/Offense') return 'thermal';
+  if (category === 'Mobility/Stealth') return 'mobility';
+  return 'brood';
 }
 
-export function canPurchaseUpgrade(
+export function getEvolvedFormAffinityPath(form: EvolvedForm): AffinityPath | null {
+  if (form === 'pyre_maw') return 'thermal';
+  if (form === 'stalker_arachnid') return 'mobility';
+  if (form === 'brood_matriarch') return 'brood';
+  return null;
+}
+
+/** Affinity needed before the next level of this upgrade can be bought. */
+export function getAffinityRequirement(id: EvolutionUpgradeId, currentLevel: number): number {
+  const nextLevel = currentLevel + 1;
+  return AFFINITY_REQUIREMENT_BY_LEVEL[nextLevel] ?? 0;
+}
+
+export function grantAffinity(state: EvolutionState, path: AffinityPath, amount: number): EvolutionState {
+  if (!Number.isFinite(amount) || amount <= 0) return state;
+  const current = state.affinity ?? createInitialAffinity();
+  const next: AffinityState = { ...current, [path]: current[path] + amount };
+  return { ...state, affinity: next };
+}
+
+export function getAffinityProgress(
+  state: EvolutionState,
+  path: AffinityPath
+): { path: AffinityPath; value: number; requirement: number } {
+  const affinity = state.affinity ?? createInitialAffinity();
+  const value = affinity[path];
+  const requirement = AFFINITY_REQUIREMENT_BY_LEVEL[3] ?? 0;
+  return { path, value, requirement };
+}
+
+/**
+ * A committed lineage closes the other two apexes: once one branch reached level 3 and
+ * a form was taken, the other branch cores can still be improved but cannot reach their
+ * own apex. That is the choice the run asks the player to make.
+ */
+/**
+ * Commit the run to a lineage at the nymph choice. The first commitment wins: a later
+ * attempt to switch is ignored, which is what "closed lineage" means to the player.
+ */
+export function commitLineage(state: EvolutionState, path: AffinityPath): EvolutionState {
+  if (state.lineage && state.lineage !== path) return state;
+  if (state.lineage === path) return state;
+  return { ...state, lineage: path };
+}
+
+export function isLineageLocked(state: EvolutionState, id: EvolutionUpgradeId): boolean {  const lockedPath = state.lineage ?? getEvolvedFormAffinityPath(state.activeForm);
+  if (!lockedPath) return false;
+  const upgradePath = getUpgradeAffinityPath(id);
+  if (upgradePath === lockedPath) return false;
+  const def = getUpgradeDef(id);
+  if (!def.isBranchCore) return false;
+  return state[id] + 1 >= def.maxLevel;
+}
+
+export function getUpgradeBlockReason(
   state: EvolutionState,
   biomass: number,
   id: EvolutionUpgradeId
-): boolean {
-  const level = state[id];
-  const cost = getUpgradeCost(id, level);
-  return cost !== null && biomass >= cost;
+): UpgradeBlockReason | null {
+  const currentLevel = state[id];
+  const cost = getUpgradeCost(id, currentLevel);
+  if (cost === null) return 'maxed';
+  if (isLineageLocked(state, id)) return 'lineage';
+  const affinity = state.affinity ?? createInitialAffinity();
+  if (affinity[getUpgradeAffinityPath(id)] < getAffinityRequirement(id, currentLevel)) return 'affinity';
+  if (biomass < cost) return 'biomass';
+  return null;
+}
+
+export function canPurchaseUpgrade(state: EvolutionState, biomass: number, id: EvolutionUpgradeId): boolean {
+  return getUpgradeBlockReason(state, biomass, id) === null;
 }
 
 export function purchaseUpgrade(
   state: EvolutionState,
   biomass: number,
   id: EvolutionUpgradeId
-): { nextState: EvolutionState; nextBiomass: number; purchased: boolean; newlyUnlockedForm: EvolvedForm | null } {
+): UpgradePurchaseResult {
+  const blockedReason = getUpgradeBlockReason(state, biomass, id);
   const currentLevel = state[id];
   const cost = getUpgradeCost(id, currentLevel);
-  if (cost === null || biomass < cost) {
-    return { nextState: state, nextBiomass: biomass, purchased: false, newlyUnlockedForm: null };
+  if (blockedReason !== null || cost === null) {
+    return { nextState: state, nextBiomass: biomass, purchased: false, newlyUnlockedForm: null, blockedReason };
   }
   const nextLevel = currentLevel + 1;
   let nextActiveForm = state.activeForm;
@@ -777,7 +886,28 @@ export function purchaseUpgrade(
     nextBiomass: biomass - cost,
     purchased: true,
     newlyUnlockedForm,
+    blockedReason: null,
   };
+}
+
+/** A form can be shown once its branch reached level 3, and only one lineage may be taken. */
+export function canActivateForm(state: EvolutionState, form: EvolvedForm): boolean {
+  if (form === 'base') return true;
+  if (state.activeForm !== 'base' && state.activeForm !== form) return false;
+  if (form === 'pyre_maw') return state.thermalBranch >= 3;
+  if (form === 'stalker_arachnid') return state.mobilityBranch >= 3;
+  if (form === 'brood_matriarch') return state.broodBranch >= 3;
+  return false;
+}
+
+export function resolveEvolvedForm(state: EvolutionState): EvolvedForm {
+  if (state.activeForm === 'pyre_maw' && state.thermalBranch >= 3) return 'pyre_maw';
+  if (state.activeForm === 'stalker_arachnid' && state.mobilityBranch >= 3) return 'stalker_arachnid';
+  if (state.activeForm === 'brood_matriarch' && state.broodBranch >= 3) return 'brood_matriarch';
+  if (state.thermalBranch >= 3) return 'pyre_maw';
+  if (state.mobilityBranch >= 3) return 'stalker_arachnid';
+  if (state.broodBranch >= 3) return 'brood_matriarch';
+  return 'base';
 }
 
 export function computeBroodStats(state: EvolutionState): ComputedBroodStats {
