@@ -1382,8 +1382,31 @@ const WING_REST_SCALE_Z = 0.84;
 /** Peak downstroke angle of a fresh wing beat (radians). */
 const WING_FLAP_AMP = 0.82;
 
+// Landing hands: the wings end in long two-segment forelimbs with 2-finger raptorial claws.
+// In the rest pose they reach down to the floor and brace the body; in flight they fold away.
+/** Segment lengths of the wing-hand, from the wing wrist to the planted palm. */
+const WING_HAND_LEN_UPPER = 0.9;
+const WING_HAND_LEN_LOWER = 0.84;
+/** Height of the planted palm (claw base) above the floor: the hooked talons reach ~0.02-0.04 m. */
+const WING_HAND_PALM_HEIGHT = 0.37;
+/** Planted claw-base target in body-local coordinates (forward of the shoulder, outboard of the flank). */
+const WING_HAND_PLANT_X = 0.62;
+const WING_HAND_PLANT_OUT = 0.86;
+/** Spread range over which the hands blend from planted (0) to tucked (1). */
+const WING_HAND_TUCK_START = 0.34;
+const WING_HAND_TUCK_END = 0.6;
+
 const _wingDownAxis = new THREE.Vector3(0, -1, 0);
 const _wingUpAxis = new THREE.Vector3(0, 1, 0);
+
+interface WingHandHandle {
+  base: THREE.Group;
+  upper: THREE.Group;
+  lower: THREE.Group;
+  claws: THREE.Group;
+  len1: number;
+  len2: number;
+}
 
 interface MonstrousWingHandle {
   root: THREE.Group;
@@ -1392,6 +1415,8 @@ interface MonstrousWingHandle {
   elbow: THREE.Group;
   wrist: THREE.Group;
   tipNode: THREE.Object3D;
+  hand: WingHandHandle;
+  scale: number;
 }
 
 interface FirstPersonWingHandle {
@@ -1462,6 +1487,261 @@ function orientWingClaw(
   mesh.position.copy(origin);
   mesh.quaternion.setFromUnitVectors(_wingUpAxis, dir.clone().normalize());
   if (roll !== 0) mesh.rotateY(roll);
+}
+
+/** Orients a mesh from local +Y to `yDir` and local +X to the projection of `xHint` (full basis, no roll drift). */
+function orientWingBasis(mesh: THREE.Object3D, yDir: THREE.Vector3, xHint: THREE.Vector3): void {
+  const y = yDir.clone().normalize();
+  const x = xHint.clone().addScaledVector(y, -xHint.dot(y));
+  if (x.lengthSq() < 1e-6) x.set(1, 0, 0);
+  x.normalize();
+  const z = new THREE.Vector3().crossVectors(x, y).normalize();
+  mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+}
+
+/** Quaternion mapping local -Y onto `dir` (for the tapered hand segments). */
+function wingQuatFromDown(dir: THREE.Vector3, out: THREE.Quaternion): THREE.Quaternion {
+  return out.setFromUnitVectors(_wingDownAxis, dir);
+}
+
+/** Quaternion mapping local +X onto `fwd` and local +Y onto `upHint` (for the planted/tucked claw frame). */
+function wingQuatFromFwdUp(
+  fwd: THREE.Vector3,
+  upHint: THREE.Vector3,
+  out: THREE.Quaternion
+): THREE.Quaternion {
+  const x = fwd.clone().normalize();
+  const y = upHint.clone().addScaledVector(x, -upHint.dot(x));
+  if (y.lengthSq() < 1e-6) y.set(0, 1, 0);
+  y.normalize();
+  const z = new THREE.Vector3().crossVectors(x, y).normalize();
+  return out.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+}
+
+/**
+ * Builds one landing wing-hand: a long two-segment forelimb (upper arm + forearm) ending in a
+ * 2-finger raptorial claw matching buildRaptorialForelimb (knuckle -> phalanx -> socket ->
+ * hooked talon, plus an inner dewclaw spur and an elbow spur). The chain is authored along -Y
+ * so applyMonstrousWingHandPose() can drive it with baked 2-bone IK: planted on the floor at
+ * rest, folded back over the leading arm when gliding / beating.
+ */
+function buildWingHand(
+  side: -1 | 1,
+  armMat: THREE.Material,
+  fleshMat: THREE.Material,
+  clawMat: THREE.Material,
+  spurMat: THREE.Material,
+  len1: number,
+  len2: number
+): WingHandHandle {
+  const base = new THREE.Group();
+  base.name = side < 0 ? 'WingHand_L' : 'WingHand_R';
+
+  const upper = new THREE.Group();
+  base.add(upper);
+  addWingSegment(upper, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -len1, 0), 0.088, 0.064, armMat, 11, 9);
+
+  const lower = new THREE.Group();
+  lower.position.set(0, -len1, 0);
+  upper.add(lower);
+
+  // Fleshy elbow knuckle + small back-swept condyle spur
+  const elbowKnuckle = new THREE.Mesh(
+    applyCavityAO(
+      new THREE.DodecahedronGeometry(0.074, 1),
+      (_x, y) => 0.58 + 0.42 * Math.max(0, y / 0.074)
+    ),
+    fleshMat
+  );
+  elbowKnuckle.scale.set(1.1, 0.9, 0.95);
+  elbowKnuckle.castShadow = true;
+  lower.add(elbowKnuckle);
+  const elbowSpur = new THREE.Mesh(createCurvedClawGeo(0.16, 0.03, 0.55, 5, 5), spurMat);
+  orientWingClaw(
+    elbowSpur,
+    new THREE.Vector3(0.02, 0.02, side * 0.05),
+    new THREE.Vector3(0.32, 0.72, side * 0.62).normalize()
+  );
+  elbowSpur.castShadow = true;
+  lower.add(elbowSpur);
+
+  addWingSegment(lower, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -len2, 0), 0.07, 0.048, armMat, 11, 8);
+
+  // Claw hub (palm) at the end of the forearm, carrying the 2-finger raptorial hand
+  const claws = new THREE.Group();
+  claws.position.set(0, -len2, 0);
+  lower.add(claws);
+
+  const palm = new THREE.Mesh(
+    applyCavityAO(
+      new THREE.DodecahedronGeometry(0.084, 1),
+      (_x, y) => 0.58 + 0.42 * Math.max(0, y / 0.084)
+    ),
+    armMat
+  );
+  palm.scale.set(1.25, 0.85, 1.2);
+  palm.castShadow = true;
+  claws.add(palm);
+
+  // 2-finger raptorial claws: knuckle -> phalanx -> talon socket -> hooked talon, splayed forward/outboard
+  for (const fingerSide of [1, -1] as const) {
+    const fingerRoot = new THREE.Group();
+    fingerRoot.position.set(0.055, -0.01, side * fingerSide * 0.076);
+    fingerRoot.rotation.y = -side * fingerSide * 0.22;
+    claws.add(fingerRoot);
+
+    const knuckle = new THREE.Mesh(
+      applyCavityAO(new THREE.DodecahedronGeometry(0.044, 1)),
+      fleshMat
+    );
+    knuckle.castShadow = true;
+    fingerRoot.add(knuckle);
+
+    addWingSegment(
+      fingerRoot,
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0.2, -0.085, 0),
+      0.042,
+      0.028,
+      armMat,
+      6,
+      6
+    );
+
+    const talonSocket = new THREE.Mesh(createSocketCollarGeo(0.031, 0.056), fleshMat);
+    orientWingClaw(talonSocket, new THREE.Vector3(0.2, -0.085, 0), new THREE.Vector3(0.9, -0.42, 0));
+    fingerRoot.add(talonSocket);
+
+    const talon = new THREE.Mesh(createCurvedClawGeo(0.38, 0.036, 0.95, 8, 6), clawMat);
+    // Talon base axis keeps going forward/down; the hook curls further down into the floor.
+    orientWingBasis(
+      talon,
+      new THREE.Vector3(0.9, -0.42, side * fingerSide * 0.1).normalize(),
+      new THREE.Vector3(0, 1, 0)
+    );
+    talon.position.set(0.2, -0.085, 0);
+    talon.castShadow = true;
+    fingerRoot.add(talon);
+  }
+
+  // Inner dewclaw spur on the palm
+  const dewclaw = new THREE.Mesh(createCurvedClawGeo(0.18, 0.026, 0.72, 6, 5), spurMat);
+  orientWingBasis(
+    dewclaw,
+    new THREE.Vector3(0.62, -0.68, side * -0.38).normalize(),
+    new THREE.Vector3(0.4, 0.75, 0).normalize()
+  );
+  dewclaw.position.set(0.02, 0.0, side * -0.078);
+  dewclaw.castShadow = true;
+  claws.add(dewclaw);
+
+  return { base, upper, lower, claws, len1, len2 };
+}
+
+/**
+ * Poses a wing-hand from the smoothed `spread` (0.28 rest -> 1.0 glide) and the wing-beat wave.
+ * Planted (rest): baked 2-bone IK from the high wing wrist down to a floor target ahead/outboard,
+ * with elbows bent and the 2-finger talons set on the floor (palm height follows the body's
+ * breathing/crouch so the tips stay grounded). Tucked (glide / beat): folded back over the leading
+ * arm like a wing claw, clear of the membrane. The two poses are blended with slerps, so the
+ * spread lerp swings the hands down to plant and back up with a small reach/settle.
+ */
+function applyMonstrousWingHandPose(
+  wing: MonstrousWingHandle,
+  side: -1 | 1,
+  spread: number,
+  flapWave: number,
+  time: number,
+  handFloorOffset = 0
+): void {
+  const hand = wing.hand;
+  const s = THREE.MathUtils.clamp(spread, 0, 1);
+  const scale = wing.scale;
+
+  // Wrist position in bodyGroup-local coordinates (the wing root carries no rotation, so the
+  // hand's local axes are the model axes: +X forward, +Y up, outboard = side * Z).
+  wing.root.updateMatrix();
+  wing.sweep.updateMatrix();
+  wing.flap.updateMatrix();
+  wing.wrist.updateMatrix();
+  const chain = new THREE.Matrix4()
+    .multiplyMatrices(wing.root.matrix, wing.sweep.matrix)
+    .multiply(wing.flap.matrix)
+    .multiply(wing.wrist.matrix);
+  const P = new THREE.Vector3().setFromMatrixPosition(chain);
+  const body = wing.root.parent;
+  // Floor in body-local space: the body-local plane the feet stand on (y = 0 in root space),
+  // plus an optional slope offset so each hand plants on the terrain under its own claws.
+  const floorY = (body ? -body.position.y : -0.8464) + handFloorOffset;
+
+  hand.base.position.copy(P).sub(wing.root.position);
+  hand.base.quaternion.identity();
+
+  const L1 = hand.len1;
+  const L2 = hand.len2;
+
+  // Tuck weight: 0 = planted (rest), 1 = folded away (gliding). The spread lerp drives the
+  // swing down/up; a fresh wing beat also snaps the hands tucked.
+  const tuckRaw = THREE.MathUtils.smoothstep(s, WING_HAND_TUCK_START, WING_HAND_TUCK_END);
+  const tuck = Math.min(1, Math.max(tuckRaw, flapWave * 1.7));
+  const plantW = 1 - tuck;
+
+  // ---- Planted target: a floor point ahead/outboard; the palm follows the body's breath/crouch ----
+  const settle = Math.sin(Math.PI * Math.min(1, tuckRaw / 0.3));
+  const plantT = new THREE.Vector3(
+    (WING_HAND_PLANT_X + 0.05 * settle) * scale,
+    floorY + (WING_HAND_PALM_HEIGHT + 0.012 * settle) * scale,
+    side * WING_HAND_PLANT_OUT * scale
+  );
+  // Elbow pole: splayed up/outboard/forward like a wyvern bracing on its wing-hands.
+  const plantPole = new THREE.Vector3(0.05, 0.55, side * 0.83);
+
+  // ---- Tucked target: a compact forward "Z" folded against the leading edge, relative to the wrist.
+  //      The upper arm reaches forward/outboard above the leading spar; the forearm folds back to
+  //      just over the wrist and the talons curl inboard, so each hand stays on its own side (no
+  //      crossing over the back), clear of the membrane and low enough not to raise the silhouette.
+  const tuckDir1 = new THREE.Vector3(0.55, 0.22, side * 0.8).normalize();
+  const tuckDir2 = new THREE.Vector3(-0.6, 0.06, side * -0.8).normalize();
+  const tuckElbow = new THREE.Vector3().copy(P).addScaledVector(tuckDir1, L1);
+  const tuckClaw = new THREE.Vector3().copy(tuckElbow).addScaledVector(tuckDir2, L2);
+  const q3t = wingQuatFromFwdUp(
+    new THREE.Vector3(-0.55, 0.12, side * -0.83).normalize(),
+    new THREE.Vector3(0.1, 1, 0),
+    new THREE.Quaternion()
+  );
+
+  // ---- Blend the targets (not the joint angles) so the hand stays above the floor while it
+  //      swings between the tucked fold and the planted brace, then solve one 2-bone IK. ----
+  const target = new THREE.Vector3().copy(tuckClaw).lerp(plantT, plantW);
+  // A little upward arc mid-swing keeps the claws clear of the ground until they plant.
+  target.y += 0.09 * Math.sin(Math.PI * tuck) * scale;
+  const pole = new THREE.Vector3().copy(tuckDir1).lerp(plantPole, plantW);
+  const toT = target.sub(P);
+  let dist = toT.length();
+  if (dist < 1e-4) {
+    toT.set(0, -1, 0);
+    dist = 0.1;
+  }
+  const aim = toT.clone().divideScalar(dist);
+  const reach = THREE.MathUtils.clamp(dist, Math.abs(L1 - L2) + 0.06, L1 + L2 - 0.02);
+  const a = (L1 * L1 - L2 * L2 + reach * reach) / (2 * reach);
+  const h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
+  const perp = pole.addScaledVector(aim, -pole.dot(aim));
+  if (perp.lengthSq() < 1e-6) perp.set(0, 1, 0);
+  perp.normalize();
+  const elbow = new THREE.Vector3().copy(P).addScaledVector(aim, a).addScaledVector(perp, h);
+  const reachT = new THREE.Vector3().copy(P).addScaledVector(aim, reach);
+  const dir1 = elbow.clone().sub(P).normalize();
+  const dir2 = reachT.clone().sub(elbow).normalize();
+  const q1 = wingQuatFromDown(dir1, new THREE.Quaternion());
+  const q2 = wingQuatFromDown(dir2, new THREE.Quaternion());
+  // At rest the talons keep the model axes (authored forward/down); in flight they rotate with the fold.
+  const q3 = new THREE.Quaternion().slerp(q3t, tuck);
+  hand.upper.quaternion.copy(q1);
+  hand.lower.quaternion.copy(q1).invert().multiply(q2);
+  hand.claws.quaternion.copy(q2).invert().multiply(q3);
+  // Subtle planted "press": the elbows ease with breathing while grounded (vanishes when tucked).
+  void time;
 }
 
 interface MembranePanelOpts {
@@ -1577,7 +1857,11 @@ function buildMonstrousWing(
   membraneMat: THREE.Material,
   armMat: THREE.Material,
   clawMat: THREE.Material,
-  scale = 1
+  scale = 1,
+  handArmMat: THREE.Material = armMat,
+  handFleshMat: THREE.Material = armMat,
+  handClawMat: THREE.Material = clawMat,
+  handSpurMat: THREE.Material = clawMat
 ): MonstrousWingHandle {
   const root = new THREE.Group();
   root.name = side < 0 ? 'MonstrousWing_L' : 'MonstrousWing_R';
@@ -1766,8 +2050,31 @@ function buildMonstrousWing(
   tipNode.position.copy(T1);
   flap.add(tipNode);
 
-  applyMonstrousWingPose({ root, sweep, flap, elbow, wrist, tipNode }, side, WING_REST_SPREAD, 0, 0);
-  return { root, sweep, flap, elbow, wrist, tipNode };
+  // Landing wing-hand: a long two-segment forelimb with a 2-finger raptorial claw, hung off the
+  // wing root (not the swinging flap) so its planted pose can be solved in model axes.
+  const hand = buildWingHand(
+    side,
+    handArmMat,
+    handFleshMat,
+    handClawMat,
+    handSpurMat,
+    WING_HAND_LEN_UPPER * scale,
+    WING_HAND_LEN_LOWER * scale
+  );
+  root.add(hand.base);
+
+  const handle: MonstrousWingHandle = {
+    root,
+    sweep,
+    flap,
+    elbow,
+    wrist,
+    tipNode,
+    hand,
+    scale,
+  };
+  applyMonstrousWingPose(handle, side, WING_REST_SPREAD, 0, 0);
+  return handle;
 }
 
 /**
@@ -1781,7 +2088,8 @@ function applyMonstrousWingPose(
   side: -1 | 1,
   spread: number,
   flapWave: number,
-  time: number
+  time: number,
+  handFloorOffset = 0
 ): void {
   const s = THREE.MathUtils.clamp(spread, 0, 1);
   const idle = 1 - s * 0.55;
@@ -1802,6 +2110,7 @@ function applyMonstrousWingPose(
     0.10 + 0.11 * (1 - s) + Math.sin(time * 1.1 + side * 0.5) * 0.006 * idle,
     side * (0.26 + 0.15 * (1 - s))
   );
+  applyMonstrousWingHandPose(wing, side, spread, flapWave, time, handFloorOffset);
 }
 
 /**
@@ -3491,8 +3800,28 @@ export function buildXenogorgon3DMesh(
 
   if (isWinged && wingMembraneMat && wingArmMat) {
     // Monstrous Wings replace the clawed forelimbs entirely; the wing roots sit high on the upper back.
-    wingLeft = buildMonstrousWing(-1, wingMembraneMat, wingArmMat, boneMat);
-    wingRight = buildMonstrousWing(1, wingMembraneMat, wingArmMat, boneMat);
+    wingLeft = buildMonstrousWing(
+      -1,
+      wingMembraneMat,
+      wingArmMat,
+      boneMat,
+      1,
+      chitinMat,
+      fleshMat,
+      spikeMat,
+      boneMat
+    );
+    wingRight = buildMonstrousWing(
+      1,
+      wingMembraneMat,
+      wingArmMat,
+      boneMat,
+      1,
+      chitinMat,
+      fleshMat,
+      spikeMat,
+      boneMat
+    );
     bodyGroup.add(wingLeft.root, wingRight.root);
     leftArmHandle = {
       shoulder: wingLeft.root,
@@ -4340,8 +4669,34 @@ export function buildXenogorgon3DMesh(
           wingTarget = Math.max(wingTarget, 0.55 + 0.45 * Math.min(1, flapImpulse * 1.5));
         }
         monstrousWingSpread = THREE.MathUtils.damp(monstrousWingSpread, wingTarget, 7.5, safeDt);
-        applyMonstrousWingPose(wingLeft, -1, monstrousWingSpread, flapWave, time);
-        applyMonstrousWingPose(wingRight, 1, monstrousWingSpread, flapWave, time);
+
+        // Planted hands follow the ground under each claw: on sloped terrain the palm target is
+        // offset to the terrain height at that hand's world spot (the editor preview and airborne
+        // frames keep the flat body plane, and the effect is clamped so it never reaches absurdly).
+        let handFloorLeft = 0;
+        let handFloorRight = 0;
+        if (!treadmillMode && worldPos && groundHeightAt) {
+          const rootScaleY = Math.max(0.05, root.scale.y);
+          const cosY = Math.cos(root.rotation.y);
+          const sinY = Math.sin(root.rotation.y);
+          for (const side of [-1, 1] as const) {
+            const wx =
+              root.position.x +
+              rootScaleY * (WING_HAND_PLANT_X * cosY + side * WING_HAND_PLANT_OUT * sinY);
+            const wz =
+              root.position.z +
+              rootScaleY * (-WING_HAND_PLANT_X * sinY + side * WING_HAND_PLANT_OUT * cosY);
+            const off = THREE.MathUtils.clamp(
+              (groundHeightAt(wx, wz) - root.position.y) / rootScaleY,
+              -0.35,
+              0.35
+            );
+            if (side < 0) handFloorLeft = off;
+            else handFloorRight = off;
+          }
+        }
+        applyMonstrousWingPose(wingLeft, -1, monstrousWingSpread, flapWave, time, handFloorLeft);
+        applyMonstrousWingPose(wingRight, 1, monstrousWingSpread, flapWave, time, handFloorRight);
       } else if (slashTimer > 0) {
         const swing = Math.sin((1 - slashTimer / 0.18) * Math.PI);
         if (slashDir >= 0) {

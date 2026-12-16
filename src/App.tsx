@@ -4,6 +4,8 @@ import { ArchiveModal } from './components/ArchiveModal';
 import { EvolutionChoiceModal } from './components/EvolutionChoiceModal';
 import { EvolutionModal, EvolutionTab } from './components/EvolutionModal';
 import { Prologue } from './components/Prologue';
+import { PrologueBreakout } from './components/PrologueBreakout';
+import { PROLOGUE_POST_PANELS, PROLOGUE_PRE_PANELS } from './game/story';
 import { GameHud } from './components/GameHud';
 import { StatusModal } from './components/StatusModal';
 import { TitleOverlay } from './components/TitleOverlay';
@@ -154,7 +156,9 @@ export default function App() {
   const [evolutionTab, setEvolutionTab] = useState<EvolutionTab>('upgrades');
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiveEntryId, setArchiveEntryId] = useState<string | null>(null);
-  const [prologueOpen, setPrologueOpen] = useState(false);
+  // The prologue is now a three-step sequence: intro cards, the playable breakout, then the closing cards.
+  const [prologueStep, setPrologueStep] = useState<'pre' | 'breakout' | 'post' | null>(null);
+  const prologueOpen = prologueStep !== null;
   const [floatingTexts, setFloatingTexts] = useState<ProjectedFloatText[]>([]);
   const [acousticCues, setAcousticCues] = useState<AcousticCue[]>([]);
 
@@ -206,7 +210,7 @@ export default function App() {
     // First visit: offer the prologue before the title screen.
     try {
       if (window.localStorage.getItem('xenogorgon_prologue_seen_v1') !== '1') {
-        setPrologueOpen(true);
+        setPrologueStep('pre');
       }
     } catch {
       // ignore
@@ -262,7 +266,7 @@ export default function App() {
       engine.debugTeleportToSite('perimeter');
     }
     if (params.get('prologue') === '1') {
-      setPrologueOpen(true);
+      setPrologueStep('pre');
     }
 
     engine.startLoop();
@@ -386,7 +390,7 @@ export default function App() {
   }, []);
 
   const handleOpenPrologue = useCallback(() => {
-    setPrologueOpen(true);
+    setPrologueStep('pre');
   }, []);
 
   const markPrologueSeen = useCallback(() => {
@@ -397,14 +401,26 @@ export default function App() {
     }
   }, []);
 
+  /** Skip, or the closing card's Begin: the prologue is over. */
   const handleClosePrologue = useCallback(() => {
     markPrologueSeen();
-    setPrologueOpen(false);
+    setPrologueStep(null);
   }, [markPrologueSeen]);
 
+  /** The intro cards hand over to the playable breakout; the closing cards end the sequence. */
   const handlePrologueFinished = useCallback(() => {
+    if (prologueStep === 'pre') {
+      setPrologueStep('breakout');
+      return;
+    }
     markPrologueSeen();
-  }, [markPrologueSeen]);
+    setPrologueStep(null);
+  }, [prologueStep, markPrologueSeen]);
+
+  /** Breakout done (escaped or skipped): show the closing cards. */
+  const handleBreakoutDone = useCallback(() => {
+    setPrologueStep('post');
+  }, []);
 
   const handleSelectForm = useCallback((form: EvolvedForm) => {
     engineRef.current?.setActiveEvolvedForm(form);
@@ -564,7 +580,26 @@ export default function App() {
         onClose={handleCloseArchive}
       />
 
-      <Prologue open={prologueOpen} onClose={handleClosePrologue} onFinished={handlePrologueFinished} />
+      {prologueStep === 'pre' && (
+        <Prologue
+          open
+          panels={PROLOGUE_PRE_PANELS}
+          finishLabel="Break out"
+          onClose={handleClosePrologue}
+          onFinished={handlePrologueFinished}
+        />
+      )}
+
+      {prologueStep === 'breakout' && <PrologueBreakout open onDone={handleBreakoutDone} />}
+
+      {prologueStep === 'post' && (
+        <Prologue
+          open
+          panels={PROLOGUE_POST_PANELS}
+          onClose={handleClosePrologue}
+          onFinished={handlePrologueFinished}
+        />
+      )}
     </main>
   );
 }

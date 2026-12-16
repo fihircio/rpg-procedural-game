@@ -8,6 +8,10 @@ export interface PrologueProps {
   onClose: () => void;
   /** Called once when the player reaches the end (not on skip) — optional. */
   onFinished?: () => void;
+  /** Which panels to show; defaults to the whole prologue. */
+  panels?: ProloguePanel[];
+  /** Label of the primary button on the last panel; defaults to "Begin". */
+  finishLabel?: string;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1709,8 +1713,15 @@ const ART_COMPONENTS: Record<ArtKey, React.FC> = {
   clutch: ClutchArt,
 };
 
-export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished }) => {
-  const total = PROLOGUE_PANELS.length;
+export const Prologue: React.FC<PrologueProps> = ({
+  open,
+  onClose,
+  onFinished,
+  panels,
+  finishLabel = 'Begin',
+}) => {
+  const list = panels ?? PROLOGUE_PANELS;
+  const total = list.length;
   const [index, setIndex] = useState(0);
   const [direction, setDirection] = useState<'forward' | 'back'>('forward');
   const finishedRef = useRef(false);
@@ -1734,11 +1745,11 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
   }, [open]);
 
   const finish = useCallback(() => {
-    if (!finishedRef.current) {
-      finishedRef.current = true;
-      onFinished?.();
-    }
-    onClose();
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    // With an onFinished handler the parent owns what happens next (next stage or close).
+    if (onFinished) onFinished();
+    else onClose();
   }, [onFinished, onClose]);
 
   const goNext = useCallback(() => {
@@ -1852,7 +1863,7 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
   if (!open || total === 0) return null;
 
   const safeIndex = Math.min(index, total - 1);
-  const panel = PROLOGUE_PANELS[safeIndex];
+  const panel = list[safeIndex] ?? list[0];
   const isClearing = panel.art === 'clutch';
   const accent = isClearing ? '#67e8f9' : '#fbbf24';
   const isLast = safeIndex === total - 1;
@@ -2076,7 +2087,7 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
             <div className="order-3 col-span-2 flex flex-col items-center gap-1.5 md:order-2 md:col-span-1">
               <div data-testid="prologue-progress" className="flex items-center gap-3">
                 <div className="flex items-center gap-0.5" role="group" aria-label="Prologue progress">
-                  {PROLOGUE_PANELS.map((item, dotIndex) => {
+                  {list.map((item, dotIndex) => {
                     const active = dotIndex === safeIndex;
                     return (
                       <button
@@ -2137,7 +2148,7 @@ export const Prologue: React.FC<PrologueProps> = ({ open, onClose, onFinished })
                 }}
                 className="group inline-flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg bg-[#22d3ee] px-5 py-2.5 font-display text-[15px] font-bold tracking-wide text-[#051519] shadow-[0_6px_24px_rgba(34,211,238,0.25)] transition-colors hover:bg-[#67e8f9] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#67e8f9] sm:px-6 sm:py-3 sm:text-base"
               >
-                {isLast ? 'Begin' : 'Next'}{' '}
+                {isLast ? finishLabel : 'Next'}{' '}
                 <span aria-hidden="true" className="inline-block transition-transform duration-200 group-hover:translate-x-0.5">
                   →
                 </span>

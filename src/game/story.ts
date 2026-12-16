@@ -14,6 +14,8 @@ export interface ProloguePanel {
   lines: string[];
   /** Which illustration motif the prologue screen draws for this panel. */
   art: 'site' | 'dodo' | 'trial' | 'tongues' | 'breach' | 'clutch';
+  /** 'pre' panels lead into the playable breakout; 'post' panels follow it. */
+  phase: 'pre' | 'post';
 }
 
 export const PROLOGUE_PANELS: ProloguePanel[] = [
@@ -26,6 +28,7 @@ export const PROLOGUE_PANELS: ProloguePanel[] = [
       'All they needed was one clean sample: SCP-50109802 — recovered from the glacier, older than the ice itself.',
     ],
     art: 'site',
+    phase: 'pre',
   },
   {
     id: 'dodo',
@@ -36,6 +39,7 @@ export const PROLOGUE_PANELS: ProloguePanel[] = [
       'In the projection ring, the dodo they were promised never appeared.',
     ],
     art: 'dodo',
+    phase: 'pre',
   },
   {
     id: 'reaction',
@@ -46,6 +50,7 @@ export const PROLOGUE_PANELS: ProloguePanel[] = [
       'Something in the sample was not going to wait for the protocol.',
     ],
     art: 'trial',
+    phase: 'pre',
   },
   {
     id: 'tongues',
@@ -56,6 +61,7 @@ export const PROLOGUE_PANELS: ProloguePanel[] = [
       'It was not the dodo. It was older than the dodo. It was the mother.',
     ],
     art: 'tongues',
+    phase: 'post',
   },
   {
     id: 'breach',
@@ -65,6 +71,7 @@ export const PROLOGUE_PANELS: ProloguePanel[] = [
       'It ate every professor in the room — then it went out through the research station and into the trees.',
     ],
     art: 'breach',
+    phase: 'post',
   },
   {
     id: 'clutch',
@@ -75,6 +82,7 @@ export const PROLOGUE_PANELS: ProloguePanel[] = [
       'You are the last egg she left behind.',
     ],
     art: 'clutch',
+    phase: 'post',
   },
   {
     id: 'begin',
@@ -85,8 +93,13 @@ export const PROLOGUE_PANELS: ProloguePanel[] = [
       'Read what they wrote. And when the Apex Dreadgorgon comes — remember where you came from.',
     ],
     art: 'clutch',
+    phase: 'post',
   },
 ];
+
+/** The cards shown before the playable breakout, and the ones shown after it. */
+export const PROLOGUE_PRE_PANELS: ProloguePanel[] = PROLOGUE_PANELS.filter((p) => p.phase === 'pre');
+export const PROLOGUE_POST_PANELS: ProloguePanel[] = PROLOGUE_PANELS.filter((p) => p.phase === 'post');
 
 export interface ArchiveEntry {
   id: string;
