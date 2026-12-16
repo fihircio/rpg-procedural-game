@@ -34,6 +34,16 @@ import {
   WING_GLIDE_SPEED_MULT,
   WING_FLAP_IMPULSE,
   WING_FLAP_COOLDOWN,
+  WIND_DASH_WINDUP_SECONDS,
+  WIND_DASH_LUNGE_SECONDS,
+  WIND_DASH_SPEED,
+  WIND_DASH_DAMAGE_MULT,
+  WIND_DASH_KNOCKBACK,
+  WIND_DASH_HIT_PADDING,
+  WIND_DASH_RECOVER_SECONDS,
+  WIND_DASH_RECOVER_HIT_SECONDS,
+  WIND_DASH_MIN_RANGE,
+  WIND_DASH_MAX_RANGE,
 } from './rules';
 import { WorldProp } from './types';
 
@@ -382,3 +392,22 @@ test('Wing Glide and wing-flap constants are finite positive numbers', () => {
 
 
 
+
+test('the Prime wind dash is readable: telegraph window, reach and damage', () => {
+  // Enough warning to sidestep, but short enough to stay scary.
+  assert.ok(WIND_DASH_WINDUP_SECONDS >= 0.55 && WIND_DASH_WINDUP_SECONDS <= 0.9);
+  // The dash covers ~250 units: long enough to cross the mid-range band, short enough to dodge.
+  const reach = WIND_DASH_SPEED * WIND_DASH_LUNGE_SECONDS;
+  assert.ok(reach >= 200 && reach <= 300, `dash reaches ${reach} units`);
+  assert.ok(WIND_DASH_SPEED > 500, 'fast enough to read as a dash');
+  // It hits softer than the ember slam and leaves her open, especially on a miss.
+  assert.ok(WIND_DASH_DAMAGE_MULT > 0 && WIND_DASH_DAMAGE_MULT < 1);
+  assert.ok(WIND_DASH_KNOCKBACK > 0);
+  assert.ok(WIND_DASH_HIT_PADDING > 0);
+  assert.ok(WIND_DASH_RECOVER_SECONDS >= 1.0);
+  assert.ok(WIND_DASH_RECOVER_HIT_SECONDS >= WIND_DASH_RECOVER_SECONDS);
+  // Only chosen in the mid-range band.
+  assert.ok(WIND_DASH_MIN_RANGE > 0);
+  assert.ok(WIND_DASH_MIN_RANGE < WIND_DASH_MAX_RANGE);
+  assert.ok(WIND_DASH_MAX_RANGE <= 600);
+});

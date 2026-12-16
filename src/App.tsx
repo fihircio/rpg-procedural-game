@@ -268,6 +268,9 @@ export default function App() {
     if (params.get('prologue') === '1') {
       setPrologueStep('pre');
     }
+    if (params.get('boss') === '1') {
+      engine.debugSpawnBoss();
+    }
 
     engine.startLoop();
 

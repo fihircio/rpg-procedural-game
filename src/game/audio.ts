@@ -1297,4 +1297,229 @@ export class SoundEngine {
       osc.stop(t + e.dur + 0.02);
     }
   }
+
+  /* ----------------------- Living Site-501 residents ----------------------- */
+
+  /** A dodo's indignant squawk: two nasal, pitch-bent notes (baw-KAW). */
+  public playDodoSquawk(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const notes = [
+      { at: 0, from: 640, to: 440, dur: 0.12, peak: 0.22 },
+      { at: 0.11, from: 560, to: 330, dur: 0.17, peak: 0.17 },
+    ];
+    for (const n of notes) {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + n.at;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(this.pitchJitter(n.from, 0.06), t);
+      osc.frequency.exponentialRampToValueAtTime(this.pitchJitter(n.to, 0.08), t + n.dur);
+
+      // Nasal band-pass gives the "bawk" its kazoo-ish bite.
+      const formant = this.ctx.createBiquadFilter();
+      formant.type = 'bandpass';
+      formant.frequency.setValueAtTime(1080, t);
+      formant.Q.value = 2.4;
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(n.peak, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + n.dur);
+
+      osc.connect(formant);
+      formant.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + n.dur + 0.02);
+    }
+  }
+
+  /** Stubby wings flapping in panic: a handful of soft feathery puffs. */
+  public playDodoFlutter(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    for (let i = 0; i < 4; i++) {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + i * 0.07;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(this.pitchJitter(780 - i * 55, 0.12), t);
+      filter.Q.value = 1.1;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.13 - i * 0.02, t + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.075);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+      src.start(t);
+      src.stop(t + 0.09);
+    }
+  }
+
+  /** A startled Site researcher: a short, wobbly, very human yelp. */
+  public playResearcherYelp(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const base = this.pitchJitter(1, 0.1);
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(300 * base, now);
+    osc.frequency.exponentialRampToValueAtTime(560 * base, now + 0.07);
+    osc.frequency.exponentialRampToValueAtTime(330 * base, now + 0.23);
+
+    // A fast wobble sells the panic.
+    const vib = this.ctx.createOscillator();
+    vib.type = 'sine';
+    vib.frequency.setValueAtTime(27, now);
+    const vibGain = this.ctx.createGain();
+    vibGain.gain.setValueAtTime(22, now);
+    vib.connect(vibGain);
+    vibGain.connect(osc.frequency);
+
+    // Voice-ish formant.
+    const formant = this.ctx.createBiquadFilter();
+    formant.type = 'bandpass';
+    formant.frequency.setValueAtTime(940, now);
+    formant.Q.value = 1.5;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.2, now + 0.022);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
+
+    osc.connect(formant);
+    formant.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.28);
+    vib.start(now);
+    vib.stop(now + 0.28);
+  }
+
+  /** A cornered researcher's trembling whimper. */
+  public playResearcherCower(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(this.pitchJitter(235, 0.07), now);
+    osc.frequency.exponentialRampToValueAtTime(175, now + 0.32);
+
+    const trem = this.ctx.createOscillator();
+    trem.type = 'sine';
+    trem.frequency.setValueAtTime(9.5, now);
+    const tremGain = this.ctx.createGain();
+    tremGain.gain.setValueAtTime(0.035, now);
+    trem.connect(tremGain);
+    tremGain.connect(osc.frequency);
+
+    const lowpass = this.ctx.createBiquadFilter();
+    lowpass.type = 'lowpass';
+    lowpass.frequency.setValueAtTime(780, now);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.13, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+
+    osc.connect(lowpass);
+    lowpass.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.38);
+    trem.start(now);
+    trem.stop(now + 0.38);
+  }
+
+  /** A small greedy gulp — the matriarch finishing off a Site-501 resident. */
+  public playResidentGulp(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(185, now);
+    osc.frequency.exponentialRampToValueAtTime(62, now + 0.16);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.26, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.2);
+  }
+
+  /* ------------------------- The Prime's wind tongue ------------------------ */
+
+  /** Wind tongue windup: an airy hiss that rises and gathers for the dash. */
+  public playWindCharge(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 2.0;
+    filter.frequency.setValueAtTime(320, now);
+    filter.frequency.exponentialRampToValueAtTime(1750, now + 0.58);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.16, now + 0.48);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.64);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.66);
+  }
+
+  /** Wind tongue launch: a ripping dash whoosh with a low doppler body. */
+  public playWindDash(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Ripping air
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 0.8;
+    filter.frequency.setValueAtTime(2200, now);
+    filter.frequency.exponentialRampToValueAtTime(300, now + 0.44);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.46, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.52);
+
+    // Falling doppler body
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(120, now + 0.34);
+    const oGain = this.ctx.createGain();
+    oGain.gain.setValueAtTime(0.3, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    osc.connect(oGain);
+    oGain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.4);
+  }
 }

@@ -381,6 +381,9 @@ export interface Enemy {
   alertedByNoiseTimer?: number;
   altZ2D?: number;
   homeAltZ?: number;
+  /** Site residents: last frame's panic / cornered state, for one-shot vocal cues. */
+  residentPanic?: boolean;
+  residentCowering?: boolean;
 }
 
 export interface Projectile {

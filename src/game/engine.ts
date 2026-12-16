@@ -176,6 +176,16 @@ import {
   WING_GLIDE_MAX_FALL_SPEED,
   WING_GLIDE_MIN_HEIGHT,
   WING_GLIDE_SPEED_MULT,
+  WIND_DASH_DAMAGE_MULT,
+  WIND_DASH_HIT_PADDING,
+  WIND_DASH_KNOCKBACK,
+  WIND_DASH_LUNGE_SECONDS,
+  WIND_DASH_MAX_RANGE,
+  WIND_DASH_MIN_RANGE,
+  WIND_DASH_RECOVER_HIT_SECONDS,
+  WIND_DASH_RECOVER_SECONDS,
+  WIND_DASH_SPEED,
+  WIND_DASH_WINDUP_SECONDS,
 } from './rules';
 import {
   AcidCrater,
@@ -1015,6 +1025,22 @@ export class GameEngine {
         forelimbType: on ? 'monstrous_wings' : 'raptorial_2finger',
       },
     });
+  }
+
+  /** Test hook (URL parameter): spawn the Apex Dreadgorgon straight away. */
+  public debugSpawnBoss(): void {
+    this.bossSpawnTimer = 115;
+    this.spawnEnemyAtRing(260, 'boss');
+    this.audio.playBossAlert();
+    this.spawnFloatingText(
+      this.player.x,
+      this.player.y,
+      'APEX DREADGORGON NEARBY!',
+      '#f97316',
+      1.3,
+      '☠️',
+      'alert'
+    );
   }
 
   /** Test hook (URL parameter): put the player at Site-501 or the perimeter post. */
@@ -5615,8 +5641,10 @@ export class GameEngine {
       }
       this.spawnFloatingText(en.x, en.y, `+${pts} · +${killBio} Bio`, '#34d399', 1.15, undefined, undefined, en.radius * 2.4);
       if (en.kind === 'dodo') {
+        this.audio.playResidentGulp();
         this.spawnFloatingText(en.x, en.y, '…dodo.', '#fbbf24', 0.95, undefined, undefined, en.radius * 3.4);
       } else if (en.kind === 'researcher') {
+        this.audio.playResidentGulp();
         this.spawnFloatingText(
           en.x,
           en.y,
@@ -5756,6 +5784,27 @@ export class GameEngine {
     const spooked = distToPlayer < panicDist || en.hitFlash > 0;
     const cornered = !isDodo && spooked && distToPlayer < 78;
 
+    // One-shot vocal cues: first fright (a squawk / yelp) and a cornered researcher's whimper.
+    const wasPanicked = en.residentPanic ?? false;
+    if (spooked && !wasPanicked) {
+      if (isDodo) {
+        this.audio.playDodoSquawk();
+        this.audio.playDodoFlutter();
+      } else {
+        this.audio.playResearcherYelp();
+      }
+      this.residentChatCooldown = Math.max(this.residentChatCooldown, isDodo ? 1.8 : 2.4);
+    }
+    en.residentPanic = spooked;
+    if (!isDodo) {
+      const wasCowering = en.residentCowering ?? false;
+      if (cornered && !wasCowering) {
+        this.audio.playResearcherCower();
+        this.residentChatCooldown = Math.max(this.residentChatCooldown, 2.0);
+      }
+      en.residentCowering = cornered;
+    }
+
     if (spooked) {
       if (cornered) {
         // Too close: freeze, crouch and shield their head.
@@ -5774,7 +5823,7 @@ export class GameEngine {
         en.vy = lerp(en.vy, Math.sin(away) * speed, Math.min(1, dt * 7));
         // Nervous chatter, shared cooldown so the room doesn't babble at once.
         if (this.residentChatCooldown <= 0 && distToPlayer < 215) {
-          this.residentChatCooldown = isDodo ? 3.2 : 4.4;
+          this.residentChatCooldown = isDodo ? 2.8 : 3.4;
           const line = isDodo
             ? DODO_CHATTER[Math.floor(Math.random() * DODO_CHATTER.length)]
             : RESEARCHER_LINES[Math.floor(Math.random() * RESEARCHER_LINES.length)];
@@ -5788,6 +5837,14 @@ export class GameEngine {
             undefined,
             en.radius * 2.6
           );
+          if (isDodo) {
+            this.audio.playDodoSquawk();
+            if (Math.random() < 0.5) this.audio.playDodoFlutter();
+          } else if (cornered) {
+            this.audio.playResearcherCower();
+          } else {
+            this.audio.playResearcherYelp();
+          }
         }
       }
     } else {
@@ -5824,6 +5881,35 @@ export class GameEngine {
     en.gaitPhase += (Math.hypot(en.vx, en.vy) * dt) / 11;
     en.aggroState = spooked ? 'combat' : 'patrol';
     this.pushEnemyOutOfObstacles(en);
+  }
+
+  /** Wind streaks that mark the lane and reach of the Prime's telegraphed wind dash. */
+  private emitWindDashTelegraph(en: Enemy, tx: number, ty: number): void {
+    const dx = tx - en.x;
+    const dy = ty - en.y;
+    const rawDist = Math.hypot(dx, dy) || 1;
+    const ux = dx / rawDist;
+    const uy = dy / rawDist;
+    const reach = Math.max(60, Math.min(rawDist, WIND_DASH_SPEED * WIND_DASH_LUNGE_SECONDS));
+    for (let i = 0; i < 14; i++) {
+      const f = (i + 0.5) / 14;
+      this.spawnParticle({
+        x: en.x + ux * reach * f + (Math.random() - 0.5) * 26,
+        y: en.y + uy * reach * f + (Math.random() - 0.5) * 26,
+        z: 8 + Math.random() * 26,
+        vx: ux * 80 + (Math.random() - 0.5) * 26,
+        vy: uy * 80 + (Math.random() - 0.5) * 26,
+        vz: 8 + Math.random() * 16,
+        size: 2.4 + Math.random() * 2.4,
+        color: i % 3 === 0 ? '#e0f2fe' : '#67e8f9',
+        alpha: 0.92,
+        maxLife: 0.72,
+        gravity: -8,
+        kind: 'spark',
+      });
+    }
+    // A ring at the far end of the indicated lane shows how far the dash will reach.
+    this.emitAcousticRipple(en.x + ux * reach, en.y + uy * reach, 96, 38, '#67e8f9');
   }
 
   private tryUnlockBestiary(kind: Enemy['kind']): void {
@@ -6377,7 +6463,7 @@ export class GameEngine {
           en.angle = lerpAngle(en.angle, angleToPlayer, Math.min(1, dt * 4));
           en.vx = lerp(en.vx, Math.cos(angleToPlayer) * en.speed * speedMod, Math.min(1, dt * 4.5));
           en.vy = lerp(en.vy, Math.sin(angleToPlayer) * en.speed * speedMod, Math.min(1, dt * 4.5));
-          if (distToPlayer < 120 && en.stateTimer <= 0) {
+          if (distToPlayer < WIND_DASH_MIN_RANGE && en.stateTimer <= 0) {
             // Ember tongue — ground slam under the player.
             en.aiState = 'windup';
             en.stateTimer = 0.72;
@@ -6386,7 +6472,7 @@ export class GameEngine {
             this.audio.playTelegraph();
             this.spawnFloatingText(en.x, en.y, '🔥 EMBER TONGUE', '#fb923c', 1.15, undefined, undefined, en.radius * 2.6);
             this.emitAcousticRipple(en.x, en.y, 190, 70, '#fb923c');
-          } else if (distToPlayer >= 120 && distToPlayer < 460 && en.stateTimer <= 0) {
+          } else if (distToPlayer >= WIND_DASH_MIN_RANGE && distToPlayer < WIND_DASH_MAX_RANGE && en.stateTimer <= 0) {
             this.bossAttackCycle += 1;
             if (this.bossAttackCycle % 2 === 0) {
               // Brood tongue — a fan of bio-mortar shells.
@@ -6400,10 +6486,12 @@ export class GameEngine {
             } else {
               // Wind tongue — a telegraphed dash across the ground.
               en.aiState = 'charge';
-              en.stateTimer = 0.55;
+              en.stateTimer = WIND_DASH_WINDUP_SECONDS;
               en.telegraphX = p.x;
               en.telegraphY = p.y;
               this.audio.playTelegraph();
+              this.audio.playWindCharge();
+              this.emitWindDashTelegraph(en, p.x, p.y);
               this.spawnFloatingText(en.x, en.y, '🌪 WIND TONGUE', '#67e8f9', 1.15, undefined, undefined, en.radius * 2.6);
               this.emitAcousticRipple(en.x, en.y, 170, 64, '#67e8f9');
             }
@@ -6452,23 +6540,49 @@ export class GameEngine {
             const dashA = Math.atan2(en.telegraphY - en.y, en.telegraphX - en.x);
             en.angle = dashA;
             en.aiState = 'lunge';
-            en.stateTimer = 0.42;
-            en.vx = Math.cos(dashA) * 680;
-            en.vy = Math.sin(dashA) * 680;
+            en.stateTimer = WIND_DASH_LUNGE_SECONDS;
+            en.vx = Math.cos(dashA) * WIND_DASH_SPEED;
+            en.vy = Math.sin(dashA) * WIND_DASH_SPEED;
+            this.audio.playWindDash();
             en.telegraphX = en.x;
             en.telegraphY = en.y;
             this.emitAcousticRipple(en.x, en.y, 240, 60, '#67e8f9');
           }
         } else if (en.aiState === 'lunge') {
+          // A streaming wind trail behind the dash.
+          if (en.stateTimer > 0.05) {
+            for (let t = 0; t < 2; t++) {
+              this.spawnParticle({
+                x: en.x + (Math.random() - 0.5) * 44,
+                y: en.y + (Math.random() - 0.5) * 44,
+                z: 8 + Math.random() * 30,
+                vx: -en.vx * 0.14 + (Math.random() - 0.5) * 30,
+                vy: -en.vy * 0.14 + (Math.random() - 0.5) * 30,
+                vz: 6 + Math.random() * 14,
+                size: 2 + Math.random() * 3,
+                color: t === 0 ? '#e0f2fe' : '#67e8f9',
+                alpha: 0.9,
+                maxLife: 0.34,
+                gravity: -6,
+                kind: 'spark',
+              });
+            }
+          }
           if (en.stateTimer <= 0) {
             en.aiState = 'recover';
-            en.stateTimer = 1.3;
+            en.stateTimer = WIND_DASH_RECOVER_SECONDS;
             en.vx *= 0.3;
             en.vy *= 0.3;
-          } else if (distToPlayer <= p.radius + en.radius + 12) {
-            this.damagePlayer(en.damage * 0.7, 'Apex Dreadgorgon', Math.atan2(p.y - en.y, p.x - en.x), 380, en);
+          } else if (distToPlayer <= p.radius + en.radius + WIND_DASH_HIT_PADDING) {
+            this.damagePlayer(
+              en.damage * WIND_DASH_DAMAGE_MULT,
+              'Apex Dreadgorgon',
+              Math.atan2(p.y - en.y, p.x - en.x),
+              WIND_DASH_KNOCKBACK,
+              en
+            );
             en.aiState = 'recover';
-            en.stateTimer = 1.5;
+            en.stateTimer = WIND_DASH_RECOVER_HIT_SECONDS;
             en.vx *= 0.2;
             en.vy *= 0.2;
             this.emitAcousticRipple(p.x, p.y, 220, 70, '#67e8f9');

@@ -490,3 +490,26 @@ export const WING_GLIDE_SPEED_MULT = 1.55;
 export const WING_FLAP_IMPULSE = 85;
 /** Seconds between wing beats. */
 export const WING_FLAP_COOLDOWN = 1.6;
+
+// ---------------------------------------------------------------------------
+// The Prime's wind tongue (the Apex Dreadgorgon's telegraphed dash)
+// ---------------------------------------------------------------------------
+
+/** Seconds the wind tongue gathers (the telegraphed charge) before the dash. */
+export const WIND_DASH_WINDUP_SECONDS = 0.62;
+/** Seconds the dash itself lasts. */
+export const WIND_DASH_LUNGE_SECONDS = 0.4;
+/** Ground speed of the dash, in world units per second. */
+export const WIND_DASH_SPEED = 620;
+/** Fraction of the Prime's normal slam damage dealt by the dash. */
+export const WIND_DASH_DAMAGE_MULT = 0.65;
+/** Knockback applied on a wind-dash hit. */
+export const WIND_DASH_KNOCKBACK = 380;
+/** Extra hit radius beyond the two bodies for the dash contact test. */
+export const WIND_DASH_HIT_PADDING = 14;
+/** How long she is left open after the dash: a miss, then a hit. */
+export const WIND_DASH_RECOVER_SECONDS = 1.35;
+export const WIND_DASH_RECOVER_HIT_SECONDS = 1.5;
+/** Mid-range band where she chooses between the brood fan and the wind dash. */
+export const WIND_DASH_MIN_RANGE = 120;
+export const WIND_DASH_MAX_RANGE = 460;
