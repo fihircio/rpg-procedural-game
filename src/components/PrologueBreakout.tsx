@@ -91,6 +91,8 @@ export interface BreakoutToast {
   name: string;
   quote: string;
   accent: string;
+  /** performance.now() when the professor was eaten — drives per-toast expiry. */
+  at: number;
 }
 
 export interface BreakoutBanner {
@@ -131,7 +133,7 @@ const AUTO_BITE_COOLDOWN = 0.45;
 const ATTACK_COOLDOWN = 0.3;
 const ATTACK_DUR = 0.28;
 const GRAB_DUR = 0.58;
-const TOAST_MS = 2800;
+const TOAST_MS = 3000;
 const BANNER_MS = 1700;
 
 interface Obstacle {
@@ -140,12 +142,13 @@ interface Obstacle {
   y: number;
   w: number;
   h: number;
-  kind: 'bench' | 'tank' | 'island' | 'rack';
+  kind: 'bench' | 'tank' | 'island' | 'rack' | 'control';
 }
 
 const OBSTACLES: Obstacle[] = [
   { id: 'specimen-tank', x: 452, y: 30, w: 300, h: 56, kind: 'tank' },
-  { id: 'bench-a', x: 74, y: 122, w: 236, h: 56, kind: 'bench' },
+  // Glass control room under the HUD: keeps professors from hiding behind the objective card.
+  { id: 'control-room', x: 28, y: 28, w: 400, h: 160, kind: 'control' },
   { id: 'bench-b', x: 786, y: 142, w: 240, h: 56, kind: 'bench' },
   { id: 'island', x: 512, y: 474, w: 196, h: 54, kind: 'island' },
   { id: 'rack', x: 1000, y: 480, w: 96, h: 80, kind: 'rack' },
@@ -277,6 +280,12 @@ const BREAKOUT_CSS = `
   color: #bbf7d0;
   text-shadow: 0 0 26px rgba(52, 211, 153, 0.75), 0 0 70px rgba(134, 239, 172, 0.45), 0 2px 0 rgba(0, 0, 0, 0.5);
 }
+.pbk-fade-overlay {
+  opacity: 0;
+  transition: opacity 800ms linear;
+  background: radial-gradient(ellipse at 62% 52%, #5fe3a8 0%, #2bb377 34%, #12643f 68%, #062b1b 100%);
+}
+.pbk-escaping .pbk-fade-overlay { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   .pbk-root,
   .pbk-root *,
@@ -333,12 +342,18 @@ export const PrologueBreakout: React.FC<PrologueBreakoutProps> = ({ open, onDone
     setIntroOpen(true);
   }, [open]);
 
-  // Toast queue: show the front toast, then drop it after its window.
+  // Toasts stack (newest first) and expire individually, so rapid catches never lose a line.
   useEffect(() => {
     if (!open || toasts.length === 0) return;
-    const timer = window.setTimeout(() => setToasts((prev) => prev.slice(1)), TOAST_MS);
-    return () => window.clearTimeout(timer);
-  }, [open, toasts]);
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      setToasts((prev) => {
+        const next = prev.filter((toast) => now - toast.at < TOAST_MS);
+        return next.length === prev.length ? prev : next;
+      });
+    }, 140);
+    return () => window.clearInterval(timer);
+  }, [open, toasts.length]);
 
   // Banner auto-dismiss (matches the 1700ms CSS animation).
   useEffect(() => {
@@ -369,7 +384,7 @@ export const PrologueBreakout: React.FC<PrologueBreakoutProps> = ({ open, onDone
       onIntegrity: setIntegrity,
       onEaten: (id) => setEatenIds((prev) => (prev.includes(id) ? prev : [...prev, id])),
       onIntroChange: setIntroOpen,
-      onToast: (toast) => setToasts((prev) => [...prev, toast]),
+      onToast: (toast) => setToasts((prev) => [...prev.slice(-2), toast]),
       onBanner: setBanner,
       onDone: () => onDoneRef.current(),
     });
@@ -385,7 +400,6 @@ export const PrologueBreakout: React.FC<PrologueBreakoutProps> = ({ open, onDone
   const eaten = eatenIds.length;
   const objective = beat === 'tube' ? 'BREAK THE TUBE' : beat === 'hunt' ? `EAT THE PROFESSORS ${eaten}/4` : 'GET OUT';
   const tubePips = Math.ceil(integrity / 20);
-  const activeToast = toasts[0] ?? null;
 
   return (
     <div
@@ -399,12 +413,36 @@ export const PrologueBreakout: React.FC<PrologueBreakoutProps> = ({ open, onDone
     >
       <style>{BREAKOUT_CSS}</style>
 
+      {/* static backdrop behind the letterboxed arena (cheap, compositor-only) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0"
+        style={{
+          background: 'radial-gradient(ellipse 95% 85% at 50% 46%, #0b1d17 0%, #061310 46%, #020806 100%)',
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0 opacity-50"
+        style={{
+          backgroundImage: 'radial-gradient(rgba(173, 226, 203, 0.08) 1px, transparent 1px)',
+          backgroundSize: '26px 26px',
+          maskImage: 'radial-gradient(ellipse 80% 70% at 50% 46%, rgba(0, 0, 0, 0.85), transparent 78%)',
+          WebkitMaskImage: 'radial-gradient(ellipse 80% 70% at 50% 46%, rgba(0, 0, 0, 0.85), transparent 78%)',
+        }}
+      />
+
+      {/* The canvas is sized to the fitted 1200x680 arena (letterboxed by CSS) in resize(). */}
       <canvas
         ref={canvasRef}
         data-testid="breakout-canvas"
         aria-hidden="true"
-        className="absolute inset-0 z-0 h-full w-full cursor-crosshair touch-none"
+        className="absolute z-[1] cursor-crosshair touch-none shadow-[0_0_90px_rgba(0,0,0,0.55)]"
+        style={{ left: 0, top: 0, width: '100%', height: '100%' }}
       />
+
+      {/* full-viewport green escape wash; fades over 0.8s via CSS when .pbk-escaping is set */}
+      <div aria-hidden="true" className="pbk-fade-overlay pointer-events-none absolute inset-0 z-40" />
 
       {/* soft vignette + HUD legibility scrims */}
       <div
@@ -545,23 +583,26 @@ export const PrologueBreakout: React.FC<PrologueBreakoutProps> = ({ open, onDone
           </button>
         </div>
 
-        <div className="flex flex-col items-center gap-2 sm:gap-2.5">
-          {activeToast && (
-            <div
-              key={activeToast.id}
-              data-testid="breakout-toast"
-              role="status"
-              aria-live="polite"
-              className="pbk-toast pointer-events-none w-full max-w-[520px] rounded-xl border border-white/10 bg-[#04100b]/[0.92] px-3.5 py-2.5 shadow-[0_16px_40px_rgba(0,0,0,0.55)] sm:px-4 sm:py-3"
-              style={{ borderLeftColor: activeToast.accent, borderLeftWidth: 2 }}
-            >
-              <div className="flex items-center gap-2 font-mono-tabular text-[8px] font-semibold uppercase tracking-[0.26em] text-[#fbbf24] sm:text-[9px]">
-                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: activeToast.accent }} />
-                {activeToast.name} — caught
-              </div>
-              <div className="mt-1 font-display text-[15px] font-bold leading-snug text-[#f4fbf6] sm:text-[17px]">
-                “{activeToast.quote}”
-              </div>
+        <div className="flex w-full flex-col items-center gap-2 sm:gap-2.5">
+          {toasts.length > 0 && (
+            <div className="flex w-full flex-col items-center gap-1.5" aria-live="polite">
+              {[...toasts].reverse().map((toast, index) => (
+                <div
+                  key={toast.id}
+                  data-testid={index === 0 ? 'breakout-toast' : 'breakout-toast-old'}
+                  role="status"
+                  className="pbk-toast pointer-events-none w-full max-w-[520px] rounded-xl border border-white/10 bg-[#04100b]/[0.92] px-3.5 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.55)] sm:px-4 sm:py-2.5"
+                  style={{ borderLeftColor: toast.accent, borderLeftWidth: 2 }}
+                >
+                  <div className="flex items-center gap-2 font-mono-tabular text-[8px] font-semibold uppercase tracking-[0.26em] text-[#fbbf24] sm:text-[9px]">
+                    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: toast.accent }} />
+                    {toast.name} — caught
+                  </div>
+                  <div className="mt-0.5 font-display text-[15px] font-bold leading-snug text-[#f4fbf6] sm:text-[16px]">
+                    “{toast.quote}”
+                  </div>
+                </div>
+              ))}
             </div>
           )}
           <div
@@ -642,7 +683,7 @@ export const PrologueBreakout: React.FC<PrologueBreakoutProps> = ({ open, onDone
           data-testid="breakout-banner"
           role="status"
           aria-live="assertive"
-          className="pointer-events-none absolute inset-x-0 top-[24%] z-30 flex flex-col items-center gap-1.5 px-4 text-center sm:top-[26%]"
+          className="pointer-events-none absolute inset-x-0 top-[24%] z-50 flex flex-col items-center gap-1.5 px-4 text-center sm:top-[26%]"
         >
           <div
             className={`pbk-banner font-display text-[clamp(2rem,7vw,4.6rem)] font-extrabold uppercase leading-[0.95] tracking-[-0.02em] ${
@@ -808,7 +849,9 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
       destroy: () => {},
     };
   }
-  const ctx: CanvasRenderingContext2D = maybeCtx;
+  const mainCtx: CanvasRenderingContext2D = maybeCtx;
+  let ctx: CanvasRenderingContext2D = mainCtx;
+  let staticBg: HTMLCanvasElement | null = null;
 
   /* ----------------------------- reduced motion ---------------------------- */
   const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -894,43 +937,65 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     });
   }
 
-  /* ------------------------------ precomputed art -------------------------- */
-  const mkGlow = (x: number, y: number, r: number, rgb: string, a: number) => {
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, `rgba(${rgb}, ${a})`);
-    g.addColorStop(0.55, `rgba(${rgb}, ${a * 0.38})`);
-    g.addColorStop(1, `rgba(${rgb}, 0)`);
-    return g;
+  /* ------------------------------ glow sprites ----------------------------- */
+  // Pre-rendered radial falloffs + a cached static lab background keep the per-frame cost
+  // to blits and a handful of dynamic shapes, which matters a lot at DPR 2.
+  const makeGlowSprite = (rgb: string) => {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const g2 = c.getContext('2d');
+    if (g2) {
+      const g = g2.createRadialGradient(64, 64, 0, 64, 64, 64);
+      g.addColorStop(0, `rgba(${rgb}, 1)`);
+      g.addColorStop(0.55, `rgba(${rgb}, 0.38)`);
+      g.addColorStop(1, `rgba(${rgb}, 0)`);
+      g2.fillStyle = g;
+      g2.fillRect(0, 0, 128, 128);
+    }
+    return c;
   };
-  const glowLampA = mkGlow(350, 300, 300, '103, 232, 249', 0.075);
-  const glowLampB = mkGlow(860, 420, 330, '103, 232, 249', 0.062);
-  const glowLampC = mkGlow(640, 140, 250, '190, 240, 255', 0.05);
-  const glowLampD = mkGlow(1020, 260, 260, '251, 191, 36', 0.045);
-  const glowTubeRed = mkGlow(TUBE.x, TUBE.y, 270, '248, 113, 113', 0.6);
-  const glowTubeTeal = mkGlow(TUBE.x, TUBE.y, 180, '103, 232, 249', 0.16);
-  const glowExit = mkGlow(1160, 342, 240, '52, 211, 153', 0.55);
-  const glowBeacon = mkGlow(BEACON.x, BEACON.y, 48, '248, 113, 113', 0.85);
-  const glowTank = mkGlow(602, 46, 190, '103, 232, 249', 0.16);
-  const floorBase = ctx.createLinearGradient(0, 0, 0, WORLD_H);
-  floorBase.addColorStop(0, '#0a1815');
-  floorBase.addColorStop(0.55, '#081411');
-  floorBase.addColorStop(1, '#050f0c');
+  const glowTealSprite = makeGlowSprite('103, 232, 249');
+  const glowAmberSprite = makeGlowSprite('251, 191, 36');
+  const glowRedSprite = makeGlowSprite('248, 113, 113');
+  const glowGreenSprite = makeGlowSprite('52, 211, 153');
+  const glowPaleSprite = makeGlowSprite('190, 240, 255');
+
+  function drawGlowSprite(sprite: HTMLCanvasElement, x: number, y: number, radius: number, alpha: number) {
+    const a = clamp(alpha, 0, 1);
+    if (a <= 0.003) return;
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.drawImage(sprite, x - radius, y - radius, radius * 2, radius * 2);
+    ctx.restore();
+  }
 
   /* ------------------------------- layout ---------------------------------- */
+  // Fit the 1200x680 arena inside the dialog, letterboxed by CSS. Sizing the canvas to the
+  // arena rect (instead of the whole viewport) keeps portrait/odd aspect ratios cheap and lets
+  // the static CSS backdrop frame the scene.
   function resize() {
-    const rect = canvas.getBoundingClientRect();
-    const cssW = Math.max(1, rect.width);
-    const cssH = Math.max(1, rect.height);
+    const host = root.getBoundingClientRect();
+    const availW = Math.max(1, host.width);
+    const availH = Math.max(1, host.height);
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const scale = Math.min(cssW / WORLD_W, cssH / WORLD_H);
-    view.cssW = cssW;
-    view.cssH = cssH;
+    const scale = Math.min(availW / WORLD_W, availH / WORLD_H);
+    const arenaW = WORLD_W * scale;
+    const arenaH = WORLD_H * scale;
+    const left = (availW - arenaW) / 2;
+    const top = (availH - arenaH) / 2;
+    view.cssW = arenaW;
+    view.cssH = arenaH;
     view.dpr = dpr;
     view.scale = scale;
-    view.offX = (cssW - WORLD_W * scale) / 2;
-    view.offY = (cssH - WORLD_H * scale) / 2;
-    const pw = Math.max(1, Math.round(cssW * dpr));
-    const ph = Math.max(1, Math.round(cssH * dpr));
+    view.offX = 0;
+    view.offY = 0;
+    canvas.style.left = `${left}px`;
+    canvas.style.top = `${top}px`;
+    canvas.style.width = `${arenaW}px`;
+    canvas.style.height = `${arenaH}px`;
+    const pw = Math.max(1, Math.round(arenaW * dpr));
+    const ph = Math.max(1, Math.round(arenaH * dpr));
     if (canvas.width !== pw || canvas.height !== ph) {
       canvas.width = pw;
       canvas.height = ph;
@@ -1196,12 +1261,13 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     grab = null;
     bannerSeq += 1;
     cb.onBanner({ id: bannerSeq, text: 'INTO THE TREES', sub: 'YOU ARE OUT', tone: 'escape' });
+    root.classList.add('pbk-escaping');
     spawnSparks(player.x, player.y, reduced ? 8 : 20, ['#86efac', '#34d399', '#e0fbff'], 230, 0.75, 2.1);
   }
 
   function pushToast(prof: Prof) {
     toastSeq += 1;
-    cb.onToast({ id: toastSeq, name: prof.name, quote: prof.quote, accent: prof.accent });
+    cb.onToast({ id: toastSeq, name: prof.name, quote: prof.quote, accent: prof.accent, at: performance.now() });
   }
 
   /* ------------------------------- attacks --------------------------------- */
@@ -1269,14 +1335,15 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
         p.facing += angleDelta(p.facing, target) * (1 - Math.exp(-5 * dt));
         if (p.cowerT <= 0) {
           p.phase = 'flee';
-          p.cowerCooldown = rand(2.4, 4.4);
+          p.cowerCooldown = rand(2.2, 4.2);
         }
         continue;
       }
       p.cowerCooldown -= dt;
-      if (p.cowerCooldown <= 0 && d > 185) {
+      // Freeze in fear now and then (never while the thing is right on top of them).
+      if (p.cowerCooldown <= 0 && d > 120) {
         p.phase = 'cower';
-        p.cowerT = rand(0.38, 0.62);
+        p.cowerT = rand(0.36, 0.58);
         continue;
       }
       p.phase = 'flee';
@@ -1306,18 +1373,46 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
       if (d < 200) {
         const tx = -uy * p.tangent;
         const ty = ux * p.tangent;
-        ux += tx * 0.35;
-        uy += ty * 0.35;
+        ux += tx * 0.26;
+        uy += ty * 0.26;
       }
       const len = Math.hypot(ux, uy) || 1;
       ux /= len;
       uy /= len;
-      const speed = p.speed * (d < 220 ? 1.12 : 1);
+      const speed = p.speed * (d < 220 ? 1.1 : 1);
       p.x += ux * speed * dt;
       p.y += uy * speed * dt;
       resolveObstacles(p, p.radius);
       clampWalls(p, p.radius, false);
       p.facing += angleDelta(p.facing, Math.atan2(uy, ux)) * (1 - Math.exp(-10 * dt));
+    }
+
+    // Keep fleeing professors from stacking on top of each other (and their name tags).
+    for (let i = 0; i < professors.length; i += 1) {
+      const a = professors[i];
+      if (a.phase === 'eaten' || a.phase === 'grabbed') continue;
+      for (let j = i + 1; j < professors.length; j += 1) {
+        const b = professors[j];
+        if (b.phase === 'eaten' || b.phase === 'grabbed') continue;
+        let sx = b.x - a.x;
+        let sy = b.y - a.y;
+        let sd = Math.hypot(sx, sy);
+        if (sd >= 36) continue;
+        if (sd < 0.01) {
+          sx = 1;
+          sy = 0;
+          sd = 1;
+        }
+        const push = (36 - sd) * 0.5;
+        a.x -= (sx / sd) * push;
+        a.y -= (sy / sd) * push;
+        b.x += (sx / sd) * push;
+        b.y += (sy / sd) * push;
+        resolveObstacles(a, a.radius);
+        resolveObstacles(b, b.radius);
+        clampWalls(a, a.radius, false);
+        clampWalls(b, b.radius, false);
+      }
     }
   }
 
@@ -1558,7 +1653,12 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
   }
 
   /* ---------------------------------- draw --------------------------------- */
-  function drawFloor(t: number) {
+  function drawFloor() {
+    // Static lab floor — baked once into the cached background.
+    const floorBase = ctx.createLinearGradient(0, 0, 0, WORLD_H);
+    floorBase.addColorStop(0, '#0a1815');
+    floorBase.addColorStop(0.55, '#081411');
+    floorBase.addColorStop(1, '#050f0c');
     ctx.fillStyle = floorBase;
     ctx.fillRect(0, 0, WORLD_W, WORLD_H);
 
@@ -1590,23 +1690,6 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
       ctx.lineTo(WORLD_W - WALL, gy);
     }
     ctx.stroke();
-
-    // light pools + one nervous flickering lamp
-    const flickerA = reduced ? 1 : 0.88 + 0.12 * Math.sin(t * 2.1) * Math.sin(t * 0.7);
-    const flickerB = reduced ? 1 : Math.sin(t * 13.7) > -0.55 ? 1 : 0.38;
-    ctx.fillStyle = glowLampA;
-    ctx.globalAlpha = 0.95 * flickerA;
-    ctx.fillRect(40, 0, 640, 640);
-    ctx.fillStyle = glowLampB;
-    ctx.globalAlpha = 0.95 * flickerB;
-    ctx.fillRect(520, 100, 700, 660);
-    ctx.fillStyle = glowLampC;
-    ctx.globalAlpha = 0.9;
-    ctx.fillRect(380, 0, 540, 400);
-    ctx.fillStyle = glowLampD;
-    ctx.globalAlpha = 0.9;
-    ctx.fillRect(760, 0, 540, 540);
-    ctx.globalAlpha = 1;
 
     // grime + scuffs
     for (const g of grime) {
@@ -1650,8 +1733,18 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
+    ctx.restore();
+  }
 
-    // drifting dust motes
+  // Dynamic light pools + lamp flicker + drifting dust (drawn over the cached floor).
+  function drawLights(t: number) {
+    const flickerA = reduced ? 1 : 0.88 + 0.12 * Math.sin(t * 2.1) * Math.sin(t * 0.7);
+    const flickerB = reduced ? 1 : Math.sin(t * 13.7) > -0.55 ? 1 : 0.38;
+    drawGlowSprite(glowTealSprite, 350, 300, 300, 0.075 * flickerA * 0.95);
+    drawGlowSprite(glowTealSprite, 860, 420, 330, 0.062 * flickerB * 0.95);
+    drawGlowSprite(glowPaleSprite, 640, 140, 250, 0.05 * 0.9);
+    drawGlowSprite(glowAmberSprite, 1020, 260, 260, 0.045 * 0.9);
+
     for (const d of dust) {
       const a = 0.12 + 0.18 * (0.5 + 0.5 * Math.sin(t * (reduced ? 0.3 : 0.9) + d.phase));
       ctx.fillStyle = d.color;
@@ -1661,7 +1754,6 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-    ctx.restore();
   }
 
   function drawMonitor(x: number, y: number, w: number, h: number, t: number, accent: string, phaseSeed: number) {
@@ -1696,11 +1788,106 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     ctx.save();
     // contact shadow
     fillRoundRect(ctx, x + 5, y + 8, w, h, 11, 'rgba(0, 0, 0, 0.42)');
+    if (ob.kind === 'control') {
+      // Raised glass control room along the top-left wall. The HUD anchors over its
+      // top-left corner, so this fixture doubles as the HUD's dead zone.
+      fillRoundRect(ctx, x, y, w, h, 12, '#0b1915');
+      strokeRoundRect(ctx, x, y, w, h, 12, '#24483a', 1.6);
+      fillRoundRect(ctx, x + 8, y + 8, w - 16, h - 16, 8, '#071512');
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x + 8, y + 8, w - 16, h - 16);
+      ctx.clip();
+      // inner tile lines
+      ctx.strokeStyle = 'rgba(103, 232, 249, 0.05)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let gx = x + 48; gx < x + w - 8; gx += 40) {
+        ctx.moveTo(gx, y + 8);
+        ctx.lineTo(gx, y + h - 8);
+      }
+      for (let gy = y + 48; gy < y + h - 8; gy += 40) {
+        ctx.moveTo(x + 8, gy);
+        ctx.lineTo(x + w - 8, gy);
+      }
+      ctx.stroke();
+
+      // console desk along the lower band
+      const dx0 = x + 14;
+      const dy0 = y + h - 72;
+      const dw = w - 28;
+      fillRoundRect(ctx, dx0 + 3, dy0 + 6, dw, 54, 8, 'rgba(0, 0, 0, 0.35)');
+      fillRoundRect(ctx, dx0, dy0, dw, 54, 8, '#10241e');
+      strokeRoundRect(ctx, dx0, dy0, dw, 54, 8, '#2b5343', 1.2);
+      fillRoundRect(ctx, dx0 + 5, dy0 + 5, dw - 10, 44, 5, '#07130f');
+      const monCount = 4;
+      const mw = (dw - 26 - (monCount - 1) * 8) / monCount;
+      for (let k = 0; k < monCount; k += 1) {
+        const mx = dx0 + 13 + k * (mw + 8);
+        const alert = k === 2;
+        drawMonitor(mx, dy0 + 10, mw, 25, t, alert ? '#f87171' : k === 3 ? '#fbbf24' : '#67e8f9', k * 1.3 + 2.4);
+        fillRoundRect(ctx, mx, dy0 + 38, mw, 6, 2, '#0b1915');
+        ctx.strokeStyle = 'rgba(158, 194, 173, 0.14)';
+        ctx.lineWidth = 0.8;
+        for (let q = 1; q < 5; q += 1) {
+          ctx.beginPath();
+          ctx.moveTo(mx + (q / 5) * mw, dy0 + 39);
+          ctx.lineTo(mx + (q / 5) * mw, dy0 + 43);
+          ctx.stroke();
+        }
+      }
+
+      // tube-status readout panel at the right edge (visible beside the HUD on desktop)
+      fillRoundRect(ctx, x + w - 78, y + 14, 64, 62, 6, '#081713');
+      strokeRoundRect(ctx, x + w - 78, y + 14, 64, 62, 6, 'rgba(103, 232, 249, 0.3)', 1.1);
+      ctx.fillStyle = 'rgba(103, 232, 249, 0.7)';
+      ctx.font = "700 8px 'JetBrains Mono', monospace";
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('TUBE 03', x + w - 46, y + 25);
+      for (let k = 0; k < 4; k += 1) {
+        const barW = 34 * (0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t * (0.9 + k * 0.23) + k * 1.7)));
+        ctx.fillStyle = k === 3 ? 'rgba(248, 113, 113, 0.72)' : 'rgba(103, 232, 249, 0.5)';
+        ctx.fillRect(x + w - 74, y + 35 + k * 8, barW, 3.2);
+      }
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.75)';
+      ctx.font = "600 7px 'JetBrains Mono', monospace";
+      ctx.fillText('CONTAINMENT CONTROL', x + w - 46, y + 69);
+
+      // glass mullions
+      ctx.strokeStyle = 'rgba(103, 232, 249, 0.16)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x + 152, y + 8);
+      ctx.lineTo(x + 152, y + h - 8);
+      ctx.moveTo(x + 292, y + 8);
+      ctx.lineTo(x + 292, y + h - 8);
+      ctx.stroke();
+      ctx.restore();
+
+      // hazard strip along the desk lip
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.5)';
+      for (let k = 0; k < 14; k += 1) {
+        ctx.beginPath();
+        ctx.moveTo(x + 22 + k * 29, y + h - 12);
+        ctx.lineTo(x + 34 + k * 29, y + h - 12);
+        ctx.lineTo(x + 40 + k * 29, y + h - 18);
+        ctx.lineTo(x + 28 + k * 29, y + h - 18);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
     if (ob.kind === 'tank') {
       // wall-mounted specimen tank
       fillRoundRect(ctx, x - 6, y - 24, w + 12, h + 46, 12, '#0b1814');
       strokeRoundRect(ctx, x - 6, y - 24, w + 12, h + 46, 12, '#264a3c', 1.4);
-      ctx.fillStyle = glowTank;
+      const tg = ctx.createRadialGradient(x + w / 2, y + 16, 0, x + w / 2, y + 16, 190);
+      tg.addColorStop(0, 'rgba(103, 232, 249, 0.16)');
+      tg.addColorStop(0.55, 'rgba(103, 232, 249, 0.06)');
+      tg.addColorStop(1, 'rgba(103, 232, 249, 0)');
+      ctx.fillStyle = tg;
       ctx.fillRect(x - 40, y - 50, w + 80, 180);
       // glass cylinder
       fillRoundRect(ctx, x + 8, y - 18, w - 16, h + 16, 15, '#082a28');
@@ -1967,11 +2154,9 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     }
 
     // ---- obstacles ----
-    let benchVariant = 0;
     for (const ob of OBSTACLES) {
       if (ob.kind === 'bench') {
-        drawObstacle(ob, t, benchVariant);
-        benchVariant += 1;
+        drawObstacle(ob, t, ob.id === 'bench-b' ? 1 : 0);
       } else {
         drawObstacle(ob, t, 0);
       }
@@ -1982,10 +2167,7 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     const unlocked = exitUnlocked;
     const pulse = 0.72 + 0.28 * Math.sin(t * 3.2);
     // green light spilling into the room once the way is open
-    ctx.fillStyle = glowExit;
-    ctx.globalAlpha = unlocked ? 0.85 * pulse : 0.16;
-    ctx.fillRect(910, 150, 300, 390);
-    ctx.globalAlpha = 1;
+    drawGlowSprite(glowGreenSprite, 1160, 342, 240, unlocked ? 0.47 * pulse : 0.088);
 
     // the doorway itself: a slice of jungle beyond the wall
     ctx.save();
@@ -2065,11 +2247,6 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
         ctx.arc(LASER_X, ey, 4, 0, TAU);
         ctx.fill();
       }
-      ctx.fillStyle = `rgba(248, 113, 113, ${0.8 + 0.2 * lf})`;
-      ctx.font = "700 9px 'JetBrains Mono', monospace";
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('LOCKED', LASER_X - 10, 342);
     } else {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
@@ -2096,17 +2273,16 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     // glow under the containment ring
     if (intact) {
       const urgency = 1 - integrity / 100;
-      ctx.fillStyle = glowTubeTeal;
-      ctx.fillRect(TUBE.x - 190, TUBE.y - 190, 380, 380);
-      ctx.fillStyle = glowTubeRed;
-      ctx.globalAlpha = 0.16 + urgency * 0.55 * (0.7 + 0.3 * Math.sin(t * 5));
-      ctx.fillRect(TUBE.x - 280, TUBE.y - 280, 560, 560);
-      ctx.globalAlpha = 1;
+      drawGlowSprite(glowTealSprite, TUBE.x, TUBE.y, 190, 0.16);
+      drawGlowSprite(
+        glowRedSprite,
+        TUBE.x,
+        TUBE.y,
+        280,
+        0.6 * (0.16 + urgency * 0.55 * (0.7 + 0.3 * Math.sin(t * 5)))
+      );
     } else {
-      ctx.fillStyle = glowTubeRed;
-      ctx.globalAlpha = 0.2 + 0.1 * Math.sin(t * 4.2);
-      ctx.fillRect(TUBE.x - 280, TUBE.y - 280, 560, 560);
-      ctx.globalAlpha = 1;
+      drawGlowSprite(glowRedSprite, TUBE.x, TUBE.y, 280, 0.6 * (0.2 + 0.1 * Math.sin(t * 4.2)));
     }
 
     // base plate ring
@@ -2221,10 +2397,7 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     const urgency = phase === 'tube' ? 1 - integrity / 100 : 1;
     const blink = 0.55 + 0.45 * Math.sin(t * (4 + urgency * 5));
     ctx.save();
-    ctx.fillStyle = glowBeacon;
-    ctx.globalAlpha = 0.45 + 0.5 * blink;
-    ctx.fillRect(BEACON.x - 50, BEACON.y - 50, 100, 100);
-    ctx.globalAlpha = 1;
+    drawGlowSprite(glowRedSprite, BEACON.x, BEACON.y, 50, 0.85 * (0.45 + 0.5 * blink));
     // housing
     ctx.fillStyle = '#182520';
     ctx.beginPath();
@@ -2442,14 +2615,7 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
 
   function drawPlayer(t: number) {
     // soft aura
-    const aura = ctx.createRadialGradient(player.x, player.y, 6, player.x, player.y, 78);
-    aura.addColorStop(0, 'rgba(103, 232, 249, 0.16)');
-    aura.addColorStop(0.55, 'rgba(103, 232, 249, 0.06)');
-    aura.addColorStop(1, 'rgba(103, 232, 249, 0)');
-    ctx.fillStyle = aura;
-    ctx.beginPath();
-    ctx.arc(player.x, player.y, 78, 0, TAU);
-    ctx.fill();
+    drawGlowSprite(glowTealSprite, player.x, player.y, 78, 0.16);
 
     const lunge = attack ? Math.min(1, attack.t / attack.dur < 0.5 ? attack.t / (attack.dur * 0.4) : (attack.dur - attack.t) / (attack.dur * 0.6)) : 0;
     const px = player.x + Math.cos(player.aim) * lunge * 3.5;
@@ -2667,14 +2833,16 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    for (const p of professors) {
+    for (let i = 0; i < professors.length; i += 1) {
+      const p = professors[i];
       if (p.phase === 'eaten') continue;
       const name = p.name.toUpperCase();
       ctx.font = "700 9px 'JetBrains Mono', monospace";
       const textW = ctx.measureText(name).width;
       const w = textW + 24;
       const nx = clamp(p.x, w / 2 + 10, WORLD_W - w / 2 - 10);
-      const ny = clamp(p.y - 40, 46, WORLD_H - 20);
+      // Alternate tag heights so neighbouring professors' labels can't sit on top of each other.
+      const ny = clamp(p.y - 40 - (i % 2 === 1 ? 12 : 0), 46, WORLD_H - 20);
       fillRoundRect(ctx, nx - w / 2, ny - 8, w, 16, 8, 'rgba(3, 11, 8, 0.82)');
       ctx.fillStyle = p.accent;
       ctx.beginPath();
@@ -2723,9 +2891,37 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     ctx.restore();
   }
 
+  function buildStaticBackground(): HTMLCanvasElement | null {
+    // Render the static lab at (roughly) the device resolution so each frame is a near 1:1 blit.
+    const res = clamp(view.dpr * view.scale, 1, 2.6);
+    const off = document.createElement('canvas');
+    off.width = Math.ceil(WORLD_W * res);
+    off.height = Math.ceil(WORLD_H * res);
+    const octx = off.getContext('2d', { alpha: false });
+    if (!octx) return null;
+    ctx = octx;
+    octx.setTransform(res, 0, 0, res, 0, 0);
+    try {
+      drawFloor();
+      drawProps(0);
+    } finally {
+      ctx = mainCtx;
+    }
+    return off;
+  }
+
+  function drawBackdrop() {
+    if (staticBg) {
+      ctx.drawImage(staticBg, 0, 0, WORLD_W, WORLD_H);
+    } else {
+      drawFloor();
+      drawProps(time);
+    }
+  }
+
   function draw() {
     if (view.cssW <= 1) return;
-    const { dpr, scale, offX, offY } = view;
+    const { dpr, scale } = view;
     const t = time;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
@@ -2736,10 +2932,10 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     const shakeAmp = shake * (reduced ? 0.15 : 1);
     const sx = shakeAmp > 0.1 ? (Math.random() * 2 - 1) * shakeAmp : 0;
     const sy = shakeAmp > 0.1 ? (Math.random() * 2 - 1) * shakeAmp : 0;
-    ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * (offX + sx * scale), dpr * (offY + sy * scale));
+    ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * sx * scale, dpr * sy * scale);
 
-    drawFloor(t);
-    drawProps(t);
+    drawBackdrop();
+    drawLights(t);
     drawExit(t);
     drawTubeBase(t);
 
@@ -2770,29 +2966,25 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
       ctx.fillStyle = `rgba(${flashRgb}, ${flash * (reduced ? 0.32 : 0.58)})`;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     }
-    if (phase === 'escaping') {
-      const raw = clamp(escapeT / 0.8, 0, 1);
-      const e = raw * raw * (3 - 2 * raw);
-      ctx.fillStyle = `rgba(30, 148, 92, ${e})`;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      const lift = clamp((raw - 0.72) / 0.28, 0, 1);
-      if (lift > 0) {
-        ctx.fillStyle = `rgba(204, 255, 226, ${lift * 0.55})`;
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-      }
-    }
   }
 
   /* ---------------------------------- loop ---------------------------------- */
   function loop(now: number) {
     if (!running || finished || destroyed) return;
     raf = requestAnimationFrame(loop);
-    const dt = lastNow ? Math.min(0.04, (now - lastNow) / 1000) : 0.016;
+    let raw = lastNow ? (now - lastNow) / 1000 : 0.016;
     lastNow = now;
-    if (!document.hidden) {
-      update(dt);
-      draw();
+    if (!isFinite(raw) || raw <= 0) raw = 0.016;
+    raw = Math.min(raw, 0.1);
+    if (document.hidden) return;
+    // Sub-step slow frames so game speed stays real-time even when the renderer is busy.
+    let remaining = raw;
+    while (remaining > 0 && !finished && running) {
+      const step = Math.min(0.04, remaining);
+      update(step);
+      remaining -= step;
     }
+    draw();
   }
 
   /* --------------------------------- input ---------------------------------- */
@@ -2949,13 +3141,23 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     canvas.removeEventListener('contextmenu', onContextMenu);
     ro?.disconnect();
     ro = null;
+    staticBg = null;
+    root.classList.remove('pbk-escaping');
     mq.removeEventListener?.('change', onReducedChange);
   }
 
   /* --------------------------------- mount ---------------------------------- */
+  root.classList.remove('pbk-escaping');
   resize();
+  staticBg = buildStaticBackground();
+  // Re-bake once the web fonts arrive so the baked labels use the real typefaces.
+  document.fonts?.ready
+    .then(() => {
+      if (!destroyed && !finished) staticBg = buildStaticBackground();
+    })
+    .catch(() => {});
   ro = new ResizeObserver(() => resize());
-  ro.observe(canvas);
+  ro.observe(root);
   window.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('keyup', onKeyUp, true);
   window.addEventListener('blur', onWindowBlur);
