@@ -66,7 +66,9 @@ export type EnemyKind =
   | 'cave_stalker'
   | 'crystal_beetle'
   | 'sky_skimmer'
-  | 'crag_raptor';
+  | 'crag_raptor'
+  | 'dodo'
+  | 'researcher';
 
 export interface CaveEntrance {
   id: number;

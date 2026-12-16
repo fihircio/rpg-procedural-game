@@ -346,6 +346,159 @@ const FaunaPortrait: React.FC<{ kind: EnemyKind; discovered: boolean }> = ({
         </g>
       )}
 
+      {kind === 'dodo' && (
+        <g transform="translate(58, 62)">
+          {/* tail tuft */}
+          <path
+            d="M-30 2 L-45 -9 L-38 2 L-47 8 L-31 9 Z"
+            fill={discovered ? '#94a3b8' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.2"
+            strokeLinejoin="round"
+          />
+          {/* legs + feet */}
+          <rect x="-8" y="22" width="4.5" height="12" rx="1.6" fill={discovered ? '#e8a33d' : silhouetteFill} />
+          <rect x="7" y="22" width="4.5" height="12" rx="1.6" fill={discovered ? '#e8a33d' : silhouetteFill} />
+          <path
+            d="M-11 34 L-2 34 M7 34 L16 34"
+            stroke={discovered ? '#e8a33d' : silhouetteFill}
+            strokeWidth="3.4"
+            strokeLinecap="round"
+          />
+          {/* plump body */}
+          <ellipse
+            cx="-4"
+            cy="8"
+            rx="25"
+            ry="21"
+            fill={discovered ? '#64748b' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.6"
+          />
+          {discovered && (
+            <>
+              <ellipse cx="2" cy="14" rx="15" ry="11" fill="#e9e1cf" />
+              <path
+                d="M-24 0 Q-6 -4 4 10 Q-10 14 -22 6 Z"
+                fill="#94a3b8"
+                stroke={outline}
+                strokeWidth="1.8"
+              />
+            </>
+          )}
+          {/* head + crest */}
+          <circle
+            cx="16"
+            cy="-16"
+            r="11.5"
+            fill={discovered ? '#7c8aa0' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.4"
+          />
+          <path
+            d="M10 -25 L7 -34 L14 -29 L15 -37 L19 -27"
+            fill={discovered ? '#94a3b8' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+          />
+          {/* big hooked beak */}
+          <path
+            d="M24 -21 Q40 -24 47 -15 Q52 -6 42 -1 Q44 -9 35 -12 L25 -12 Z"
+            fill={discovered ? '#e6d3a8' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.2"
+            strokeLinejoin="round"
+          />
+          {discovered && (
+            <>
+              <circle cx="43" cy="-5" r="2.6" fill="#8a7350" />
+              <circle cx="20" cy="-18" r="3.4" fill="#fbbf24" />
+              <circle cx="21" cy="-18" r="1.7" fill="#0b1210" />
+              <circle cx="21.8" cy="-19" r="0.8" fill="#fff" />
+            </>
+          )}
+        </g>
+      )}
+
+      {kind === 'researcher' && (
+        <g transform="translate(58, 62)">
+          {/* head */}
+          <circle
+            cx="0"
+            cy="-32"
+            r="12.5"
+            fill={discovered ? '#e8b98f' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.4"
+          />
+          {discovered && (
+            <>
+              <path
+                d="M-12 -36 Q-10 -47 0 -47 Q11 -47 12 -36 Q6 -42 0 -41 Q-6 -42 -12 -36 Z"
+                fill="#4b4640"
+                stroke={outline}
+                strokeWidth="1.8"
+              />
+              <circle cx="-5" cy="-32" r="3.6" fill="rgba(103,232,249,0.35)" stroke="#1f2937" strokeWidth="1.8" />
+              <circle cx="5" cy="-32" r="3.6" fill="rgba(103,232,249,0.35)" stroke="#1f2937" strokeWidth="1.8" />
+              <line x1="-1.4" y1="-32" x2="1.4" y2="-32" stroke="#1f2937" strokeWidth="1.6" />
+              <path d="M-2.5 -24 Q0 -26 2.5 -24" stroke="#7c5a44" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+            </>
+          )}
+          {/* lab coat */}
+          <path
+            d="M-14 -18 L-19 30 L19 30 L14 -18 Q0 -23 -14 -18 Z"
+            fill={discovered ? '#e7e5e0' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.6"
+            strokeLinejoin="round"
+          />
+          {discovered && (
+            <>
+              <path d="M-5 -19 L0 -2 L5 -19 Z" fill="#7b8b95" />
+              <path d="M-6 -19 L-11 -4 L-3 -2 Z" fill="#cfcbc3" />
+              <path d="M6 -19 L11 -4 L3 -2 Z" fill="#cfcbc3" />
+              <rect x="-1.5" y="-3" width="3" height="12" fill="#0f766e" />
+              <rect x="8" y="8" width="6" height="7" rx="1.2" fill="#fbbf24" stroke={outline} strokeWidth="1.4" />
+              <circle cx="0" cy="16" r="1.3" fill="#9aa5ad" />
+              <circle cx="0" cy="22" r="1.3" fill="#9aa5ad" />
+            </>
+          )}
+          {/* arms: left down, right raised with datapad */}
+          <path
+            d="M-17 -12 Q-24 4 -20 18"
+            stroke={discovered ? '#dcd8d0' : silhouetteFill}
+            strokeWidth="7.5"
+            fill="none"
+            strokeLinecap="round"
+          />
+          <path
+            d="M17 -12 Q24 -2 22 10"
+            stroke={discovered ? '#dcd8d0' : silhouetteFill}
+            strokeWidth="7.5"
+            fill="none"
+            strokeLinecap="round"
+          />
+          {discovered && (
+            <>
+              <rect
+                x="15"
+                y="-2"
+                width="15"
+                height="19"
+                rx="2"
+                fill="#1f2937"
+                stroke={outline}
+                strokeWidth="2"
+                transform="rotate(9 22 8)"
+              />
+              <rect x="18" y="2" width="9" height="8" rx="1" fill="#67e8f9" transform="rotate(9 22 8)" />
+            </>
+          )}
+        </g>
+      )}
+
       {!discovered && (
         <text
           x="60"

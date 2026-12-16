@@ -84,7 +84,7 @@ export const BESTIARY_ENTRIES: BestiaryEntry[] = [
     threatTier: 'CATASTROPHIC',
     lore: 'What came out of Tube 3. The lab calls her the Apex Dreadgorgon; the logs call her the Prime — a prime titan of an ancient prehistoric strain, older than the dodo she was supposed to become. She is the mother of the clutch in the clearing, and she is still looking for her last egg.',
     weakness: 'Dorsal heat vents melt under concentrated Thermal Breath. Defeating it yields an Apex Mutation Core (+75 Biomass).',
-    tactics: 'Evade its red mortar target rings and ground shockwave stomps. Pounce with Glacier Leap during recovery beats and summon your full brood clutch to draw fire.',
+    tactics: 'Read her three tongues: an 🔥 ember slam rings the ground under you, a 🌀 brood fan looses eight violet mortars, and a 🌪 wind dash crosses the arena in a teal blur — sidestep it and punish the recovery. Pounce with Glacier Leap during those beats and let the brood draw fire.',
     accentColor: '#ec4899',
   },
   {
@@ -131,6 +131,28 @@ export const BESTIARY_ENTRIES: BestiaryEntry[] = [
     tactics: 'Use rocky overhangs for cover against wind-darts during gusts, then counter-strike with Claw Slash or Glacier Leap when it dives onto the plateau.',
     accentColor: '#fde047',
   },
+  {
+    kind: 'dodo',
+    name: 'Revenant Dodo',
+    classification: "Project DODO's Only Success",
+    habitat: 'Site-501 Ruins · Perimeter Post',
+    threatTier: 'None',
+    lore: 'Round, plump and utterly unimpressed: the one thing the lab actually brought back. It has no idea it is a miracle. It knows where the berries are, and it would like to get back to them.',
+    weakness: 'Nothing to defend with; it only runs, and it runs badly.',
+    tactics: 'It waddles off in a panic the moment you come near. It is the whole reason Site-501 exists — do with it what a matriarch does.',
+    accentColor: '#fbbf24',
+  },
+  {
+    kind: 'researcher',
+    name: 'Site Researcher',
+    classification: 'Surviving Lab Staff',
+    habitat: 'Site-501 Ruins · Perimeter Post',
+    threatTier: 'Harmless',
+    lore: 'A professor who was out of the chamber at 03:12 — or one who came back to look. The lab coat is still white; the hands are not steady. They hide by the terminals, whispering readings into a dead recorder, and will not raise a hand against you.',
+    weakness: 'Nothing to defend with. They cower when cornered and tire quickly.',
+    tactics: 'They freeze and shield their head once you are close, then bolt the moment you back off. Corner one for a little biomass — and the last lab gossip they have left.',
+    accentColor: '#e2e8f0',
+  },
 ];
 
 export function createInitialBestiaryProgress(): BestiaryMap {
@@ -145,6 +167,8 @@ export function createInitialBestiaryProgress(): BestiaryMap {
     crystal_beetle: { discovered: false, kills: 0, firstSeenAt: null },
     sky_skimmer: { discovered: false, kills: 0, firstSeenAt: null },
     crag_raptor: { discovered: false, kills: 0, firstSeenAt: null },
+    dodo: { discovered: false, kills: 0, firstSeenAt: null },
+    researcher: { discovered: false, kills: 0, firstSeenAt: null },
   };
 }
 

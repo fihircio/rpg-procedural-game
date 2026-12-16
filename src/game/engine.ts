@@ -236,6 +236,17 @@ const ARCHIVE_STORAGE_KEY = 'xenogorgon_archive_v1';
 
 /** All nine biome ids, used for the discovery strip's total. */
 const BIOME_TOTAL = 9;
+
+/** What a panicking dodo says, and what a cornered Site researcher says. */
+const DODO_CHATTER = ['BAWK!', 'BAWK BAWK!', '…kweh.', 'BAWK?'];
+const RESEARCHER_LINES = [
+  'Get back in the tube—',
+  'It was never supposed to hold!',
+  'Halden? Is that you?',
+  'I was in the east wing, I heard nothing—',
+  'No no no, not again—',
+  'The dodo was never the mission!',
+];
 const BIOME_IDS: BiomeId[] = [
   'canopy',
   'fernglade',
@@ -495,6 +506,13 @@ export class GameEngine {
   // Site-501 archive: lab logs read from terminals (kept between runs).
   private archiveRead: string[] = [];
   private nearbyLogProp: WorldProp | null = null;
+
+  // Living Site-501: dodos and surviving researchers spawned around the ruins / perimeter post.
+  private siteResidentsSpawned = false;
+  private residentChatCooldown = 0;
+
+  // The Prime's three tongues: alternates between the brood barrage and the wind dash.
+  private bossAttackCycle = 0;
 
   // Lifecycle: a run starts as an egg and grows through the stages in lifecycle.ts.
   private lifeStage: LifeStage = 'egg';
@@ -2335,6 +2353,9 @@ export class GameEngine {
     this.wingFlapCooldown = 0;
     this.wingFlapAnim = 0;
     this.nearbyLogProp = null;
+    this.siteResidentsSpawned = false;
+    this.residentChatCooldown = 0;
+    this.bossAttackCycle = 0;
     this.biomeCheckTimer = 0;
     this.victoryTriggered = false;
     this.lastPlayerX = 0;
@@ -2478,6 +2499,10 @@ export class GameEngine {
     this.ensureChunksAround(0, 0);
     this.spawnEnemyAtRing(480, 'stalker');
     this.spawnEnemyAtRing(560, 'stalker');
+
+    // One revenant dodo already pottering around the perimeter post near the clearing.
+    const perimeter = getPerimeterLocation(this.seed);
+    this.spawnEnemyAtRing(0, 'dodo', perimeter.x + 120, perimeter.y + 95);
 
     // Every run starts as an egg in the clearing.
     this.lifeStage = 'egg';
@@ -3230,6 +3255,7 @@ export class GameEngine {
       this.biomeCheckTimer = 0.4;
       this.trackBiomeDiscovery();
       this.updateNearbyLog();
+      this.updateSiteResidents();
       if (this.currentLayer === 'surface' && (this.player.skyZone ?? 'surface') !== 'surface') {
         this.advanceQuest('skyVisited', 1);
       }
@@ -5557,7 +5583,11 @@ export class GameEngine {
                       ? 75
                       : en.kind === 'cave_stalker'
                         ? 70
-                        : 50;
+                        : en.kind === 'researcher'
+                          ? 90
+                          : en.kind === 'dodo'
+                            ? 60
+                            : 50;
       const killBio =
         en.kind === 'boss'
           ? 35
@@ -5569,9 +5599,13 @@ export class GameEngine {
                 ? 10
                 : en.kind === 'cave_stalker'
                   ? 8
-                  : en.kind === 'spitter'
-                    ? 6
-                    : 4;
+                  : en.kind === 'researcher'
+                    ? 20
+                    : en.kind === 'dodo'
+                      ? 16
+                      : en.kind === 'spitter'
+                        ? 6
+                        : 4;
       this.score += pts;
       this.awardBiomass(killBio);
       this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
@@ -5580,6 +5614,20 @@ export class GameEngine {
         this.saveBestScore(this.bestScore);
       }
       this.spawnFloatingText(en.x, en.y, `+${pts} · +${killBio} Bio`, '#34d399', 1.15, undefined, undefined, en.radius * 2.4);
+      if (en.kind === 'dodo') {
+        this.spawnFloatingText(en.x, en.y, '…dodo.', '#fbbf24', 0.95, undefined, undefined, en.radius * 3.4);
+      } else if (en.kind === 'researcher') {
+        this.spawnFloatingText(
+          en.x,
+          en.y,
+          '…I was in the east wing…',
+          '#e2e8f0',
+          0.9,
+          undefined,
+          undefined,
+          en.radius * 3.4
+        );
+      }
 
       const enLayer = en.layer ?? 'surface';
       const pcx = Math.floor(en.x / CHUNK_SIZE);
@@ -5658,6 +5706,124 @@ export class GameEngine {
       }
       this.emitHud();
     }
+  }
+
+  /** Spawns the Site-501 residents the first time the matriarch comes near the lab. */
+  private updateSiteResidents(): void {
+    this.residentChatCooldown = Math.max(0, this.residentChatCooldown - 0.4);
+    if (this.siteResidentsSpawned) return;
+    if (this.currentLayer !== 'surface') return;
+    const site = getSiteLocation(this.seed);
+    if (Math.hypot(this.player.x - site.x, this.player.y - site.y) > 1150) return;
+    this.siteResidentsSpawned = true;
+    // Three dodos pottering about the lab yard ...
+    const dodos: Array<[number, number]> = [
+      [215, -165],
+      [-250, 150],
+      [70, 250],
+    ];
+    // ... and three researchers keeping to the terminals.
+    const researchers: Array<[number, number]> = [
+      [-150, 120],
+      [95, 205],
+      [195, 55],
+    ];
+    for (const [ox, oy] of dodos) this.spawnEnemyAtRing(0, 'dodo', site.x + ox, site.y + oy);
+    for (const [ox, oy] of researchers) this.spawnEnemyAtRing(0, 'researcher', site.x + ox, site.y + oy);
+    this.spawnFloatingText(
+      this.player.x,
+      this.player.y,
+      'Something is still alive at Site-501',
+      '#fde047',
+      1.05,
+      '🐦',
+      'alert'
+    );
+  }
+
+  /**
+   * Dodos and surviving researchers: harmless wanderers. They potter around
+   * home, scatter when the matriarch comes close, chatter nervously and — for
+   * researchers — freeze and cower when cornered.
+   */
+  private updatePassiveResident(en: Enemy, dt: number, distToPlayer: number): void {
+    const p = this.player;
+    if (distToPlayer <= 440 && !this.bestiary[en.kind].discovered) {
+      this.tryUnlockBestiary(en.kind);
+    }
+    const isDodo = en.kind === 'dodo';
+    const panicDist = isDodo ? 165 : 200;
+    const spooked = distToPlayer < panicDist || en.hitFlash > 0;
+    const cornered = !isDodo && spooked && distToPlayer < 78;
+
+    if (spooked) {
+      if (cornered) {
+        // Too close: freeze, crouch and shield their head.
+        en.aiState = 'recover';
+        en.vx *= 0.8;
+        en.vy *= 0.8;
+        en.angle = lerpAngle(en.angle, Math.atan2(p.y - en.y, p.x - en.x), Math.min(1, dt * 7));
+      } else {
+        en.aiState = 'approach';
+        // Bolt away from the player with a slight weave so they don't run in lines.
+        const away =
+          Math.atan2(en.y - p.y, en.x - p.x) + Math.sin(this.time * 3.2 + en.id * 1.7) * 0.38;
+        const speed = isDodo ? 172 : 162;
+        en.angle = lerpAngle(en.angle, away, Math.min(1, dt * 8));
+        en.vx = lerp(en.vx, Math.cos(away) * speed, Math.min(1, dt * 7));
+        en.vy = lerp(en.vy, Math.sin(away) * speed, Math.min(1, dt * 7));
+        // Nervous chatter, shared cooldown so the room doesn't babble at once.
+        if (this.residentChatCooldown <= 0 && distToPlayer < 215) {
+          this.residentChatCooldown = isDodo ? 3.2 : 4.4;
+          const line = isDodo
+            ? DODO_CHATTER[Math.floor(Math.random() * DODO_CHATTER.length)]
+            : RESEARCHER_LINES[Math.floor(Math.random() * RESEARCHER_LINES.length)];
+          this.spawnFloatingText(
+            en.x,
+            en.y,
+            line,
+            isDodo ? '#fde047' : '#e2e8f0',
+            isDodo ? 1.0 : 0.9,
+            undefined,
+            undefined,
+            en.radius * 2.6
+          );
+        }
+      }
+    } else {
+      // Calm: potter about near home, pausing to peck / take notes.
+      en.aiState = 'patrol';
+      en.stateTimer -= dt;
+      const dx = en.patrolTargetX - en.x;
+      const dy = en.patrolTargetY - en.y;
+      const d = Math.hypot(dx, dy);
+      if (d < 18 || en.stateTimer <= 0) {
+        en.stateTimer = 1.4 + Math.random() * 2.4;
+        const wa = Math.random() * Math.PI * 2;
+        const wd = 24 + Math.random() * 96;
+        en.patrolTargetX = en.homeX + Math.cos(wa) * wd;
+        en.patrolTargetY = en.homeY + Math.sin(wa) * wd;
+        en.vx *= 0.5;
+        en.vy *= 0.5;
+      } else {
+        const a = Math.atan2(dy, dx);
+        en.angle = lerpAngle(en.angle, a, Math.min(1, dt * 4));
+        const speed = isDodo ? 44 : 38;
+        en.vx = lerp(en.vx, Math.cos(a) * speed, Math.min(1, dt * 5));
+        en.vy = lerp(en.vy, Math.sin(a) * speed, Math.min(1, dt * 5));
+      }
+      // Drift back toward home if it wandered far (e.g., after a chase).
+      if (Math.hypot(en.x - en.homeX, en.y - en.homeY) > 300) {
+        en.patrolTargetX = en.homeX;
+        en.patrolTargetY = en.homeY;
+      }
+    }
+
+    en.x += en.vx * dt;
+    en.y += en.vy * dt;
+    en.gaitPhase += (Math.hypot(en.vx, en.vy) * dt) / 11;
+    en.aggroState = spooked ? 'combat' : 'patrol';
+    this.pushEnemyOutOfObstacles(en);
   }
 
   private tryUnlockBestiary(kind: Enemy['kind']): void {
@@ -5743,8 +5909,17 @@ export class GameEngine {
       }
 
       const distToPlayer = Math.hypot(p.x - en.x, p.y - en.y);
-      if (en.kind !== 'boss' && distToPlayer > 1450) {
+      // Site residents stay put for the whole run (so the living Site-501 survives a cave trip).
+      const isSiteResident = en.kind === 'dodo' || en.kind === 'researcher';
+      if (en.kind !== 'boss' && !isSiteResident && distToPlayer > 1450) {
         this.enemies.splice(i, 1);
+        continue;
+      }
+
+      // Living Site-501 residents (dodos, surviving researchers): harmless wanderers
+      // with their own calm / panic behaviour instead of the hostile AI below.
+      if (isSiteResident) {
+        this.updatePassiveResident(en, dt, distToPlayer);
         continue;
       }
 
@@ -6196,22 +6371,42 @@ export class GameEngine {
           en.stateTimer = 1.1;
         }
       } else if (en.kind === 'boss') {
+        // The Prime has three tongues: an ember slam (close), a brood mortar fan (mid)
+        // and a wind dash (mid) — each with its own colour tell.
         if (en.aiState === 'approach') {
           en.angle = lerpAngle(en.angle, angleToPlayer, Math.min(1, dt * 4));
           en.vx = lerp(en.vx, Math.cos(angleToPlayer) * en.speed * speedMod, Math.min(1, dt * 4.5));
           en.vy = lerp(en.vy, Math.sin(angleToPlayer) * en.speed * speedMod, Math.min(1, dt * 4.5));
           if (distToPlayer < 120 && en.stateTimer <= 0) {
+            // Ember tongue — ground slam under the player.
             en.aiState = 'windup';
             en.stateTimer = 0.72;
             en.telegraphX = p.x;
             en.telegraphY = p.y;
             this.audio.playTelegraph();
+            this.spawnFloatingText(en.x, en.y, '🔥 EMBER TONGUE', '#fb923c', 1.15, undefined, undefined, en.radius * 2.6);
+            this.emitAcousticRipple(en.x, en.y, 190, 70, '#fb923c');
           } else if (distToPlayer >= 120 && distToPlayer < 460 && en.stateTimer <= 0) {
-            en.aiState = 'barrage';
-            en.stateTimer = 0.65;
-            en.telegraphX = en.x;
-            en.telegraphY = en.y;
-            this.audio.playTelegraph();
+            this.bossAttackCycle += 1;
+            if (this.bossAttackCycle % 2 === 0) {
+              // Brood tongue — a fan of bio-mortar shells.
+              en.aiState = 'barrage';
+              en.stateTimer = 0.65;
+              en.telegraphX = en.x;
+              en.telegraphY = en.y;
+              this.audio.playTelegraph();
+              this.spawnFloatingText(en.x, en.y, '🌀 BROOD TONGUE', '#a78bfa', 1.15, undefined, undefined, en.radius * 2.6);
+              this.emitAcousticRipple(en.x, en.y, 170, 64, '#a78bfa');
+            } else {
+              // Wind tongue — a telegraphed dash across the ground.
+              en.aiState = 'charge';
+              en.stateTimer = 0.55;
+              en.telegraphX = p.x;
+              en.telegraphY = p.y;
+              this.audio.playTelegraph();
+              this.spawnFloatingText(en.x, en.y, '🌪 WIND TONGUE', '#67e8f9', 1.15, undefined, undefined, en.radius * 2.6);
+              this.emitAcousticRipple(en.x, en.y, 170, 64, '#67e8f9');
+            }
           }
         } else if (en.aiState === 'windup') {
           en.vx *= 0.8;
@@ -6231,7 +6426,7 @@ export class GameEngine {
           if (en.stateTimer <= 0) {
             en.aiState = 'recover';
             en.stateTimer = 1.6;
-            this.emitAcousticRipple(en.x, en.y, 400, 90, '#f97316');
+            this.emitAcousticRipple(en.x, en.y, 400, 90, '#a78bfa');
             for (let m = 0; m < 8; m++) {
               const a = (m / 8) * Math.PI * 2 + angleToPlayer;
               this.projectiles.push({
@@ -6248,6 +6443,35 @@ export class GameEngine {
                 fromEnemy: true,
               });
             }
+          }
+        } else if (en.aiState === 'charge') {
+          en.vx *= 0.82;
+          en.vy *= 0.82;
+          en.angle = lerpAngle(en.angle, Math.atan2(en.telegraphY - en.y, en.telegraphX - en.x), Math.min(1, dt * 8));
+          if (en.stateTimer <= 0) {
+            const dashA = Math.atan2(en.telegraphY - en.y, en.telegraphX - en.x);
+            en.angle = dashA;
+            en.aiState = 'lunge';
+            en.stateTimer = 0.42;
+            en.vx = Math.cos(dashA) * 680;
+            en.vy = Math.sin(dashA) * 680;
+            en.telegraphX = en.x;
+            en.telegraphY = en.y;
+            this.emitAcousticRipple(en.x, en.y, 240, 60, '#67e8f9');
+          }
+        } else if (en.aiState === 'lunge') {
+          if (en.stateTimer <= 0) {
+            en.aiState = 'recover';
+            en.stateTimer = 1.3;
+            en.vx *= 0.3;
+            en.vy *= 0.3;
+          } else if (distToPlayer <= p.radius + en.radius + 12) {
+            this.damagePlayer(en.damage * 0.7, 'Apex Dreadgorgon', Math.atan2(p.y - en.y, p.x - en.x), 380, en);
+            en.aiState = 'recover';
+            en.stateTimer = 1.5;
+            en.vx *= 0.2;
+            en.vy *= 0.2;
+            this.emitAcousticRipple(p.x, p.y, 220, 70, '#67e8f9');
           }
         } else if (en.stateTimer <= 0) {
           en.aiState = 'approach';
@@ -6862,7 +7086,12 @@ export class GameEngine {
     if (playerInSky) return;
 
     const surfCount = this.enemies.filter(
-      (e) => (e.layer ?? 'surface') === 'surface' && e.kind !== 'sky_skimmer' && e.kind !== 'crag_raptor'
+      (e) =>
+        (e.layer ?? 'surface') === 'surface' &&
+        e.kind !== 'sky_skimmer' &&
+        e.kind !== 'crag_raptor' &&
+        e.kind !== 'dodo' &&
+        e.kind !== 'researcher'
     ).length;
     const maxEnemies = Math.min(18, 4 + threat * 2);
     this.spawnTimer = Math.max(1.4, 4.2 - threat * 0.25);
@@ -6981,6 +7210,18 @@ export class GameEngine {
       radius = 19;
       armor = 0.15;
       aiState = 'approach';
+    } else if (kind === 'dodo') {
+      hp = 34;
+      speed = 140;
+      damage = 0;
+      radius = 14;
+      aiState = 'patrol';
+    } else if (kind === 'researcher') {
+      hp = 46;
+      speed = 128;
+      damage = 0;
+      radius = 15;
+      aiState = 'patrol';
     }
 
     const patrolA = Math.random() * Math.PI * 2;
@@ -7001,15 +7242,17 @@ export class GameEngine {
       armor,
       speed,
       damage,
-      aggroState: Math.random() < 0.35 ? 'idle' : 'patrol',
+      aggroState: kind === 'dodo' || kind === 'researcher' ? 'patrol' : Math.random() < 0.35 ? 'idle' : 'patrol',
       homeX: x,
       homeY: y,
       patrolTargetX: x + Math.cos(patrolA) * patrolD,
       patrolTargetY: y + Math.sin(patrolA) * patrolD,
-      territoryRadius: kind === 'boss' ? 580 : 450,
+      territoryRadius: kind === 'boss' ? 580 : kind === 'dodo' || kind === 'researcher' ? 240 : 450,
       aggroSightRadius:
-        kind === 'boss'
-          ? 320
+        kind === 'dodo' || kind === 'researcher'
+          ? 140
+          : kind === 'boss'
+            ? 320
           : kind === 'hunter'
             ? 280
             : kind === 'crag_raptor'
@@ -7897,7 +8140,7 @@ export class GameEngine {
             : pr.kind === 'hatchling_acid'
               ? '#67e8f9'
               : pr.kind === 'mortar'
-                ? '#f97316'
+                ? '#a78bfa'
                 : pr.kind === 'net'
                   ? '#fde68a'
                   : pr.kind === 'dart'

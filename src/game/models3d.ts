@@ -7291,6 +7291,13 @@ export interface Enemy3DRig {
 }
 
 export function buildEnemy3D(kind: EnemyKind, radiusMeters: number, textures: SharedTextures): Enemy3DRig {
+  // Passive Site-501 residents are harmless wanderers with their own articulated rigs
+  // (calm / panic / cower — never attack). They are built by dedicated factories and
+  // early-return here so every hostile kind below keeps its exact geometry, mesh count
+  // and animation behaviour.
+  if (kind === 'dodo') return buildDodoRig(radiusMeters, textures);
+  if (kind === 'researcher') return buildResearcherRig(radiusMeters, textures);
+
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
@@ -7619,6 +7626,643 @@ export function buildEnemy3D(kind: EnemyKind, radiusMeters: number, textures: Sh
       } else {
         mainMat.emissive.set('#000000');
         mainMat.emissiveIntensity = 0;
+      }
+    },
+    dispose: () => disposeObject3D(root),
+  };
+}
+
+/**
+ * Project DODO's only success: a plump, harmless Revenant Dodo. Authored in metres for
+ * a 0.70 m collision radius, facing +X like every other enemy rig, with its soles on
+ * y = 0. Only calm (idle + waddle), panicked flee and hunkered recover poses exist.
+ */
+function buildDodoRig(radiusMeters: number, textures: SharedTextures): Enemy3DRig {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+  const rig = new THREE.Group();
+  body.add(rig);
+  rig.scale.setScalar(Math.max(0.3, radiusMeters / 0.7));
+
+  const featherMat = new THREE.MeshStandardMaterial({
+    color: '#64748b',
+    roughness: 0.86,
+    metalness: 0.02,
+    emissive: '#000000',
+    emissiveIntensity: 0,
+    bumpMap: textures.chitinBump,
+    bumpScale: 0.012,
+  });
+  const tuftMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.84, metalness: 0.02 });
+  const bellyMat = new THREE.MeshStandardMaterial({ color: '#f1e7d0', roughness: 0.92, metalness: 0 });
+  const beakMat = new THREE.MeshStandardMaterial({ color: '#d9c39a', roughness: 0.54, metalness: 0.02 });
+  const beakTipMat = new THREE.MeshStandardMaterial({ color: '#a8906a', roughness: 0.5, metalness: 0.02 });
+  const legMat = new THREE.MeshStandardMaterial({ color: '#e8a33d', roughness: 0.62, metalness: 0.02 });
+  const eyeMat = new THREE.MeshStandardMaterial({
+    color: '#fbbf24',
+    emissive: '#f59e0b',
+    emissiveIntensity: 0.38,
+    roughness: 0.22,
+  });
+  const pupilMat = new THREE.MeshStandardMaterial({ color: '#1c1917', roughness: 0.18 });
+  const glintMat = new THREE.MeshBasicMaterial({ color: '#fff7ed' });
+
+  const add = (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    parent: THREE.Object3D = rig
+  ): THREE.Mesh => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    parent.add(mesh);
+    return mesh;
+  };
+
+  // Plump blue-grey body over a big cream belly/chest; its underside sits ~0.21 m up
+  // on short, stout legs.
+  const torso = add(new THREE.SphereGeometry(0.36, 16, 12), featherMat, 0, 0.52, 0);
+  torso.scale.set(1.08, 0.86, 0.96);
+  const belly = add(new THREE.SphereGeometry(0.3, 14, 10), bellyMat, 0.12, 0.43, 0);
+  belly.scale.set(1.0, 0.86, 0.93);
+
+  // Head group pivots at the base of the neck so pecks and the fleeing head-stretch
+  // read clearly. Its children are authored in world metres minus the pivot (0.22, 0.70, 0).
+  const head = new THREE.Group();
+  head.position.set(0.22, 0.7, 0);
+  rig.add(head);
+  const neck = add(new THREE.CylinderGeometry(0.1, 0.145, 0.22, 10), featherMat, 0.04, 0.035, 0, head);
+  neck.rotation.z = -0.55;
+  const skull = add(new THREE.SphereGeometry(0.155, 14, 10), featherMat, 0.14, 0.1, 0, head);
+  skull.scale.set(1.02, 0.97, 0.97);
+
+  for (const side of [-1, 1] as const) {
+    // Big round amber eyes with dark pupils and a tiny catch-light.
+    add(new THREE.SphereGeometry(0.048, 10, 8), eyeMat, 0.202, 0.145, side * 0.122, head);
+    add(new THREE.SphereGeometry(0.025, 8, 6), pupilMat, 0.23, 0.154, side * 0.143, head);
+    add(new THREE.SphereGeometry(0.011, 6, 5), glintMat, 0.245, 0.168, side * 0.149, head);
+  }
+
+  // Large pale hooked beak: deep upper mandible, downward-curving dark tip and a small
+  // lower jaw beneath it.
+  const upperBeak = add(new THREE.CylinderGeometry(0.05, 0.105, 0.26, 10), beakMat, 0.295, 0.105, 0, head);
+  upperBeak.rotation.z = -1.7;
+  upperBeak.scale.z = 1.06;
+  const hook = add(new THREE.ConeGeometry(0.052, 0.18, 8), beakTipMat, 0.483, 0.02, 0, head);
+  hook.rotation.z = -2.42;
+  const lowerBeak = add(new THREE.CylinderGeometry(0.018, 0.07, 0.2, 8), beakTipMat, 0.28, 0.015, 0, head);
+  lowerBeak.rotation.z = -1.86;
+
+  // Little swept-back blue-grey crest tuft.
+  const crestCenter = add(new THREE.ConeGeometry(0.036, 0.15, 7), tuftMat, 0.019, 0.262, 0, head);
+  crestCenter.rotation.z = 1.05;
+  for (const side of [-1, 1] as const) {
+    const crest = add(new THREE.ConeGeometry(0.033, 0.14, 7), tuftMat, 0.02, 0.258, side * 0.06, head);
+    crest.rotation.z = 0.95;
+    crest.rotation.x = side * 0.28;
+  }
+
+  // Short tufted tail: a cream fan of feathers on a feathered rump.
+  const tail = new THREE.Group();
+  tail.position.set(-0.33, 0.64, 0);
+  rig.add(tail);
+  const rump = add(new THREE.SphereGeometry(0.11, 10, 8), featherMat, 0, 0, 0, tail);
+  rump.scale.set(0.9, 1.0, 1.05);
+  const tailCenter = add(new THREE.ConeGeometry(0.06, 0.32, 7), bellyMat, -0.144, 0.1, 0, tail);
+  tailCenter.rotation.z = 1.12;
+  for (const side of [-1, 1] as const) {
+    const feather = add(new THREE.ConeGeometry(0.055, 0.28, 7), tuftMat, -0.116, 0.0865, side * 0.091, tail);
+    feather.rotation.z = 0.98;
+    feather.rotation.x = side * 0.55;
+  }
+
+  // A pair of small shoulder tufts behind the neck; the cream tail fan below stays the
+  // rear silhouette, so the back does not read as a row of spines.
+  for (const side of [-1, 1] as const) {
+    const tuft = add(new THREE.ConeGeometry(0.036, 0.13, 7), tuftMat, -0.103, 0.791, side * 0.127);
+    tuft.rotation.z = 1.3;
+    tuft.rotation.x = side * 0.4;
+  }
+
+  // Stubby wings: rounded coverts plus two layered primary tips each. Pivots sit at the
+  // shoulders so the approach state can flutter them.
+  const makeWing = (side: -1 | 1): THREE.Group => {
+    const wing = new THREE.Group();
+    wing.position.set(0.1, 0.63, side * 0.3);
+    rig.add(wing);
+    const cover = add(new THREE.SphereGeometry(0.15, 10, 8), tuftMat, -0.04, -0.12, side * 0.085, wing);
+    cover.scale.set(0.72, 1.35, 0.42);
+    cover.rotation.z = -0.18;
+    const primaryA = add(new THREE.ConeGeometry(0.034, 0.14, 6), featherMat, -0.159, -0.186, side * 0.088, wing);
+    primaryA.rotation.z = 2.15;
+    primaryA.rotation.x = -side * 0.35;
+    const primaryB = add(new THREE.ConeGeometry(0.03, 0.13, 6), featherMat, -0.128, -0.197, side * 0.153, wing);
+    primaryB.rotation.z = 2.05;
+    primaryB.rotation.x = -side * 0.45;
+    return wing;
+  };
+  const wingL = makeWing(-1);
+  const wingR = makeWing(1);
+
+  // Stout orange-yellow legs and three-toed feet; each leg pivots at the hip to step.
+  const makeLeg = (side: -1 | 1): THREE.Group => {
+    const leg = new THREE.Group();
+    leg.position.set(0.01, 0.31, side * 0.17);
+    rig.add(leg);
+    add(new THREE.CylinderGeometry(0.042, 0.06, 0.245, 8), legMat, 0, -0.1225, 0, leg);
+    const pad = add(new THREE.SphereGeometry(0.058, 8, 6), legMat, 0.015, -0.252, 0, leg);
+    pad.scale.set(1.05, 0.72, 1.0);
+    for (const a of [-0.42, 0, 0.42]) {
+      const toe = add(
+        new THREE.ConeGeometry(0.034, 0.15, 6),
+        legMat,
+        0.01 + Math.cos(a) * 0.075,
+        -0.276,
+        Math.sin(a) * 0.075,
+        leg
+      );
+      toe.rotation.z = -Math.PI * 0.5;
+      toe.rotation.y = -a;
+    }
+    return leg;
+  };
+  const legL = makeLeg(-1);
+  const legR = makeLeg(1);
+
+  // Drop the whole rig so the toe soles rest exactly on y = 0.
+  snapLowestVertexToGround(rig);
+
+  let move = 0;
+  let lastGait = 0;
+  let lastTime = -1;
+
+  return {
+    root,
+    body,
+    animate: (time, gaitPhase, aiState, hitFlash, burnTimer, acidTimer = 0) => {
+      // gaitPhase only advances while the engine moves the dodo, so its rate tells us
+      // when to blend from the idle peck/look-around into the waddle.
+      if (lastTime < 0 || time < lastTime) {
+        lastGait = gaitPhase;
+        lastTime = time;
+      } else if (time > lastTime) {
+        const dt = Math.min(0.1, Math.max(0.001, time - lastTime));
+        const target = Math.min(1, Math.abs(gaitPhase - lastGait) / dt / 0.9);
+        move += (target - move) * Math.min(1, dt * 9);
+        lastGait = gaitPhase;
+        lastTime = time;
+      }
+      const calm = move;
+      const idle = 1 - calm;
+      const swing = Math.sin(gaitPhase);
+      let bob = 0;
+      let roll = 0;
+      let lean = 0;
+      let headDx = 0;
+      let headDy = 0;
+      let headYaw = 0;
+      let headPitch = 0;
+      let legSwing = 0;
+      let legLift = 0;
+      let wingAngle = 0;
+      let wingTwitch = 0;
+      let tailYaw = 0;
+      let tailPitch = 0;
+      let tailTilt = 0;
+
+      if (aiState === 'approach') {
+        // Panicked waddle: rock hard, stubby wings fluttering, neck stretched forward.
+        roll = Math.sin(gaitPhase) * 0.2;
+        bob = Math.abs(swing) * 0.04;
+        lean = -0.07 + Math.sin(gaitPhase * 2) * 0.025;
+        headDx = 0.07;
+        headDy = 0.02;
+        headPitch = Math.sin(gaitPhase * 2) * 0.07;
+        headYaw = Math.sin(time * 3.6) * 0.14;
+        legSwing = 0.82;
+        wingAngle = 0.55;
+        wingTwitch = 0.5;
+        tailYaw = Math.sin(gaitPhase) * 0.34;
+        tailPitch = 0.12 + Math.sin(gaitPhase * 2) * 0.08;
+        tailTilt = 0.03;
+      } else if (aiState === 'recover') {
+        // Hunkered low, wings tucked tight, head pulled in.
+        const tremble = Math.sin(time * 20) * 0.004;
+        legLift = 0.07;
+        bob = -0.07 + tremble;
+        lean = -0.1;
+        headDx = -0.02;
+        headDy = -0.02;
+        headPitch = -0.5 + Math.sin(time * 8) * 0.025;
+        headYaw = Math.sin(time * 5.6) * 0.1;
+        wingAngle = -0.07;
+        tailYaw = Math.sin(time * 4) * 0.08;
+        tailPitch = 0.2;
+      } else {
+        // Calm: an inquisitive idle (gentle bob, look-around, occasional peck, tail wag)
+        // blended with a rolling waddle driven by gaitPhase when the dodo is wandering.
+        roll = swing * 0.15 * calm;
+        bob = (0.5 + 0.5 * Math.sin(time * 2.0)) * 0.008 * idle + Math.abs(swing) * 0.03 * calm;
+        lean = -0.025 * calm;
+        headYaw = (Math.sin(time * 0.66) * 0.26 + Math.sin(time * 1.9 + 0.8) * 0.1) * idle;
+        const peckCycle = (time + 0.9) % 5.3;
+        const peck = peckCycle < 0.7 ? Math.sin((peckCycle / 0.7) * Math.PI) * idle : 0;
+        headPitch = Math.sin(time * 1.9) * 0.05 * idle + Math.sin(gaitPhase * 2) * 0.06 * calm - peck * 0.95;
+        headDx = peck * 0.035;
+        headDy = -peck * 0.03;
+        legSwing = 0.46;
+        wingAngle = 0.03 + Math.sin(time * 1.6) * 0.025 * idle + (0.11 + Math.abs(swing) * 0.1) * calm;
+        tailYaw = (Math.sin(time * 3.0) * 0.22 + Math.sin(time * 1.3) * 0.08) * idle + Math.sin(gaitPhase * 2) * 0.28 * calm;
+        tailPitch = Math.sin(time * 2.2) * 0.04 * idle + Math.sin(gaitPhase * 2) * 0.03 * calm;
+        tailTilt = Math.sin(time * 1.7) * 0.05 * idle;
+      }
+
+      // The waddle rolls about the foot line; lift the body slightly so the planted foot
+      // (toes reach z ~ 0.24) does not sink through the ground at the extremes of the roll.
+      body.position.set(0, bob + Math.abs(Math.sin(roll)) * 0.24, 0);
+      body.rotation.set(roll, 0, lean);
+      legL.rotation.z = swing * legSwing;
+      legR.rotation.z = -swing * legSwing;
+      legL.position.y = 0.31 + legLift;
+      legR.position.y = 0.31 + legLift;
+      head.position.set(0.22 + headDx, 0.7 + headDy, 0);
+      head.rotation.set(0, headYaw, headPitch);
+      tail.rotation.set(tailTilt, tailYaw, tailPitch);
+      // Left wing lifts with positive rotation.x, right wing with negative; mirror it.
+      wingL.rotation.x = wingAngle + Math.sin(time * 26 + 0.4) * wingTwitch;
+      wingR.rotation.x = -(wingAngle + Math.sin(time * 26 + 1.1) * wingTwitch);
+
+      if (hitFlash > 0) {
+        featherMat.emissive.set('#ffffff');
+        featherMat.emissiveIntensity = 0.6;
+      } else if (acidTimer > 0) {
+        featherMat.emissive.set('#84cc16');
+        featherMat.emissiveIntensity = 0.55 + Math.sin(time * 16) * 0.2;
+      } else if (burnTimer > 0) {
+        featherMat.emissive.set('#f97316');
+        featherMat.emissiveIntensity = 0.55;
+      } else {
+        featherMat.emissive.set('#000000');
+        featherMat.emissiveIntensity = 0;
+      }
+    },
+    dispose: () => disposeObject3D(root),
+  };
+}
+
+/**
+ * The surviving Site-501 professor: a harmless lab-coated researcher who potters about
+ * taking nervous notes on a glowing datapad, bolts with arms flailing and cowers when
+ * cornered. Authored in metres for a 0.75 m collision radius, facing +X, shoes on y = 0.
+ */
+function buildResearcherRig(radiusMeters: number, textures: SharedTextures): Enemy3DRig {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+  const rig = new THREE.Group();
+  body.add(rig);
+  rig.scale.setScalar(Math.max(0.3, radiusMeters / 0.75));
+
+  // Warm off-white with a whisper of self-illumination: the ruins' green hemisphere light
+  // otherwise tints a white coat mint, and this keeps it reading as a lab coat at distance.
+  const coatMat = new THREE.MeshStandardMaterial({
+    color: '#f0ece3',
+    roughness: 0.84,
+    metalness: 0.02,
+    emissive: '#ffe9c9',
+    emissiveIntensity: 0.14,
+    bumpMap: textures.rockBump,
+    bumpScale: 0.005,
+    side: THREE.DoubleSide,
+  });
+  const shirtMat = new THREE.MeshStandardMaterial({ color: '#78909c', roughness: 0.8, metalness: 0.02 });
+  const tieMat = new THREE.MeshStandardMaterial({ color: '#0f766e', roughness: 0.62, metalness: 0.04 });
+  const trouserMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.86, metalness: 0.02 });
+  const shoeMat = new THREE.MeshStandardMaterial({ color: '#1b2430', roughness: 0.5, metalness: 0.08 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: '#e8b98f', roughness: 0.72, metalness: 0 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: '#6f757e', roughness: 0.9, metalness: 0 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.38, metalness: 0.35 });
+  const lensMat = new THREE.MeshStandardMaterial({
+    color: '#dbeafe',
+    roughness: 0.12,
+    metalness: 0.12,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+    emissive: '#93c5fd',
+    emissiveIntensity: 0.12,
+  });
+  const amberMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.42, metalness: 0.15 });
+  const screenMat = new THREE.MeshStandardMaterial({
+    color: '#67e8f9',
+    emissive: '#22d3ee',
+    emissiveIntensity: 1.35,
+    roughness: 0.24,
+    metalness: 0.05,
+  });
+
+  const add = (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    parent: THREE.Object3D = rig
+  ): THREE.Mesh => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    parent.add(mesh);
+    return mesh;
+  };
+
+  // ---- Legs: dark trousers and rounded shoes, each pivoting at the hip ----
+  const makeLeg = (side: -1 | 1): THREE.Group => {
+    const leg = new THREE.Group();
+    leg.position.set(0, 0.88, side * 0.115);
+    rig.add(leg);
+    add(new THREE.CylinderGeometry(0.082, 0.066, 0.82, 8), trouserMat, 0, -0.405, 0, leg);
+    const shoe = add(new THREE.CapsuleGeometry(0.06, 0.16, 4, 8), shoeMat, 0.05, -0.815, 0, leg);
+    shoe.rotation.z = Math.PI * 0.5;
+    return leg;
+  };
+  const legL = makeLeg(-1);
+  const legR = makeLeg(1);
+
+  // ---- Lab coat: tapered torso, flared split skirt and two hanging coat tails ----
+  const torso = add(new THREE.CylinderGeometry(0.215, 0.175, 0.48, 14), coatMat, 0, 1.2, 0);
+  torso.scale.set(0.78, 1, 1.2);
+  // Open-ended flared skirt with a wide slit at the back (-X); it starts 4 cm proud of the
+  // waist at y = 1.0 so its polygonal rim cleanly overlaps the torso (no sawtooth seam),
+  // and the slit is wider than the coat tails so those never intersect the shell either.
+  const skirt = add(
+    new THREE.CylinderGeometry(0.205, 0.27, 0.34, 14, 1, true, -Math.PI * 0.5 + 0.72, Math.PI * 2 - 1.44),
+    coatMat,
+    0,
+    0.83,
+    0
+  );
+  skirt.scale.set(0.76, 1, 1.16);
+
+  const makeCoatTail = (side: -1 | 1): THREE.Group => {
+    const tail = new THREE.Group();
+    tail.position.set(-0.156, 1.035, side * 0.078);
+    rig.add(tail);
+    const flap = add(new THREE.BoxGeometry(0.055, 0.46, 0.145), coatMat, 0, -0.23, side * 0.004, tail);
+    flap.rotation.y = side * 0.04;
+    return tail;
+  };
+  const coatTailL = makeCoatTail(-1);
+  const coatTailR = makeCoatTail(1);
+
+  // Shirt front, teal tie, folded coat lapels and an amber-clipped ID badge on the left chest.
+  add(new THREE.BoxGeometry(0.026, 0.22, 0.115), shirtMat, 0.162, 1.335, 0);
+  add(new THREE.BoxGeometry(0.022, 0.042, 0.058), tieMat, 0.179, 1.405, 0);
+  add(new THREE.BoxGeometry(0.018, 0.17, 0.038), tieMat, 0.178, 1.3, 0);
+  for (const side of [-1, 1] as const) {
+    const lapel = add(new THREE.BoxGeometry(0.024, 0.28, 0.075), coatMat, 0.17, 1.335, side * 0.105);
+    lapel.rotation.x = -side * 0.3;
+  }
+  const badge = new THREE.Group();
+  badge.position.set(0.132, 1.3, -0.158);
+  badge.rotation.y = 0.62;
+  rig.add(badge);
+  add(new THREE.BoxGeometry(0.014, 0.09, 0.066), coatMat, 0, 0, 0, badge);
+  add(new THREE.BoxGeometry(0.02, 0.024, 0.04), amberMat, 0.004, 0.052, 0, badge);
+  add(new THREE.BoxGeometry(0.008, 0.02, 0.046), tieMat, 0.008, 0.008, 0, badge);
+
+  // ---- Head: skin, nose, ears, balding grey hair, worried brows, glasses, dark eyes ----
+  // Pivot at the neck base; children are authored in world metres minus (0, 1.46, 0).
+  const head = new THREE.Group();
+  head.position.set(0, 1.46, 0);
+  rig.add(head);
+  add(new THREE.CylinderGeometry(0.052, 0.062, 0.11, 8), skinMat, 0, 0.02, 0, head);
+  const skull = add(new THREE.SphereGeometry(0.12, 14, 10), skinMat, 0.015, 0.115, 0, head);
+  skull.scale.set(1.02, 1.16, 0.97);
+  const nose = add(new THREE.ConeGeometry(0.027, 0.07, 7), skinMat, 0.148, 0.095, 0, head);
+  nose.rotation.z = -Math.PI * 0.5 - 0.18;
+  for (const side of [-1, 1] as const) {
+    const ear = add(new THREE.SphereGeometry(0.032, 8, 6), skinMat, 0, 0.115, side * 0.118, head);
+    ear.scale.set(0.65, 1.0, 0.55);
+  }
+
+  // Balding professor: a horseshoe of grey hair around the back and sides (temples to just
+  // above the ears, leaving the crown and forehead bare) and a thin comb-over wisp on top.
+  const hairBand = add(
+    new THREE.SphereGeometry(0.127, 18, 8, -Math.PI * 0.62, Math.PI * 1.24, Math.PI * 0.36, Math.PI * 0.22),
+    hairMat,
+    0.015,
+    0.115,
+    0,
+    head
+  );
+  hairBand.scale.set(1.02, 1.16, 0.97);
+  const combOver = add(new THREE.SphereGeometry(0.045, 10, 6), hairMat, 0.028, 0.243, 0, head);
+  combOver.scale.set(1.45, 0.3, 0.82);
+  combOver.rotation.z = -0.18;
+  for (const side of [-1, 1] as const) {
+    const brow = add(new THREE.BoxGeometry(0.016, 0.015, 0.062), hairMat, 0.085, 0.195, side * 0.06, head);
+    brow.rotation.x = side * 0.25;
+    brow.rotation.y = -side * 0.35;
+  }
+  for (const side of [-1, 1] as const) {
+    add(new THREE.SphereGeometry(0.022, 10, 8), frameMat, 0.108, 0.14, side * 0.058, head);
+  }
+
+  // Thin dark frames + pale semi-transparent lenses, with temples running back to the ears.
+  const glasses = new THREE.Group();
+  glasses.position.set(0.13, 0.142, 0);
+  head.add(glasses);
+  for (const side of [-1, 1] as const) {
+    const lens = add(new THREE.BoxGeometry(0.01, 0.058, 0.066), lensMat, 0, 0, side * 0.062, glasses);
+    lens.rotation.y = -side * 0.3;
+    const rim = add(new THREE.TorusGeometry(0.032, 0.006, 5, 14), frameMat, 0.004, 0, side * 0.062, glasses);
+    rim.rotation.y = Math.PI * 0.5 - side * 0.3;
+    rim.scale.set(1.05, 0.9, 1);
+    const temple = add(new THREE.BoxGeometry(0.13, 0.011, 0.011), frameMat, -0.068, 0.006, side * 0.107, glasses);
+    temple.rotation.y = -side * 0.2;
+  }
+  add(new THREE.BoxGeometry(0.012, 0.012, 0.062), frameMat, 0.004, 0.01, 0, glasses);
+
+  // ---- Arms: coat sleeves with shoulder caps, elbows and hands ----
+  const makeArm = (side: -1 | 1) => {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(0, 1.385, side * 0.29);
+    rig.add(shoulder);
+    const cap = add(new THREE.SphereGeometry(0.084, 10, 8), coatMat, 0, 0, 0, shoulder);
+    cap.scale.set(1, 0.95, 0.92);
+    add(new THREE.CylinderGeometry(0.072, 0.06, 0.3, 8), coatMat, 0, -0.16, 0, shoulder);
+    const elbow = new THREE.Group();
+    elbow.position.set(0, -0.31, 0);
+    shoulder.add(elbow);
+    add(new THREE.CylinderGeometry(0.058, 0.05, 0.25, 8), coatMat, 0, -0.13, 0, elbow);
+    const hand = add(new THREE.SphereGeometry(0.052, 9, 7), skinMat, 0, -0.285, 0, elbow);
+    hand.scale.set(0.86, 1.05, 0.9);
+    return { shoulder, elbow };
+  };
+  const armL = makeArm(-1);
+  const armR = makeArm(1);
+
+  // Glowing datapad in the right hand. Its screen faces back toward the researcher (and
+  // any player behind them) and is tilted up so the teal glow reads at gameplay distance.
+  const pad = new THREE.Group();
+  pad.position.set(0.06, -0.345, 0);
+  pad.rotation.z = -0.38;
+  armR.elbow.add(pad);
+  add(new THREE.BoxGeometry(0.24, 0.03, 0.17), frameMat, 0, 0, 0, pad);
+  add(new THREE.BoxGeometry(0.185, 0.014, 0.125), screenMat, 0, 0.017, 0, pad);
+  // Thin glowing edge bar on the outer face so the datapad reads as "on" from the front too.
+  add(new THREE.BoxGeometry(0.185, 0.008, 0.014), screenMat, 0, -0.017, 0.074, pad);
+
+  // Shoes on y = 0 (the lowest vertex is snapped exactly to the floor).
+  snapLowestVertexToGround(rig);
+
+  let move = 0;
+  let lastGait = 0;
+  let lastTime = -1;
+
+  return {
+    root,
+    body,
+    animate: (time, gaitPhase, aiState, hitFlash, burnTimer, acidTimer = 0) => {
+      // gaitPhase only advances while the engine moves the researcher, so its rate tells
+      // us when to blend the nervous idle into a brisk walk.
+      if (lastTime < 0 || time < lastTime) {
+        lastGait = gaitPhase;
+        lastTime = time;
+      } else if (time > lastTime) {
+        const dt = Math.min(0.1, Math.max(0.001, time - lastTime));
+        const target = Math.min(1, Math.abs(gaitPhase - lastGait) / dt / 0.9);
+        move += (target - move) * Math.min(1, dt * 9);
+        lastGait = gaitPhase;
+        lastTime = time;
+      }
+      const calm = move;
+      const idle = 1 - calm;
+      const swing = Math.sin(gaitPhase);
+
+      let bPY = 0;
+      let bPZ = 0;
+      let bRX = 0;
+      let bRY = 0;
+      let bRZ = 0;
+      let hipLift = 0;
+      let legLZ = 0;
+      let legRZ = 0;
+      let shLZ = 0;
+      let shLX = 0;
+      let elLZ = 0;
+      let shRZ = 0;
+      let shRX = 0;
+      let elRZ = 0;
+      let headYaw = 0;
+      let headPitch = 0;
+      let headRoll = 0;
+      let headX = 0;
+      let headY = 0;
+      let tailSwing = -0.06;
+      let tailFlare = 0.1;
+
+      if (aiState === 'approach') {
+        // Arms-up flailing run; coat tails stream behind.
+        bPY = Math.abs(swing) * 0.05;
+        bRX = swing * 0.05;
+        bRZ = -0.16;
+        legLZ = swing * 0.72;
+        legRZ = -swing * 0.72;
+        shLZ = 1.95 + Math.sin(time * 12.5 + 0.3) * 0.42;
+        shLX = -0.3;
+        elLZ = 0.85 + Math.sin(time * 11.4 + 1.9) * 0.38;
+        shRZ = 1.72 + Math.sin(time * 11.0 + 1.3) * 0.45;
+        shRX = 0.3;
+        elRZ = 0.82 + Math.sin(time * 12.0 + 0.6) * 0.35;
+        headYaw = Math.sin(time * 3.1) * 0.24;
+        headPitch = -0.02 + Math.sin(time * 8.5) * 0.04;
+        tailSwing = -0.55 + Math.sin(gaitPhase * 2) * 0.14;
+        tailFlare = 0.17;
+      } else if (aiState === 'recover') {
+        // Cornered: drop into a crouch, tuck the head and shield it with both arms.
+        const drop = 0.2;
+        const tremble = Math.sin(time * 20) * 0.003;
+        bPY = -drop + tremble;
+        bRX = Math.sin(time * 19) * 0.006;
+        bRZ = -0.18;
+        hipLift = drop + 0.03;
+        legLZ = 0.1;
+        legRZ = -0.05;
+        // Forearms fold up in front of the face and hands frame the temples: the classic
+        // "cover your head" cower, with the datapad held up like a little shield.
+        shLZ = 1.68 + Math.sin(time * 18.5) * 0.05;
+        shLX = 0.42;
+        elLZ = 2.02 + Math.sin(time * 17.5 + 0.8) * 0.06;
+        shRZ = 1.62 + Math.sin(time * 18.0 + 0.5) * 0.05;
+        shRX = -0.42;
+        elRZ = 2.06 + Math.sin(time * 17.0 + 1.7) * 0.06;
+        headRoll = 0.05;
+        headX = 0.02;
+        headY = -0.08;
+        headYaw = Math.sin(time * 3.3) * 0.16;
+        headPitch = -0.5 + Math.sin(time * 2.1) * 0.04;
+        tailSwing = 0.05 + Math.sin(time * 17.5) * 0.02;
+        tailFlare = 0.16;
+      } else {
+        // Calm: nervous look-around, weight shift, fidgeting free hand and the datapad held
+        // up; blends into a brisk walk with arm/leg swing when gaitPhase advances.
+        bPZ = Math.sin(time * 0.85) * 0.014 * idle;
+        bPY = Math.sin(time * 1.25) * 0.006 * idle + Math.abs(swing) * 0.028 * calm;
+        bRX = Math.sin(time * 0.85) * 0.028 * idle + swing * 0.04 * calm;
+        bRY = Math.sin(time * 0.55 + 0.6) * 0.05 * idle;
+        bRZ = -0.045 * calm + Math.sin(time * 1.1) * 0.012 * idle;
+        legLZ = swing * 0.5 * calm;
+        legRZ = -swing * 0.5 * calm;
+        // Free left arm: hangs and fidgets when idle, swings opposite the left leg in stride.
+        shLZ = 0.1 - swing * 0.42 * calm + Math.sin(time * 1.1) * 0.06 * idle + Math.sin(time * 2.7) * 0.03 * idle;
+        shLX = 0.12;
+        elLZ = 0.32 + 0.18 * calm + Math.sin(time * 1.6 + 0.5) * 0.22 * idle;
+        // Datapad arm: stays raised in front of the chest; only a small walking bob.
+        shRZ = 0.52 + Math.sin(time * 1.2) * 0.03 * idle + Math.sin(gaitPhase * 2) * 0.04 * calm;
+        shRX = 0.2;
+        elRZ = 0.98 + Math.sin(time * 1.7 + 0.3) * 0.05 * idle + swing * 0.05 * calm;
+        headYaw = (Math.sin(time * 0.72) * 0.34 + Math.sin(time * 1.9 + 1.2) * 0.1) * (1 - 0.75 * calm);
+        headPitch = -0.035 + Math.sin(time * 1.42 + 0.4) * 0.05 * idle + Math.sin(gaitPhase * 2) * 0.02 * calm;
+        headRoll = Math.sin(time * 0.72 + 0.4) * 0.03 * idle;
+        tailSwing = -0.06 - 0.16 * calm + Math.sin(gaitPhase * 2) * 0.07 * calm + Math.sin(time * 1.4) * 0.03 * idle;
+        tailFlare = 0.1 + 0.04 * calm;
+      }
+
+      // Whole-body sway/lean. The lean pivots at the ground line; legs are children of the
+      // rig and the cower state lifts the hips to keep the shoes on the floor while crouching.
+      body.position.set(0, bPY, bPZ);
+      body.rotation.set(bRX, bRY, bRZ);
+      legL.position.y = 0.88 + hipLift;
+      legR.position.y = 0.88 + hipLift;
+      legL.rotation.z = legLZ;
+      legR.rotation.z = legRZ;
+      armL.shoulder.rotation.set(shLX, 0, shLZ);
+      armL.elbow.rotation.z = elLZ;
+      armR.shoulder.rotation.set(shRX, 0, shRZ);
+      armR.elbow.rotation.z = elRZ;
+      head.position.set(headX, 1.46 + headY, 0);
+      head.rotation.set(headRoll, headYaw, headPitch);
+      coatTailL.rotation.set(tailFlare, 0, tailSwing);
+      coatTailR.rotation.set(-tailFlare, 0, tailSwing);
+
+      if (hitFlash > 0) {
+        coatMat.emissive.set('#ffffff');
+        coatMat.emissiveIntensity = 0.6;
+      } else if (acidTimer > 0) {
+        coatMat.emissive.set('#84cc16');
+        coatMat.emissiveIntensity = 0.55 + Math.sin(time * 16) * 0.2;
+      } else if (burnTimer > 0) {
+        coatMat.emissive.set('#f97316');
+        coatMat.emissiveIntensity = 0.55;
+      } else {
+        coatMat.emissive.set('#ffe9c9');
+        coatMat.emissiveIntensity = 0.14;
       }
     },
     dispose: () => disposeObject3D(root),

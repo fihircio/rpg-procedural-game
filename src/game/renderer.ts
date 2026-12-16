@@ -303,7 +303,11 @@ export function renderMinimap(
                 ? '#7dd3fc'
                 : en.kind === 'crag_raptor'
                   ? '#fbbf24'
-                  : '#f87171';
+                  : en.kind === 'dodo'
+                    ? '#fde047'
+                    : en.kind === 'researcher'
+                      ? '#e2e8f0'
+                      : '#f87171';
     ctx.beginPath();
     ctx.arc(mx, my, en.kind === 'boss' ? 4.8 : en.kind === 'brute' ? 3.5 : 2.6, 0, Math.PI * 2);
     ctx.fill();
