@@ -1651,8 +1651,7 @@ function applyMonstrousWingHandPose(
   side: -1 | 1,
   spread: number,
   flapWave: number,
-  time: number,
-  handFloorOffset = 0
+  time: number
 ): void {
   const hand = wing.hand;
   const s = THREE.MathUtils.clamp(spread, 0, 1);
@@ -1670,9 +1669,9 @@ function applyMonstrousWingHandPose(
     .multiply(wing.wrist.matrix);
   const P = new THREE.Vector3().setFromMatrixPosition(chain);
   const body = wing.root.parent;
-  // Floor in body-local space: the body-local plane the feet stand on (y = 0 in root space),
-  // plus an optional slope offset so each hand plants on the terrain under its own claws.
-  const floorY = (body ? -body.position.y : -0.8464) + handFloorOffset;
+  // Floor in body-local space: the model's ground plane the feet stand on (y = 0 in root space).
+  // It tilts with the body on slopes, so the planted hands follow the terrain's pitch.
+  const floorY = body ? -body.position.y : -0.8464;
 
   hand.base.position.copy(P).sub(wing.root.position);
   hand.base.quaternion.identity();
@@ -2088,8 +2087,7 @@ function applyMonstrousWingPose(
   side: -1 | 1,
   spread: number,
   flapWave: number,
-  time: number,
-  handFloorOffset = 0
+  time: number
 ): void {
   const s = THREE.MathUtils.clamp(spread, 0, 1);
   const idle = 1 - s * 0.55;
@@ -2110,7 +2108,7 @@ function applyMonstrousWingPose(
     0.10 + 0.11 * (1 - s) + Math.sin(time * 1.1 + side * 0.5) * 0.006 * idle,
     side * (0.26 + 0.15 * (1 - s))
   );
-  applyMonstrousWingHandPose(wing, side, spread, flapWave, time, handFloorOffset);
+  applyMonstrousWingHandPose(wing, side, spread, flapWave, time);
 }
 
 /**
@@ -4669,34 +4667,10 @@ export function buildXenogorgon3DMesh(
           wingTarget = Math.max(wingTarget, 0.55 + 0.45 * Math.min(1, flapImpulse * 1.5));
         }
         monstrousWingSpread = THREE.MathUtils.damp(monstrousWingSpread, wingTarget, 7.5, safeDt);
-
-        // Planted hands follow the ground under each claw: on sloped terrain the palm target is
-        // offset to the terrain height at that hand's world spot (the editor preview and airborne
-        // frames keep the flat body plane, and the effect is clamped so it never reaches absurdly).
-        let handFloorLeft = 0;
-        let handFloorRight = 0;
-        if (!treadmillMode && worldPos && groundHeightAt) {
-          const rootScaleY = Math.max(0.05, root.scale.y);
-          const cosY = Math.cos(root.rotation.y);
-          const sinY = Math.sin(root.rotation.y);
-          for (const side of [-1, 1] as const) {
-            const wx =
-              root.position.x +
-              rootScaleY * (WING_HAND_PLANT_X * cosY + side * WING_HAND_PLANT_OUT * sinY);
-            const wz =
-              root.position.z +
-              rootScaleY * (-WING_HAND_PLANT_X * sinY + side * WING_HAND_PLANT_OUT * cosY);
-            const off = THREE.MathUtils.clamp(
-              (groundHeightAt(wx, wz) - root.position.y) / rootScaleY,
-              -0.35,
-              0.35
-            );
-            if (side < 0) handFloorLeft = off;
-            else handFloorRight = off;
-          }
-        }
-        applyMonstrousWingPose(wingLeft, -1, monstrousWingSpread, flapWave, time, handFloorLeft);
-        applyMonstrousWingPose(wingRight, 1, monstrousWingSpread, flapWave, time, handFloorRight);
+        // The hands are planted in the model's own ground plane, which tilts with the body
+        // (bodyGroup.rotation.z = slopePitch), so they follow the slope without extra terrain IK.
+        applyMonstrousWingPose(wingLeft, -1, monstrousWingSpread, flapWave, time);
+        applyMonstrousWingPose(wingRight, 1, monstrousWingSpread, flapWave, time);
       } else if (slashTimer > 0) {
         const swing = Math.sin((1 - slashTimer / 0.18) * Math.PI);
         if (slashDir >= 0) {
