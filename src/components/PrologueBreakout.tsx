@@ -121,14 +121,14 @@ const WORLD_H = 680;
 const WALL = 28;
 const TAU = Math.PI * 2;
 const PLAYER_RADIUS = 22;
-const PLAYER_SPEED = 252;
+const PLAYER_SPEED = 240;
 const TUBE = { x: 250, y: 368, radius: 100, hold: 77 };
 const BEACON = { x: TUBE.x + Math.cos(-0.82) * 107, y: TUBE.y + Math.sin(-0.82) * 107 };
 const EXIT_GAP = { y0: 300, y1: 384 };
 const LASER_X = 1126;
 const EXIT_TRIGGER_X = 1136;
-const BITE_RANGE = 92;
-const CONTACT_RANGE = 47;
+const BITE_RANGE = 88;
+const CONTACT_RANGE = 45;
 const AUTO_BITE_COOLDOWN = 0.45;
 const ATTACK_COOLDOWN = 0.3;
 const ATTACK_DUR = 0.28;
@@ -151,7 +151,8 @@ const OBSTACLES: Obstacle[] = [
   { id: 'control-room', x: 28, y: 28, w: 400, h: 160, kind: 'control' },
   { id: 'bench-b', x: 786, y: 142, w: 240, h: 56, kind: 'bench' },
   { id: 'island', x: 512, y: 474, w: 196, h: 54, kind: 'island' },
-  { id: 'rack', x: 1000, y: 480, w: 96, h: 80, kind: 'rack' },
+  // Tucked into the bottom-right corner so professors can't be cornered behind it.
+  { id: 'rack', x: 1072, y: 566, w: 96, h: 80, kind: 'rack' },
   { id: 'bench-c', x: 96, y: 552, w: 200, h: 54, kind: 'bench' },
 ];
 
@@ -553,6 +554,14 @@ export const PrologueBreakout: React.FC<PrologueBreakoutProps> = ({ open, onDone
                 </div>
                 {eaten >= 4 && (
                   <div
+                    data-testid="breakout-hunt-complete"
+                    className="mt-2 font-mono-tabular text-[8px] font-semibold uppercase tracking-[0.18em] text-[#86efac] sm:text-[9px]"
+                  >
+                    EAT THE PROFESSORS 4/4
+                  </div>
+                )}
+                {eaten >= 4 && (
+                  <div
                     data-testid="breakout-exit-hint"
                     className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-[#34d399]/40 bg-[#34d399]/10 px-2 py-1 font-mono-tabular text-[9px] font-semibold uppercase tracking-[0.2em] text-[#86efac] sm:text-[10px]"
                   >
@@ -713,6 +722,8 @@ interface Prof extends ProfessorSpec {
   cowerT: number;
   cowerCooldown: number;
   panicT: number;
+  /** Brief burst of speed right after a colleague is eaten (they scatter). */
+  alertT: number;
   facing: number;
   bob: number;
   grabFromX: number;
@@ -886,7 +897,6 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
   let grab: GrabState | null = null;
   let mouseDown = false;
   let ro: ResizeObserver | null = null;
-  let lastMove = { x: 1, y: 0 };
   const keys = new Set<string>();
   const pointer = { x: TUBE.x + 150, y: TUBE.y, active: false };
 
@@ -905,6 +915,7 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     cowerT: 0,
     cowerCooldown: rand(1.6, 3.4),
     panicT: 0,
+    alertT: 0,
     facing: 0,
     bob: rand(0, TAU),
     grabFromX: spec.x,
@@ -1299,6 +1310,15 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
         flashRgb = '255, 170, 90';
         chomps.push({ x: player.x, y: player.y, t: 0, color: prof.accent });
         spawnSparks(prof.x, prof.y, reduced ? 6 : 18, [prof.accent, '#fff1d6', '#fbbf24'], 220, 0.5, 2.4);
+        // The rest scatter for a moment, so they don't stand around to be eaten in a row.
+        for (const other of professors) {
+          if (other.phase === 'eaten' || other.phase === 'grabbed' || other.id === prof.id) continue;
+          other.alertT = 0.8;
+          other.panicT = 0;
+          other.cowerT = 0;
+          other.phase = 'flee';
+          other.cowerCooldown = Math.max(other.cowerCooldown, 1.6);
+        }
         if (eatenCount >= professors.length) enterEscape();
         return;
       }
@@ -1313,6 +1333,7 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     for (const p of professors) {
       if (p.phase === 'eaten' || p.phase === 'grabbed') continue;
       p.bob += dt;
+      p.alertT = Math.max(0, p.alertT - dt);
       if (phase !== 'hunt') {
         p.phase = 'idle';
         const target = Math.atan2(TUBE.y - p.y, TUBE.x - p.x);
@@ -1340,8 +1361,8 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
         continue;
       }
       p.cowerCooldown -= dt;
-      // Freeze in fear now and then (never while the thing is right on top of them).
-      if (p.cowerCooldown <= 0 && d > 120) {
+      // Freeze in fear now and then (never while the thing is right on top of them, or mid-scatter).
+      if (p.cowerCooldown <= 0 && d > 120 && p.alertT <= 0) {
         p.phase = 'cower';
         p.cowerT = rand(0.36, 0.58);
         continue;
@@ -1379,7 +1400,7 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
       const len = Math.hypot(ux, uy) || 1;
       ux /= len;
       uy /= len;
-      const speed = p.speed * (d < 220 ? 1.1 : 1);
+      const speed = p.speed * (d < 220 ? 1.1 : 1) * (p.alertT > 0 ? 1.42 : 1);
       p.x += ux * speed * dt;
       p.y += uy * speed * dt;
       resolveObstacles(p, p.radius);
@@ -1568,9 +1589,6 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
 
     // --- aim -------------------------------------------------------------
     const move = moveVector();
-    if (move.x !== 0 || move.y !== 0) {
-      lastMove = { x: move.x, y: move.y };
-    }
     let targetAim = player.aim;
     if (pointer.active) {
       const dx = pointer.x - player.x;
@@ -2833,6 +2851,7 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    const placed: Array<{ x: number; y: number; w: number }> = [];
     for (let i = 0; i < professors.length; i += 1) {
       const p = professors[i];
       if (p.phase === 'eaten') continue;
@@ -2841,8 +2860,18 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
       const textW = ctx.measureText(name).width;
       const w = textW + 24;
       const nx = clamp(p.x, w / 2 + 10, WORLD_W - w / 2 - 10);
-      // Alternate tag heights so neighbouring professors' labels can't sit on top of each other.
-      const ny = clamp(p.y - 40 - (i % 2 === 1 ? 12 : 0), 46, WORLD_H - 20);
+      // Alternate heights and lift any tag that would collide with one already placed.
+      let ny = clamp(p.y - 40 - (i % 2 === 1 ? 12 : 0), 46, WORLD_H - 20);
+      for (let guard = 0; guard < 5; guard += 1) {
+        const hit = placed.find(
+          (tag) => Math.abs(tag.x - nx) < (tag.w + w) / 2 + 6 && Math.abs(tag.y - ny) < 19
+        );
+        if (!hit) break;
+        // Prefer lifting above a neighbour; near the top edge, drop below instead.
+        const above = hit.y - 19;
+        ny = above >= 38 ? above : Math.min(WORLD_H - 20, hit.y + 19);
+      }
+      placed.push({ x: nx, y: ny, w });
       fillRoundRect(ctx, nx - w / 2, ny - 8, w, 16, 8, 'rgba(3, 11, 8, 0.82)');
       ctx.fillStyle = p.accent;
       ctx.beginPath();
