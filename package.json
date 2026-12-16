@@ -1,16 +1,17 @@
 {
-  "name": "react-example",
+  "name": "xenogorgon-glacial-matriarch",
   "private": true,
   "version": "0.0.0",
+  "description": "Xenogorgon: Glacial Matriarch — a fully procedural 3D survival game (models, textures and audio generated at runtime).",
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
-    "test": "node --import ./node_modules/tsx/dist/loader.mjs --test src/game/audio.test.ts src/game/bestiary.test.ts src/game/evolution.test.ts src/game/rules.test.ts src/game/worldGen.test.ts src/game/quests.test.ts"
+    "test": "node --import ./node_modules/tsx/dist/loader.mjs --test src/game/audio.test.ts src/game/bestiary.test.ts src/game/evolution.test.ts src/game/rules.test.ts src/game/worldGen.test.ts src/game/quests.test.ts src/game/lifecycle.test.ts src/game/story.test.ts"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",
