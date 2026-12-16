@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { SoundEngine } from '../game/audio';
 
 export interface PrologueBreakoutProps {
   open: boolean;
@@ -25,6 +26,14 @@ interface ProfessorSpec {
   hair: string;
   coat: string;
   glasses: boolean;
+  /** Base pitch (Hz) for this professor's synthesised voice. */
+  pitch: number;
+  /** Nervous mutterings while the tube still holds. */
+  murmurs: string[];
+  /** Panicked calls while fleeing. */
+  yells: string[];
+  /** Short scream when the tube shatters. */
+  scream: string;
 }
 
 const PROFESSOR_SPECS: ProfessorSpec[] = [
@@ -41,6 +50,10 @@ const PROFESSOR_SPECS: ProfessorSpec[] = [
     hair: '#d9d4cc',
     coat: '#eef1ea',
     glasses: true,
+    pitch: 108,
+    murmurs: ["It's reading warm—", 'Keep the tube sealed—', 'Trial fourteen… again?'],
+    yells: ['No, no, no—', 'Get back—!', 'Osei, the door—!'],
+    scream: 'NO—!',
   },
   {
     id: 'osei',
@@ -55,6 +68,10 @@ const PROFESSOR_SPECS: ProfessorSpec[] = [
     hair: '#1c1512',
     coat: '#e9eee7',
     glasses: false,
+    pitch: 124,
+    murmurs: ['The scaffold is holding—', 'Steady, steady—'],
+    yells: ['Get away—!', "Don't touch that—!", 'Halden—!'],
+    scream: 'GET BACK—!',
   },
   {
     id: 'park',
@@ -69,6 +86,10 @@ const PROFESSOR_SPECS: ProfessorSpec[] = [
     hair: '#171412',
     coat: '#f0f3ec',
     glasses: false,
+    pitch: 138,
+    murmurs: ['Gauge is climbing—', "That's not the dodo—"],
+    yells: ['Stay back!', "It's loose—!", 'Not the tube—!'],
+    scream: 'NO NO—!',
   },
   {
     id: 'lindqvist',
@@ -83,6 +104,10 @@ const PROFESSOR_SPECS: ProfessorSpec[] = [
     hair: '#8a6a4a',
     coat: '#edf0e9',
     glasses: false,
+    pitch: 154,
+    murmurs: ["I don't like this—", "Halden, it's moving—"],
+    yells: ['Run—!', "It's behind us—!", 'Help—!'],
+    scream: 'HELP—!',
   },
 ];
 
@@ -100,6 +125,21 @@ export interface BreakoutBanner {
   text: string;
   sub: string;
   tone: 'alarm' | 'escape';
+}
+
+/** A professor's spoken line, shown as a small caption bubble near the speaker. */
+export interface BreakoutSpeech {
+  id: number;
+  name: string;
+  text: string;
+  accent: string;
+  /** Viewport-space anchor (CSS px) for the bubble's bottom-centre. */
+  x: number;
+  y: number;
+  kind: 'murmur' | 'yell' | 'scream';
+  shout: boolean;
+  /** performance.now() when spoken — drives per-bubble expiry. */
+  at: number;
 }
 
 const CSS_TOKENS = {
@@ -135,6 +175,9 @@ const ATTACK_DUR = 0.28;
 const GRAB_DUR = 0.58;
 const TOAST_MS = 3000;
 const BANNER_MS = 1700;
+const SPEECH_MS = 1600;
+/** World distance at which a fleeing professor is close enough to yell at the player. */
+const YELL_RANGE = 270;
 
 interface Obstacle {
   id: string;
@@ -287,6 +330,18 @@ const BREAKOUT_CSS = `
   background: radial-gradient(ellipse at 62% 52%, #5fe3a8 0%, #2bb377 34%, #12643f 68%, #062b1b 100%);
 }
 .pbk-escaping .pbk-fade-overlay { opacity: 1; }
+.pbk-speech {
+  position: absolute;
+  z-index: 55;
+  max-width: min(264px, 74vw);
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+  animation: pbk-speech-in 200ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+@keyframes pbk-speech-in {
+  from { opacity: 0; transform: translate(-50%, calc(-100% + 7px)) scale(0.96); }
+  to { opacity: 1; transform: translate(-50%, -100%) scale(1); }
+}
 @media (prefers-reduced-motion: reduce) {
   .pbk-root,
   .pbk-root *,
@@ -309,6 +364,7 @@ interface BreakoutCallbacks {
   onIntroChange: (open: boolean) => void;
   onToast: (toast: BreakoutToast) => void;
   onBanner: (banner: BreakoutBanner) => void;
+  onSpeech: (speech: BreakoutSpeech) => void;
   onDone: () => void;
 }
 
@@ -330,6 +386,7 @@ export const PrologueBreakout: React.FC<PrologueBreakoutProps> = ({ open, onDone
   const [eatenIds, setEatenIds] = useState<string[]>([]);
   const [toasts, setToasts] = useState<BreakoutToast[]>([]);
   const [banner, setBanner] = useState<BreakoutBanner | null>(null);
+  const [speech, setSpeech] = useState<BreakoutSpeech[]>([]);
   const [introOpen, setIntroOpen] = useState(true);
 
   // Clear stale HUD once closed so a re-open starts clean.
@@ -340,6 +397,7 @@ export const PrologueBreakout: React.FC<PrologueBreakoutProps> = ({ open, onDone
     setEatenIds([]);
     setToasts([]);
     setBanner(null);
+    setSpeech([]);
     setIntroOpen(true);
   }, [open]);
 
@@ -366,6 +424,19 @@ export const PrologueBreakout: React.FC<PrologueBreakoutProps> = ({ open, onDone
     return () => window.clearTimeout(timer);
   }, [open, banner]);
 
+  // Speech captions (murmurs, fleeing yells, the shatter screams) live ~1.6s each.
+  useEffect(() => {
+    if (!open || speech.length === 0) return;
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      setSpeech((prev) => {
+        const next = prev.filter((bubble) => now - bubble.at < SPEECH_MS);
+        return next.length === prev.length ? prev : next;
+      });
+    }, 120);
+    return () => window.clearInterval(timer);
+  }, [open, speech.length]);
+
   // Game lifecycle.
   useEffect(() => {
     if (!open) return;
@@ -378,21 +449,37 @@ export const PrologueBreakout: React.FC<PrologueBreakoutProps> = ({ open, onDone
     setEatenIds([]);
     setToasts([]);
     setBanner(null);
+    setSpeech([]);
     setIntroOpen(true);
 
-    const game = createBreakoutGame(canvas, root, {
+    // One audio engine per open breakout. It carries the professors' voices + one-shot SFX;
+    // voice/SFX nodes go straight to the master bus, so we park its ambient bus at zero
+    // (phase 'gameover' is the silent profile) and let the game engine's frozen room tone
+    // remain the only background bed while the breakout is up.
+    const audio = new SoundEngine();
+    audio.updateAmbient(0, {
+      biomeId: 'canopy',
+      weatherKind: 'clear',
+      weatherIntensity: 0,
+      phase: 'gameover',
+      modalFrozen: true,
+    });
+
+    const game = createBreakoutGame(canvas, root, audio, {
       onBeat: setBeat,
       onIntegrity: setIntegrity,
       onEaten: (id) => setEatenIds((prev) => (prev.includes(id) ? prev : [...prev, id])),
       onIntroChange: setIntroOpen,
       onToast: (toast) => setToasts((prev) => [...prev.slice(-2), toast]),
       onBanner: setBanner,
+      onSpeech: (bubble) => setSpeech((prev) => [...prev.slice(-5), bubble]),
       onDone: () => onDoneRef.current(),
     });
     apiRef.current = game;
     return () => {
       if (apiRef.current === game) apiRef.current = null;
       game.destroy();
+      audio.dispose();
     };
   }, [open]);
 
@@ -623,6 +710,49 @@ export const PrologueBreakout: React.FC<PrologueBreakoutProps> = ({ open, onDone
         </div>
       </div>
 
+      {/* Professor speech captions: real DOM text (accessible + testable), anchored near the speaker. */}
+      {speech.map((bubble) => (
+        <div
+          key={bubble.id}
+          data-testid="breakout-speech"
+          data-speaker={bubble.name}
+          data-kind={bubble.kind}
+          role="status"
+          aria-live="polite"
+          className="pbk-speech"
+          style={{ left: `${bubble.x}px`, top: `${bubble.y}px` }}
+        >
+          <div
+            className="pointer-events-none rounded-xl border bg-[#04100b]/[0.93] px-2.5 py-1.5 shadow-[0_10px_26px_rgba(0,0,0,0.55)]"
+            style={{
+              borderColor: bubble.shout ? `${bubble.accent}99` : `${bubble.accent}55`,
+              boxShadow: bubble.shout
+                ? `0 0 22px ${bubble.accent}33, 0 10px 26px rgba(0, 0, 0, 0.55)`
+                : undefined,
+            }}
+          >
+            <div
+              className="flex items-center gap-1.5 font-mono-tabular text-[8px] font-semibold uppercase leading-none tracking-[0.22em]"
+              style={{ color: bubble.accent }}
+            >
+              <span aria-hidden="true" className="h-1 w-1 rounded-full" style={{ backgroundColor: bubble.accent }} />
+              {bubble.name}
+              {bubble.shout ? (
+                <span className="text-[#fecaca]">{bubble.kind === 'scream' ? '· !' : '· shout'}</span>
+              ) : null}
+            </div>
+            <div className="mt-1 font-display text-[12px] font-bold leading-snug text-[#f6fbf7] sm:text-[13px]">
+              {bubble.text}
+            </div>
+          </div>
+          <span
+            aria-hidden="true"
+            className="mx-auto -mt-px block h-1.5 w-1.5 rotate-45 border-b border-r bg-[#04100b]"
+            style={{ borderColor: bubble.shout ? `${bubble.accent}99` : `${bubble.accent}55` }}
+          />
+        </div>
+      ))}
+
       {/* Intro card: above the canvas, below the HUD so Skip stays clickable. */}
       {introOpen && (
         <div
@@ -803,6 +933,17 @@ interface GrabState {
   fromY: number;
 }
 
+/** A professor voice queued on game time (so pauses pause the voices too). */
+interface VoiceEvent {
+  at: number;
+  profId: string;
+  text: string;
+  mode: 'speak' | 'shout';
+  syllables: number;
+  distance: number;
+  kind: 'murmur' | 'yell' | 'scream';
+}
+
 function normalizeKey(event: KeyboardEvent): string | null {
   switch (event.code) {
     case 'Space':
@@ -845,7 +986,12 @@ function normalizeKey(event: KeyboardEvent): string | null {
 
 const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 
-function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: BreakoutCallbacks): BreakoutApi {
+function createBreakoutGame(
+  canvas: HTMLCanvasElement,
+  root: HTMLElement,
+  audio: SoundEngine,
+  cb: BreakoutCallbacks
+): BreakoutApi {
   const maybeCtx = canvas.getContext('2d', { alpha: false });
   if (!maybeCtx) {
     let done = false;
@@ -891,6 +1037,12 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
   let flashRgb = '255, 200, 120';
   let toastSeq = 0;
   let bannerSeq = 0;
+  let speechSeq = 0;
+  let murmurTimer = 0.45;
+  let fleeYellTimer = 0;
+  let lastMurmurSpeaker = '';
+  const lastLineByKey: Record<string, string> = {};
+  const voiceQueue: VoiceEvent[] = [];
   let attackCooldown = 0;
   let contactCooldown = 0;
   let attack: ProjectileAttack | null = null;
@@ -1028,6 +1180,7 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     running = false;
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
+    voiceQueue.length = 0;
     keys.clear();
     mouseDown = false;
     cb.onDone();
@@ -1037,6 +1190,9 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     if (!intro) return;
     intro = false;
     cb.onIntroChange(false);
+    // First user gesture: unlock the voice engine and let the lab wake up.
+    audio.unlock();
+    murmurTimer = 0.35 + Math.random() * 0.3;
     keys.clear();
     mouseDown = false;
     root.focus({ preventScroll: true });
@@ -1140,6 +1296,143 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     if (cracks.length > 26) cracks = cracks.slice(cracks.length - 26);
   }
 
+  /* ------------------------------- voices ---------------------------------- */
+  function voicePan(prof: Prof) {
+    // Pan by the speaker's place across the arena, clamped away from hard L/R.
+    return clamp((prof.x / WORLD_W) * 2 - 1, -0.9, 0.9);
+  }
+
+  function pickLine(lines: string[], key: string) {
+    if (lines.length === 0) return '';
+    if (lines.length === 1) return lines[0];
+    let line = lines[Math.floor(Math.random() * lines.length)];
+    for (let guard = 0; guard < 4 && line === lastLineByKey[key]; guard += 1) {
+      line = lines[Math.floor(Math.random() * lines.length)];
+    }
+    lastLineByKey[key] = line;
+    return line;
+  }
+
+  function showSpeech(prof: Prof, text: string, kind: BreakoutSpeech['kind']) {
+    const rect = canvas.getBoundingClientRect();
+    const scale = rect.width / WORLD_W || 1;
+    const rawX = rect.left + prof.x * scale;
+    const rawY = rect.top + (prof.y - 44) * scale - 6;
+    const marginX = Math.min(132, window.innerWidth * 0.26);
+    const x = clamp(rawX, marginX, Math.max(marginX, window.innerWidth - marginX));
+    const y = clamp(rawY, 74, Math.max(74, window.innerHeight - 96));
+    speechSeq += 1;
+    cb.onSpeech({
+      id: speechSeq,
+      name: prof.name,
+      text,
+      accent: prof.accent,
+      x,
+      y,
+      kind,
+      shout: kind !== 'murmur',
+      at: performance.now(),
+    });
+  }
+
+  /** Queue a professor line on game time so pauses pause the voices too. */
+  function queueVoice(
+    prof: Prof,
+    text: string,
+    kind: BreakoutSpeech['kind'],
+    delay: number,
+    syllables: number,
+    distance: number
+  ) {
+    voiceQueue.push({
+      at: time + delay,
+      profId: prof.id,
+      text,
+      mode: kind === 'murmur' ? 'speak' : 'shout',
+      syllables,
+      distance,
+      kind,
+    });
+  }
+
+  /** Play every queued voice whose game-time has arrived. */
+  function flushVoices() {
+    for (let i = voiceQueue.length - 1; i >= 0; i -= 1) {
+      const ev = voiceQueue[i];
+      if (ev.at > time) continue;
+      voiceQueue.splice(i, 1);
+      const prof = professors.find((p) => p.id === ev.profId);
+      if (!prof) continue;
+      audio.playProfessorVoice({
+        pitch: prof.pitch,
+        pan: voicePan(prof),
+        distance: ev.distance,
+        mode: ev.mode,
+        syllables: ev.syllables,
+      });
+      showSpeech(prof, ev.text, ev.kind);
+    }
+  }
+
+  function updateVoiceCues(dt: number) {
+    if (phase === 'tube') {
+      // Pre-shatter lab murmurs: one nervous professor at a time, every ~2.2–4.2s.
+      // They stop once the glass is nearly gone so the shatter chorus lands clean.
+      murmurTimer -= dt;
+      if (murmurTimer <= 0) {
+        if (integrity > 40) {
+          const alive = professors.filter((p) => p.phase !== 'eaten' && p.phase !== 'grabbed');
+          const fresh = alive.filter((p) => p.id !== lastMurmurSpeaker);
+          const pool = fresh.length > 0 ? fresh : alive;
+          const speaker = pool[Math.floor(Math.random() * pool.length)];
+          if (speaker) {
+            queueVoice(
+              speaker,
+              pickLine(speaker.murmurs, `murmur:${speaker.id}`),
+              'murmur',
+              0,
+              3 + Math.floor(Math.random() * 3),
+              0.3
+            );
+            lastMurmurSpeaker = speaker.id;
+            murmurTimer = rand(2.2, 4.2);
+          }
+        } else {
+          murmurTimer = 0.35;
+        }
+      }
+    } else if (phase === 'hunt') {
+      // Fleeing yells: only when the player is closing in on the nearest survivor.
+      fleeYellTimer -= dt;
+      if (fleeYellTimer <= 0) {
+        let nearest: Prof | null = null;
+        let nearestD = Infinity;
+        for (const p of professors) {
+          if (p.phase === 'eaten' || p.phase === 'grabbed') continue;
+          const d = Math.hypot(p.x - player.x, p.y - player.y);
+          if (d < nearestD) {
+            nearestD = d;
+            nearest = p;
+          }
+        }
+        const busyBiting = grab !== null || attack?.kind === 'grab';
+        if (nearest && nearestD <= YELL_RANGE && nearest.panicT <= 0 && !busyBiting && voiceQueue.length === 0) {
+          queueVoice(
+            nearest,
+            pickLine(nearest.yells, `yell:${nearest.id}`),
+            'yell',
+            0,
+            3,
+            clamp(nearestD / 620, 0.12, 0.7)
+          );
+          fleeYellTimer = rand(1.4, 2.2);
+        } else {
+          fleeYellTimer = 0.35;
+        }
+      }
+    }
+  }
+
   function shatter() {
     phase = 'hunt';
     cb.onBeat('hunt');
@@ -1181,12 +1474,23 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     }
     grab = null;
     attackCooldown = 0.25;
+    // Glass + low thump, then all four voices land as a staggered chorus (~0–240ms).
+    audio.playPounceLand();
+    voiceQueue.length = 0;
+    const stagger = [0, 0.08, 0.16, 0.24];
+    professors.forEach((p, index) => {
+      if (p.phase === 'eaten') return;
+      queueVoice(p, p.scream, 'scream', stagger[index % stagger.length], 2, 0.2);
+    });
+    murmurTimer = 1e9;
+    fleeYellTimer = 1.2 + Math.random() * 0.3;
   }
 
   function hitGlass(aim: number) {
     hits += 1;
     integrity = Math.max(0, 100 - hits * 20);
     cb.onIntegrity(integrity);
+    audio.playSplinter();
     const hitAngle = aim + rand(-0.32, 0.32);
     addCracks(hitAngle);
     shake = Math.max(shake, 6 + hits * 1.1);
@@ -1223,10 +1527,23 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     attackCooldown = GRAB_DUR;
     contactCooldown = AUTO_BITE_COOLDOWN;
     spawnSparks(prof.x, prof.y, reduced ? 3 : 6, [prof.accent, '#ffffff'], 150, 0.3, 2);
+    // Cut-off scream as the tongue latches; the gulp lands with the chomp/toast.
+    audio.playProfessorVoice({
+      pitch: prof.pitch,
+      pan: voicePan(prof),
+      distance: 0.15,
+      mode: 'shout',
+      syllables: 2,
+    });
+    fleeYellTimer = Math.max(fleeYellTimer, 1.05);
+    for (let i = voiceQueue.length - 1; i >= 0; i -= 1) {
+      if (voiceQueue[i].profId === prof.id) voiceQueue.splice(i, 1);
+    }
   }
 
   function performAttack() {
     if (attackCooldown > 0 || grab) return;
+    audio.playSlash();
     if (phase === 'tube') {
       attack = { t: 0, dur: 0.3, aim: player.aim, grabId: null, kind: 'glass' };
       attackCooldown = 0.3;
@@ -1273,6 +1590,8 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     bannerSeq += 1;
     cb.onBanner({ id: bannerSeq, text: 'INTO THE TREES', sub: 'YOU ARE OUT', tone: 'escape' });
     root.classList.add('pbk-escaping');
+    voiceQueue.length = 0;
+    audio.playLeap();
     spawnSparks(player.x, player.y, reduced ? 8 : 20, ['#86efac', '#34d399', '#e0fbff'], 230, 0.75, 2.1);
   }
 
@@ -1305,6 +1624,8 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
         eatenCount += 1;
         cb.onEaten(prof.id);
         pushToast(prof);
+        audio.playResidentGulp();
+        fleeYellTimer = Math.max(fleeYellTimer, 1.05);
         shake = Math.max(shake, 9);
         flash = Math.max(flash, 0.22);
         flashRgb = '255, 170, 90';
@@ -1668,6 +1989,10 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     // --- trails + particles ----------------------------------------------
     updateTrails(dt);
     updateParticles(dt);
+
+    // --- voices: lab murmurs, fleeing yells, queued shouts ----------------
+    updateVoiceCues(dt);
+    flushVoices();
   }
 
   /* ---------------------------------- draw --------------------------------- */
@@ -3157,6 +3482,7 @@ function createBreakoutGame(canvas: HTMLCanvasElement, root: HTMLElement, cb: Br
     raf = 0;
     keys.clear();
     mouseDown = false;
+    voiceQueue.length = 0;
     window.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('keyup', onKeyUp, true);
     window.removeEventListener('blur', onWindowBlur);

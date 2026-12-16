@@ -44,6 +44,11 @@ import {
   WIND_DASH_RECOVER_HIT_SECONDS,
   WIND_DASH_MIN_RANGE,
   WIND_DASH_MAX_RANGE,
+  LAB_VOICE_RADIUS,
+  LAB_VOICE_FULL_DISTANCE,
+  LAB_VOICE_FADE_RANGE,
+  computeVoicePan,
+  computeVoiceDistance,
 } from './rules';
 import { WorldProp } from './types';
 
@@ -410,4 +415,28 @@ test('the Prime wind dash is readable: telegraph window, reach and damage', () =
   assert.ok(WIND_DASH_MIN_RANGE > 0);
   assert.ok(WIND_DASH_MIN_RANGE < WIND_DASH_MAX_RANGE);
   assert.ok(WIND_DASH_MAX_RANGE <= 600);
+});
+
+test('lab voices are panned to the speaker side and fade with distance', () => {
+  assert.ok(LAB_VOICE_RADIUS >= 400 && LAB_VOICE_RADIUS <= 800, 'voice reach is a few seconds of walking');
+  assert.ok(LAB_VOICE_FULL_DISTANCE > 0 && LAB_VOICE_FULL_DISTANCE < LAB_VOICE_FADE_RANGE);
+
+  // Facing +X (angle 0): a speaker to the south (+Y) is on the right; north (-Y) is on the left.
+  assert.ok(computeVoicePan(0, 100, 100) > 0.5, 'right side pans right');
+  assert.ok(computeVoicePan(0, 100, -100) < -0.5, 'left side pans left');
+  // Straight ahead and straight behind are centred.
+  assert.ok(Math.abs(computeVoicePan(0, 100, 0)) < 0.01);
+  assert.ok(Math.abs(computeVoicePan(0, -100, 0)) < 0.01);
+  // Never hard-clips to exactly ±1.
+  assert.ok(computeVoicePan(0, 0, 100) <= 0.9 && computeVoicePan(0, 0, -100) >= -0.9);
+  // Rotating the listener rotates the pan (facing +Y: the same +X speaker is now on the left).
+  assert.ok(computeVoicePan(Math.PI / 2, 100, 0) < -0.5);
+
+  // Distance: close voices are clear (0), far ones fade to 1, monotonic between.
+  assert.equal(computeVoiceDistance(0), 0);
+  assert.equal(computeVoiceDistance(LAB_VOICE_FULL_DISTANCE), 0);
+  assert.equal(computeVoiceDistance(LAB_VOICE_FULL_DISTANCE + LAB_VOICE_FADE_RANGE), 1);
+  assert.equal(computeVoiceDistance(9999), 1);
+  assert.ok(computeVoiceDistance(250) > 0 && computeVoiceDistance(250) < 1);
+  assert.ok(computeVoiceDistance(200) < computeVoiceDistance(400), 'farther is more muffled');
 });

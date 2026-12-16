@@ -186,6 +186,9 @@ import {
   WIND_DASH_RECOVER_SECONDS,
   WIND_DASH_SPEED,
   WIND_DASH_WINDUP_SECONDS,
+  LAB_VOICE_RADIUS,
+  computeVoiceDistance,
+  computeVoicePan,
 } from './rules';
 import {
   AcidCrater,
@@ -256,6 +259,20 @@ const RESEARCHER_LINES = [
   'I was in the east wing, I heard nothing—',
   'No no no, not again—',
   'The dodo was never the mission!',
+];
+
+/** What the surviving professors mutter into the quiet of the ruined lab. */
+const LAB_VOICE_LINES = [
+  'Halden? Halden, answer me—',
+  'The gauge is still climbing—',
+  'I was in the east wing. I heard nothing—',
+  'Get back in the tube—',
+  'It was never supposed to hold!',
+  'The dodo was never the mission—',
+  'The tank is still warm. Why is it still warm?',
+  "We should have run. Why didn't we run?",
+  "It's still in the trees—",
+  "The sample is still… reading. It shouldn't be reading.",
 ];
 const BIOME_IDS: BiomeId[] = [
   'canopy',
@@ -523,6 +540,9 @@ export class GameEngine {
 
   // The Prime's three tongues: alternates between the brood barrage and the wind dash.
   private bossAttackCycle = 0;
+
+  // Voices of the surviving professors carrying through the ruins near Site-501.
+  private labVoiceTimer = 1.2;
 
   // Lifecycle: a run starts as an egg and grows through the stages in lifecycle.ts.
   private lifeStage: LifeStage = 'egg';
@@ -2382,6 +2402,7 @@ export class GameEngine {
     this.siteResidentsSpawned = false;
     this.residentChatCooldown = 0;
     this.bossAttackCycle = 0;
+    this.labVoiceTimer = 1.2;
     this.biomeCheckTimer = 0;
     this.victoryTriggered = false;
     this.lastPlayerX = 0;
@@ -3282,6 +3303,7 @@ export class GameEngine {
       this.trackBiomeDiscovery();
       this.updateNearbyLog();
       this.updateSiteResidents();
+      this.updateLabVoices(0.4);
       if (this.currentLayer === 'surface' && (this.player.skyZone ?? 'surface') !== 'surface') {
         this.advanceQuest('skyVisited', 1);
       }
@@ -5767,6 +5789,51 @@ export class GameEngine {
       '🐦',
       'alert'
     );
+  }
+
+  /**
+   * The surviving professors' voices carry through the ruins: near Site-501 a
+   * calm researcher mutters a line every few seconds — panned to their side of
+   * the matriarch, muffled and echoed with distance, with a caption at their
+   * spot so the player can tell who is speaking. Researchers who are already
+   * spooked yelp in updatePassiveResident(), so only calm ones feed this layer.
+   */
+  private updateLabVoices(dt: number): void {
+    this.labVoiceTimer = Math.max(0, this.labVoiceTimer - dt);
+    if (this.labVoiceTimer > 0) return;
+    if (this.currentLayer !== 'surface') return;
+    const p = this.player;
+    const site = getSiteLocation(this.seed);
+    if (Math.hypot(p.x - site.x, p.y - site.y) > LAB_VOICE_RADIUS) {
+      this.labVoiceTimer = 0.4;
+      return;
+    }
+    const speakers = this.enemies.filter((e) => e.kind === 'researcher' && e.aiState === 'patrol');
+    const speaker = speakers.length > 0 ? speakers[Math.floor(Math.random() * speakers.length)] : null;
+    if (!speaker) {
+      this.labVoiceTimer = 0.9;
+      return;
+    }
+    const dx = speaker.x - p.x;
+    const dy = speaker.y - p.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 580) {
+      this.labVoiceTimer = 0.9;
+      return;
+    }
+    this.labVoiceTimer = 2.4 + Math.random() * 2.6;
+    const line = LAB_VOICE_LINES[Math.floor(Math.random() * LAB_VOICE_LINES.length)];
+    // Each of the three surviving researchers keeps their own pitch.
+    const pitches = [116, 138, 154];
+    const pitch = pitches[(speaker.id + 1) % pitches.length];
+    this.audio.playProfessorVoice({
+      pitch,
+      pan: computeVoicePan(p.angle, dx, dy),
+      distance: computeVoiceDistance(dist),
+      mode: 'speak',
+      syllables: 3 + Math.floor(Math.random() * 3),
+    });
+    this.spawnFloatingText(speaker.x, speaker.y, line, '#e2e8f0', 0.92, '🗣️', undefined, speaker.radius * 3.4);
   }
 
   /**

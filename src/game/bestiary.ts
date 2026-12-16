@@ -148,9 +148,9 @@ export const BESTIARY_ENTRIES: BestiaryEntry[] = [
     classification: 'Surviving Lab Staff',
     habitat: 'Site-501 Ruins · Perimeter Post',
     threatTier: 'Harmless',
-    lore: 'A professor who was out of the chamber at 03:12 — or one who came back to look. The lab coat is still white; the hands are not steady. They hide by the terminals, whispering readings into a dead recorder, and will not raise a hand against you.',
+    lore: 'A professor who was out of the chamber at 03:12 — or one who came back to look. The lab coat is still white; the hands are not steady. They hide by the terminals, whispering readings into a dead recorder — and their voices carry through the ruins long before you find them. They will not raise a hand against you.',
     weakness: 'Nothing to defend with. They cower when cornered and tire quickly.',
-    tactics: 'They freeze and shield their head once you are close, then bolt the moment you back off. Corner one for a little biomass — and the last lab gossip they have left.',
+    tactics: 'Follow the muttering — the three survivors each have their own voice. They freeze and shield their head once you are close, then bolt the moment you back off. Corner one for a little biomass — and the last lab gossip they have left.',
     accentColor: '#e2e8f0',
   },
 ];

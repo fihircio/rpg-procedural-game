@@ -513,3 +513,29 @@ export const WIND_DASH_RECOVER_HIT_SECONDS = 1.5;
 /** Mid-range band where she chooses between the brood fan and the wind dash. */
 export const WIND_DASH_MIN_RANGE = 120;
 export const WIND_DASH_MAX_RANGE = 460;
+
+// ---------------------------------------------------------------------------
+// Site-501 lab voices (surviving professors' voices carrying in the ruins)
+// ---------------------------------------------------------------------------
+
+/** Within this distance of Site-501 the lab's surviving voices can be heard. */
+export const LAB_VOICE_RADIUS = 620;
+/** Closest a voice is heard at full strength. */
+export const LAB_VOICE_FULL_DISTANCE = 70;
+/** Beyond full-distance + this, the voice has faded to its quietest. */
+export const LAB_VOICE_FADE_RANGE = 460;
+
+/**
+ * Stereo position for a sound at (dx, dy) from the listener, relative to where
+ * the listener is facing (radians). -1 hard left, 0 ahead/behind, +1 hard right.
+ */
+export function computeVoicePan(playerAngle: number, dx: number, dy: number): number {
+  const worldAngle = Math.atan2(dy, dx);
+  const rel = Math.atan2(Math.sin(worldAngle - playerAngle), Math.cos(worldAngle - playerAngle));
+  return Math.max(-0.9, Math.min(0.9, Math.sin(rel) * 0.95));
+}
+
+/** 0 within LAB_VOICE_FULL_DISTANCE, rising smoothly to 1 at LAB_VOICE_FADE_RANGE and beyond. */
+export function computeVoiceDistance(dist: number): number {
+  return Math.max(0, Math.min(1, (dist - LAB_VOICE_FULL_DISTANCE) / LAB_VOICE_FADE_RANGE));
+}

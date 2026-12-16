@@ -223,6 +223,20 @@ interface AmbientGraph {
   lfoWindDepth: GainNode;
 }
 
+/** Options for a synthesised professor voice (a babble of vowel-like syllables). */
+export interface ProfessorVoiceOptions {
+  /** Speaker pitch base in Hz; roughly 105 (low man) to 160 (higher, older voice). */
+  pitch?: number;
+  /** Stereo position: -1 hard left, 0 centre, +1 hard right. */
+  pan?: number;
+  /** 0 = right beside you, 1 = far down the hall; muffles the voice and lets the echo take over. */
+  distance?: number;
+  /** 'speak' is a nervous mutter; 'shout' is a short panicked call. */
+  mode?: 'speak' | 'shout';
+  /** Number of syllables in the phrase (2–7). */
+  syllables?: number;
+}
+
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -1306,8 +1320,8 @@ export class SoundEngine {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
     const notes = [
-      { at: 0, from: 640, to: 440, dur: 0.12, peak: 0.22 },
-      { at: 0.11, from: 560, to: 330, dur: 0.17, peak: 0.17 },
+      { at: 0, from: 640, to: 440, dur: 0.12, peak: 0.27 },
+      { at: 0.11, from: 560, to: 330, dur: 0.17, peak: 0.21 },
     ];
     for (const n of notes) {
       if (!this.ctx || !this.masterGain) return;
@@ -1392,7 +1406,7 @@ export class SoundEngine {
 
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.2, now + 0.022);
+    gain.gain.linearRampToValueAtTime(0.3, now + 0.022);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
 
     osc.connect(formant);
@@ -1429,7 +1443,7 @@ export class SoundEngine {
 
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.13, now + 0.04);
+    gain.gain.linearRampToValueAtTime(0.22, now + 0.04);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
 
     osc.connect(lowpass);
@@ -1457,6 +1471,120 @@ export class SoundEngine {
     gain.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.2);
+  }
+
+  /* ------------------------ Professor voices ------------------------ */
+
+  /**
+   * A synthesised professor voice: a short babble of vowel-like syllables
+   * (a sawtooth through two moving formant band-passes), with a touch of
+   * vibrato, an optional stereo position and a muffling low-pass + hall echo
+   * that grow with distance. No samples — the "words" are shaped by the
+   * formant frequencies and the syllable rhythm.
+   */
+  public playProfessorVoice(opts: ProfessorVoiceOptions = {}): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const basePitch = this.pitchJitter(opts.pitch ?? 128, 0.04);
+    const dist = Math.max(0, Math.min(1, opts.distance ?? 0.25));
+    const shout = opts.mode === 'shout';
+    const syllableCount = Math.max(2, Math.min(7, opts.syllables ?? (shout ? 3 : 4)));
+
+    // Output: overall level falls with distance, then optional stereo pan -> master.
+    const out = ctx.createGain();
+    out.gain.value = (shout ? 0.5 : 0.4) * (1 - dist * 0.58);
+    let pan: StereoPannerNode | null = null;
+    if (typeof ctx.createStereoPanner === 'function') {
+      pan = ctx.createStereoPanner();
+      pan.pan.value = Math.max(-1, Math.min(1, opts.pan ?? 0));
+      pan.connect(out);
+    }
+    out.connect(this.masterGain);
+    const sink: AudioNode = pan ?? out;
+
+    // Voice source: a sawtooth with a little human wobble.
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(basePitch, now);
+    const vib = ctx.createOscillator();
+    vib.type = 'sine';
+    vib.frequency.value = 5.0 + Math.random() * 1.6;
+    const vibGain = ctx.createGain();
+    vibGain.gain.value = basePitch * 0.035;
+    vib.connect(vibGain);
+    vibGain.connect(osc.frequency);
+
+    // Two formant band-passes (F1/F2) fake the vowels; moved per syllable below.
+    const f1 = ctx.createBiquadFilter();
+    f1.type = 'bandpass';
+    f1.Q.value = 4.5;
+    f1.frequency.value = 520;
+    const f2 = ctx.createBiquadFilter();
+    f2.type = 'bandpass';
+    f2.Q.value = 6.5;
+    f2.frequency.value = 1500;
+    const f1Gain = ctx.createGain();
+    f1Gain.gain.value = 1.0;
+    const f2Gain = ctx.createGain();
+    f2Gain.gain.value = 0.55;
+    osc.connect(f1);
+    osc.connect(f2);
+    f1.connect(f1Gain);
+    f2.connect(f2Gain);
+    const voice = ctx.createGain();
+    voice.gain.value = 0.0001;
+    f1Gain.connect(voice);
+    f2Gain.connect(voice);
+
+    // Hall: a muffle low-pass, then direct + one echo tap.
+    const muffle = ctx.createBiquadFilter();
+    muffle.type = 'lowpass';
+    muffle.frequency.value = 2600 - dist * 1700;
+    const echo = ctx.createDelay(0.6);
+    echo.delayTime.value = 0.14 + Math.random() * 0.08;
+    const echoLp = ctx.createBiquadFilter();
+    echoLp.type = 'lowpass';
+    echoLp.frequency.value = 1400 - dist * 520;
+    const echoGain = ctx.createGain();
+    echoGain.gain.value = 0.18 + dist * 0.2;
+    voice.connect(muffle);
+    muffle.connect(sink);
+    muffle.connect(echo);
+    echo.connect(echoLp);
+    echoLp.connect(echoGain);
+    echoGain.connect(sink);
+
+    // Syllables: vowel hops, pitch contour (statements fall, calls rise), tiny gaps.
+    const vowelF1 = [420, 500, 640, 740, 360];
+    const vowelF2 = [1100, 1450, 1850, 2300, 1250];
+    let t = now;
+    let endT = now;
+    for (let i = 0; i < syllableCount; i++) {
+      const dur = (shout ? 0.13 : 0.11) + Math.random() * 0.055;
+      const gap = 0.022 + Math.random() * 0.03;
+      const contour = shout
+        ? i === syllableCount - 1
+          ? 1.24
+          : 0.95 + i * 0.06
+        : 1.1 - i * 0.04;
+      osc.frequency.setValueAtTime(basePitch * contour, t);
+      osc.frequency.linearRampToValueAtTime(basePitch * contour * (shout ? 1.13 : 1.06), t + dur);
+      const vi = Math.floor(Math.random() * vowelF1.length);
+      f1.frequency.setValueAtTime(vowelF1[vi], t);
+      f2.frequency.setValueAtTime(vowelF2[vi], t);
+      voice.gain.setValueAtTime(0.0001, t);
+      voice.gain.linearRampToValueAtTime(1, t + 0.016);
+      voice.gain.setValueAtTime(0.82, t + dur * 0.7);
+      voice.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      t += dur + gap;
+      endT = t;
+    }
+    osc.start(now);
+    osc.stop(endT + 0.04);
+    vib.start(now);
+    vib.stop(endT + 0.04);
   }
 
   /* ------------------------- The Prime's wind tongue ------------------------ */
