@@ -2,7 +2,7 @@
 
 > **They came to bring back a dodo. Something older came out of the tank instead.**
 
-A fully procedural 3D survival game. **Every model, texture and sound is generated at runtime** — there are no art or audio asset files. Built with React 19, Three.js, Vite 8 and TypeScript.
+A fully procedural 3D survival game: **every model, texture and sound is generated at runtime**. The only shipped audio assets are the professors' voice lines — 77 neural-TTS clips in `public/voices/`, rendered from `src/game/voice-lines.json`. Built with React 19, Three.js, Vite 8 and TypeScript.
 
 You are the last egg of the Prime, the three-tongued thing that Site-501's Project DODO made when it tried to revive an extinct bird. Hatch, hunt, choose which of your mother's three tongues you keep, grow a brood, read what the lab wrote about you — and take the ruins back.
 
@@ -26,17 +26,17 @@ The prologue is **playable**: seven illustrated cards sandwich a short lab escap
 
 | | |
 |---|---|
-| **Playable prologue** | 7 illustrated cards (3 before / 4 after) around a top-down lab breakout: crack and shatter the tube in 5 hits, catch four named fleeing professors (Dr. Halden, Dr. Osei, Dr. Park, Dr. Lindqvist — each with a last line), escape into the trees. ~30–60 s, skippable. The professors **speak** — murmurs at their benches while the tube holds, a four-voice scream when it bursts, panicked shouts while fleeing and a cut-off cry when caught, all captioned and panned by where they stand. |
+| **Playable prologue** | 7 illustrated cards (3 before / 4 after) around a top-down lab breakout: crack and shatter the tube in 5 hits, catch four named fleeing professors (Dr. Halden, Dr. Osei, Dr. Park, Dr. Lindqvist — each with a last line), escape into the trees. ~30–60 s, skippable. The professors **speak in real neural-TTS voices** — murmurs at their benches while the tube holds, a four-voice scream when it bursts, panicked shouts while fleeing and a cut-off cry when caught, all captioned and panned by where they stand. |
 | **Seven-stage lifecycle** | `egg → facehugger → cocoon → nymph → juvenile → matriarch → apex`. As a facehugger you latch onto a host's face; as a cocoon you gestate inside it and **choose a form**; later choices pick a lineage. Form choices are **2-2-3** — two facehugger builds, two cocoon builds, three lineage nymphs — and each lineage has its own apex form. |
 | **Three lineages, 11 upgrades** | Thermal → **Pyre-Maw Ravager**, Mobility → **Stalker-Arachnid**, Brood → **Brood Matriarch**. Upgrades cost biomass, are gated by lineage affinity (10 / 24 / 40), and a run commits to **one lineage** — the other two apexes close. |
 | **Twelve trials** | Three chains — exploration, hunt, evolution — paying biomass, ending in **ascension** (victory); after winning you may keep playing. |
 | **Nine biomes, three layers** | Emerald Canopy, Sunlit Fernglade, Site-501 Ruins, Thermal Caldera, Frozen Glacier, High Canopy, Sky Ledges, Subterranean Cavern, Thermal Abyss — on the surface, in the cavern and across the sky decks. Sinkholes lead down; updrafts and wind spires lift you up. Weather follows the biome. |
-| **A living Site-501** | A fixed lab in the ruins (shattered containment tube, `SCP-50109802` specimen tank, pedestal, outbuildings, five readable terminals) and a perimeter post near the clearing (two more terminals). A **Revenant Dodo** potters around the perimeter post from the start; coming near the lab wakes three dodos and three surviving **Site Researchers** — harmless residents with their own bestiary cards, wander/panic/chatter/cower behaviour, and a last line when caught. The three survivors have **voices that carry through the ruins**: calm researchers mutter lab lines every few seconds — each with their own pitch, panned to their side of you and muffled with distance, captioned with 🗣️ where they stand. |
+| **A living Site-501** | A fixed lab in the ruins (shattered containment tube, `SCP-50109802` specimen tank, pedestal, outbuildings, five readable terminals) and a perimeter post near the clearing (two more terminals). A **Revenant Dodo** potters around the perimeter post from the start; coming near the lab wakes three dodos and three surviving **Site Researchers** — harmless residents with their own bestiary cards, wander/panic/chatter/cower behaviour, and a last line when caught. The three survivors have **real voices that carry through the ruins**: calm researchers mutter lab lines in their own neural-TTS voices every few seconds — panned to their side of you and muffled with distance, captioned with 🗣️ where they stand; when spooked they yell spoken panic lines. |
 | **12 bestiary creatures** | Ten hostile kinds plus the **Revenant Dodo** (*Project DODO's Only Success*) and the **Site Researcher** (*Surviving Lab Staff*) — each with lore, weakness, tactics and a drawn portrait; discovery and kill counts persist. |
 | **The Prime** | The **Apex Dreadgorgon** — a colossal boss that spawns on a timer and fights with **three tongues**: an *ember* ground slam, a *brood* fan of violet bio-mortars and a telegraphed *wind* dash across the arena. Each has its own colour callout, ring and sound. |
 | **Monstrous Wings** | A third forelimb type, selectable in the character editor: **Wing Glide** (hold Space while falling), **Wing Beat** (a fresh Space press in mid-air for height), and long **landing hands** that plant on the floor at rest and tuck back along the wing in flight. |
 | **The archive** | Seven lab logs read with **J** at terminals in the world, saved between runs, listed in an **Archive** screen (read entries + locked hints). The last one names the Apex Dreadgorgon as the Prime — your mother. |
-| **Procedural audio** | No audio files: biome- and weather-reactive wind, rain, insects, drips and growls; synthesised effects for claws, breath, acid, eggs, roars, wing beats — and the residents' squawks, yelps, whimpers the wind dash's charge and whoosh, and the professors' synthesised voices (breakout murmurs, screams and yells; lab mutterings). |
+| **Procedural audio** | No audio files: biome- and weather-reactive wind, rain, insects, drips and growls; synthesised effects for claws, breath, acid, eggs, roars, wing beats — plus the residents' squawks, yelps, whimpers and the wind dash's charge and whoosh; and the professors' **neural-TTS voices**: 77 pre-rendered clips (breakout murmurs, screams and yells; lab mutterings) played through the same pan/muffle/echo chain, with a synth fallback if a clip is missing. |
 | **Character editor** | Body, crest, palette, limbs — including the monstrous wings — and the 1st/3rd-person view. |
 | **Persistence** | Best score, bestiary, appearance, discovered biomes, ascensions, archive logs and prologue-seen are kept in `localStorage`. |
 
@@ -62,7 +62,7 @@ Then open **http://localhost:3000**. On first visit the prologue offers itself; 
 | Script | What it does |
 |---|---|
 | `npm run dev` | Vite dev server on port 3000 (`--host=0.0.0.0`) |
-| `npm test` | Runs the eight `node:test` suites in `src/game/*.test.ts` (100 tests) |
+| `npm test` | Runs the eight `node:test` suites in `src/game/*.test.ts` (101 tests) |
 | `npm run typecheck` / `npm run lint` | `tsc --noEmit` |
 | `npm run build` | Production build into `dist/` |
 | `npm run preview` | Serves the production build |
@@ -114,6 +114,23 @@ Handy for jumping straight to a feature (combine with `&`):
 | `?biomass=200` | Grant biomass |
 | `?weather=acid_rain\|dense_fog` | Force weather |
 
+### Changing the professors' lines
+
+All of the professors' speech comes from one file: **`src/game/voice-lines.json`**.
+
+1. Edit the line's `text` (the caption) and/or `say` (the words the voice speaks) in `voice-lines.json`. Casting lives at the top of each professor/researcher entry: the Edge TTS `voice`, plus `rate` / `pitch` / `volume` bends (yells and screams get extra bite in `scripts/generate-voices.py`).
+2. Re-render the clips:
+
+   ```bash
+   pip install edge-tts          # once; needs internet while generating
+   python scripts/generate-voices.py --force        # or: --only halden   /   --list
+   ```
+
+   This rewrites `public/voices/*.mp3` (77 clips, ~1 MB). `npm test` includes a check that every line in the JSON has its clip and that no stale clips remain.
+3. Refresh the page — captions and audio both read from the JSON, so they stay in sync.
+
+The voices are Microsoft Edge neural voices (free, via `edge-tts`); the generated clips are committed, so **players never need Python or a network**. Four professor voices: **Halden** `en-US-ChristopherNeural`, **Osei** `en-US-AndrewNeural`, **Park** `en-US-BrianNeural`, **Lindqvist** `en-GB-OliverNeural`; three survivor voices for the lab: `en-US-GuyNeural`, `en-US-SteffanNeural`, `en-AU-WilliamMultilingualNeural`. If a clip is ever missing or undecodable, the game falls back to its old synthesised formant-babble voice rather than going silent.
+
 ## Project layout
 
 ```
@@ -131,10 +148,14 @@ src/
     bestiary.ts           12 creature entries + discovery/kill tracking
     worldGen.ts           biomes, chunks, props, Site-501 & perimeter landmarks, cave entrances, sky decks
     models3d.ts           every 3D model built from primitives at load time
-    audio.ts              procedural WebAudio: ambience + every sound effect
+    audio.ts              procedural WebAudio: ambience + every sound effect + voice-clip playback
+    voiceLines.ts         typed cast + line helpers for the professors' voice clips
+    voice-lines.json      the professors' lines, voices and captions (edit here)
     renderer.ts           minimap
-    *.test.ts             8 node:test suites (100 tests)
+    *.test.ts             8 node:test suites (101 tests)
   components/…            see above
+scripts/generate-voices.py  rebuilds public/voices/*.mp3 from voice-lines.json (edge-tts)
+public/voices/            77 pre-rendered neural-TTS professor clips (~1 MB)
 docs/                     mechanics reference, story notes, design comparison, images
 floorplan/                generated architecture map (by the floorplan skill; not tracked by git)
 ```
@@ -149,8 +170,8 @@ floorplan/                generated architecture map (by the floorplan skill; no
 
 ## Status & known limitations
 
-- **Verified** (17 Dec 2026): typecheck clean, **100/100 tests pass**, production build OK; the playable prologue, archive screens and Site-501 residents were smoke-tested in headless Chrome with no runtime errors. The professor voices were verified through their captions in headless runs (breakout murmurs and shatter screams; lab mutterings at Site-501) with a clean console.
-- All art and audio are procedural and generated at load time — no sprites, models, textures or sound files ship with the game. The UI loads three fonts from Google Fonts.
+- **Verified** (17 Dec 2026): typecheck clean, **101/101 tests pass**, production build OK; the playable prologue, archive screens and Site-501 residents were smoke-tested in headless Chrome with no runtime errors. The professor voices were verified through their captions in headless runs (breakout murmurs and shatter screams; lab mutterings at Site-501) with a clean console, and the neural-TTS clips themselves were verified too: the breakout fetched and decoded 29 professor clips (murmurs and the four shatter screams played as real clips, not the fallback), Site-501 fetched 48 researcher clips and played a lab line, and an in-page decode check confirmed the mp3s decode cleanly.
+- All models, textures and sound effects are procedural and generated at load time — no sprites, models, textures, music or SFX files ship with the game. The exception is the professors' voices: 77 neural-TTS mp3 clips (~1 MB) in `public/voices/`, rendered from `src/game/voice-lines.json` by `scripts/generate-voices.py`. The UI loads three fonts from Google Fonts.
 - **Keyboard + mouse only** — there are no touch controls; the playable breakout is keyboard-only and letterboxes on portrait phones.
 - Balance is tuned by numbers and smoke tests, not by long hand-playtests; the Prime's wind dash in particular was retuned for readability (0.62 s gather, ~248-unit reach, 65% slam damage, 1.35 s miss recovery) and may want another pass by feel.
 - Tests cover the pure systems (`rules`, `evolution`, `lifecycle`, `worldGen`, `quests`, `bestiary`, `story`, ambient audio mix). There is no browser e2e suite in the repo — UI flows are checked by hand or with ad-hoc headless renders.

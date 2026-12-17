@@ -1,6 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { getAmbientProfile } from './audio';
+import {
+  LAB_VOICE_LINES,
+  PROFESSOR_VOICES,
+  RESEARCHER_PANIC_LINES,
+  RESEARCHER_VOICES,
+  VOICE_CLIP_DIR,
+  allProfessorClipIds,
+  allResearcherClipIds,
+  allVoiceClipIds,
+  caughtClip,
+  labClip,
+  murmurClips,
+  panicClip,
+  professorVoicePack,
+  researcherSlot,
+  screamClip,
+  voiceClipUrl,
+} from './voiceLines';
 
 test('biomes produce distinct dominant ambient beds in clear playing state', () => {
   const canopy = getAmbientProfile({
@@ -183,4 +203,71 @@ test('high_canopy and sky_ledges elevate wind beds and respond to storm weather'
   assert.ok(skyLedges.windGain > highCanopy.windGain);
   assert.ok(skyLedges.rainGain > 0);
   assert.ok(skyLedges.howlRate >= highCanopy.howlRate);
+});
+
+test('professor voice lines are well-formed and every clip ships', () => {
+  // Four professors, three survivor voices, non-empty line sets.
+  assert.equal(PROFESSOR_VOICES.length, 4);
+  assert.equal(RESEARCHER_VOICES.length, 3);
+  assert.ok(LAB_VOICE_LINES.length >= 8);
+  assert.ok(RESEARCHER_PANIC_LINES.length >= 4);
+  assert.deepEqual(
+    PROFESSOR_VOICES.map((p) => p.id).sort(),
+    ['halden', 'lindqvist', 'osei', 'park']
+  );
+
+  for (const pack of PROFESSOR_VOICES) {
+    assert.ok(pack.voice.startsWith('en-'), `${pack.id} has an English TTS voice`);
+    assert.ok(pack.murmurs.length >= 2, `${pack.id} mutters at his bench`);
+    assert.ok(pack.yells.length >= 2, `${pack.id} yells while fleeing`);
+    for (const line of [...pack.murmurs, ...pack.yells, pack.scream, pack.caught]) {
+      assert.ok(line.text.trim().length > 0, `${pack.id}: every line has caption text`);
+      assert.ok((line.say ?? line.text).trim().length > 0, `${pack.id}: every line has spoken text`);
+    }
+  }
+  for (const line of [...LAB_VOICE_LINES, ...RESEARCHER_PANIC_LINES]) {
+    assert.ok(line.text.trim().length > 0, 'lab/panic line has caption text');
+    assert.ok((line.say ?? line.text).trim().length > 0, 'lab/panic line has spoken text');
+  }
+
+  // Clip ids are unique and deterministic; the helpers wrap indices safely.
+  const ids = allVoiceClipIds();
+  assert.equal(new Set(ids).size, ids.length, 'clip ids are unique');
+  assert.equal(
+    allProfessorClipIds().length,
+    PROFESSOR_VOICES.reduce((n, p) => n + p.murmurs.length + p.yells.length + 2, 0)
+  );
+  assert.equal(
+    allResearcherClipIds().length,
+    (LAB_VOICE_LINES.length + RESEARCHER_PANIC_LINES.length) * RESEARCHER_VOICES.length
+  );
+  assert.equal(labClip(0, 0).id, 'lab_1_0');
+  assert.equal(panicClip(0, 2).id, 'panic_1_2');
+  assert.equal(professorVoicePack('halden')?.name, 'Dr. Halden');
+  assert.equal(professorVoicePack('nobody'), undefined);
+  assert.equal(murmurClips(professorVoicePack('halden')!).length, 3);
+  assert.equal(screamClip(professorVoicePack('park')!).id, 'park_scream');
+  assert.equal(caughtClip(professorVoicePack('lindqvist')!).id, 'lindqvist_caught');
+  assert.equal(voiceClipUrl('halden_scream'), '/voices/halden_scream.mp3');
+  assert.equal(VOICE_CLIP_DIR, '/voices');
+  assert.equal(researcherSlot(0), 1);
+  assert.ok(researcherSlot(1) >= 0 && researcherSlot(1) < RESEARCHER_VOICES.length);
+  // Out-of-range indices wrap instead of producing a missing clip.
+  assert.equal(labClip(LAB_VOICE_LINES.length, 0).id, 'lab_1_0');
+  assert.equal(panicClip(-1, 0).id, `panic_${RESEARCHER_PANIC_LINES.length}_0`);
+
+  // Every clip the game can ask for ships in public/voices/ (the game falls
+  // back to the synthesised voice if one is missing, but tests guard the set).
+  const dir = fileURLToPath(new URL('../../public/voices/', import.meta.url));
+  const missing = ids.filter((id) => !existsSync(`${dir}${id}.mp3`));
+  assert.deepEqual(missing, [], `missing voice clips: ${missing.join(', ')}`);
+  // ... and no stale clips are left behind after a line is renamed or removed.
+  const shipped = readdirSync(dir)
+    .filter((f) => f.endsWith('.mp3'))
+    .map((f) => f.replace(/\.mp3$/, ''));
+  assert.deepEqual(
+    shipped.filter((f) => !ids.includes(f)),
+    [],
+    'stale voice clips not referenced by voice-lines.json'
+  );
 });

@@ -1,0 +1,134 @@
+/**
+ * The professors' spoken lines and the voice casts that read them.
+ *
+ * Data lives in `voice-lines.json` (single source of truth — edit text there and
+ * run `python scripts/generate-voices.py` to rebuild `public/voices/*.mp3`).
+ * Captions show `text`; the neural voice speaks `say` (defaults to `text`).
+ *
+ * Clip ids are deterministic:
+ *   professor: `<profId>_murmur_<n>`, `<profId>_yell_<n>`, `<profId>_scream`, `<profId>_caught`
+ *   researcher: `lab_<line>_<slot>`, `panic_<line>_<slot>` (slot = one of the three survivor voices)
+ */
+import raw from './voice-lines.json';
+
+export interface VoiceLine {
+  /** Caption shown in the game. */
+  text: string;
+  /** What the TTS voice actually says (defaults to `text` when absent). */
+  say?: string;
+}
+
+export interface ClippedVoiceLine {
+  /** File name (without folder/extension) under `public/voices/`. */
+  id: string;
+  text: string;
+  say: string;
+}
+
+export interface ProfessorVoicePack {
+  id: string;
+  name: string;
+  voice: string;
+  rate: string;
+  pitch: string;
+  volume: string;
+  /** Pitch (Hz) used by the synthesised fallback if the clip cannot be loaded. */
+  fallbackPitch: number;
+  murmurs: VoiceLine[];
+  yells: VoiceLine[];
+  scream: VoiceLine;
+  caught: VoiceLine;
+}
+
+export interface ResearcherVoice {
+  slot: number;
+  voice: string;
+  rate: string;
+  pitch: string;
+  volume: string;
+  fallbackPitch: number;
+}
+
+export const PROFESSOR_VOICES: ProfessorVoicePack[] = raw.professors as unknown as ProfessorVoicePack[];
+export const RESEARCHER_VOICES: ResearcherVoice[] = raw.researchers as unknown as ResearcherVoice[];
+export const LAB_VOICE_LINES: VoiceLine[] = raw.labLines as unknown as VoiceLine[];
+export const RESEARCHER_PANIC_LINES: VoiceLine[] = raw.panicLines as unknown as VoiceLine[];
+
+/** Folder (site-root relative) that holds the generated mp3 clips. */
+export const VOICE_CLIP_DIR = '/voices';
+
+export function voiceClipUrl(id: string): string {
+  return `${VOICE_CLIP_DIR}/${id}.mp3`;
+}
+
+function withId(id: string, line: VoiceLine): ClippedVoiceLine {
+  return { id, text: line.text, say: line.say ?? line.text };
+}
+
+export function professorVoicePack(id: string): ProfessorVoicePack | undefined {
+  return PROFESSOR_VOICES.find((pack) => pack.id === id);
+}
+
+export function murmurClips(pack: ProfessorVoicePack): ClippedVoiceLine[] {
+  return pack.murmurs.map((line, i) => withId(`${pack.id}_murmur_${i + 1}`, line));
+}
+
+export function yellClips(pack: ProfessorVoicePack): ClippedVoiceLine[] {
+  return pack.yells.map((line, i) => withId(`${pack.id}_yell_${i + 1}`, line));
+}
+
+export function screamClip(pack: ProfessorVoicePack): ClippedVoiceLine {
+  return withId(`${pack.id}_scream`, pack.scream);
+}
+
+export function caughtClip(pack: ProfessorVoicePack): ClippedVoiceLine {
+  return withId(`${pack.id}_caught`, pack.caught);
+}
+
+/** Which of the three survivor voices a researcher uses (stable for the run). */
+export function researcherSlot(speakerId: number): number {
+  const count = Math.max(1, RESEARCHER_VOICES.length);
+  return (((Math.floor(speakerId) + 1) % count) + count) % count;
+}
+
+function wrapIndex(index: number, length: number): number {
+  if (length <= 0) return 0;
+  return ((Math.floor(index) % length) + length) % length;
+}
+
+export function labClip(lineIndex: number, slot: number): ClippedVoiceLine {
+  const i = wrapIndex(lineIndex, LAB_VOICE_LINES.length);
+  return withId(`lab_${i + 1}_${slot}`, LAB_VOICE_LINES[i]);
+}
+
+export function panicClip(lineIndex: number, slot: number): ClippedVoiceLine {
+  const i = wrapIndex(lineIndex, RESEARCHER_PANIC_LINES.length);
+  return withId(`panic_${i + 1}_${slot}`, RESEARCHER_PANIC_LINES[i]);
+}
+
+/** Every clip id the breakout's four professors use. */
+export function allProfessorClipIds(): string[] {
+  const ids: string[] = [];
+  for (const pack of PROFESSOR_VOICES) {
+    for (const line of murmurClips(pack)) ids.push(line.id);
+    for (const line of yellClips(pack)) ids.push(line.id);
+    ids.push(screamClip(pack).id, caughtClip(pack).id);
+  }
+  return ids;
+}
+
+/** Every clip id the Site-501 researchers use (calm lab mutterings + panic lines). */
+export function allResearcherClipIds(): string[] {
+  const ids: string[] = [];
+  for (let i = 0; i < LAB_VOICE_LINES.length; i++) {
+    for (const voice of RESEARCHER_VOICES) ids.push(labClip(i, voice.slot).id);
+  }
+  for (let i = 0; i < RESEARCHER_PANIC_LINES.length; i++) {
+    for (const voice of RESEARCHER_VOICES) ids.push(panicClip(i, voice.slot).id);
+  }
+  return ids;
+}
+
+export function allVoiceClipIds(): string[] {
+  return [...allProfessorClipIds(), ...allResearcherClipIds()];
+}

@@ -46,6 +46,15 @@ import {
 } from './quests';
 import { ARCHIVE_ENTRIES, getArchiveEntry, readArchiveEntry } from './story';
 import {
+  LAB_VOICE_LINES,
+  RESEARCHER_PANIC_LINES,
+  RESEARCHER_VOICES,
+  allResearcherClipIds,
+  labClip,
+  panicClip,
+  researcherSlot,
+} from './voiceLines';
+import {
   COCOON_DAMAGE_REDUCTION,
   COCOON_SECONDS,
   EGG_HATCH_MIN_SECONDS,
@@ -250,30 +259,8 @@ const ARCHIVE_STORAGE_KEY = 'xenogorgon_archive_v1';
 /** All nine biome ids, used for the discovery strip's total. */
 const BIOME_TOTAL = 9;
 
-/** What a panicking dodo says, and what a cornered Site researcher says. */
+/** What a panicking dodo says. The professors' spoken lines live in voiceLines.ts. */
 const DODO_CHATTER = ['BAWK!', 'BAWK BAWK!', '…kweh.', 'BAWK?'];
-const RESEARCHER_LINES = [
-  'Get back in the tube—',
-  'It was never supposed to hold!',
-  'Halden? Is that you?',
-  'I was in the east wing, I heard nothing—',
-  'No no no, not again—',
-  'The dodo was never the mission!',
-];
-
-/** What the surviving professors mutter into the quiet of the ruined lab. */
-const LAB_VOICE_LINES = [
-  'Halden? Halden, answer me—',
-  'The gauge is still climbing—',
-  'I was in the east wing. I heard nothing—',
-  'Get back in the tube—',
-  'It was never supposed to hold!',
-  'The dodo was never the mission—',
-  'The tank is still warm. Why is it still warm?',
-  "We should have run. Why didn't we run?",
-  "It's still in the trees—",
-  "The sample is still… reading. It shouldn't be reading.",
-];
 const BIOME_IDS: BiomeId[] = [
   'canopy',
   'fernglade',
@@ -543,6 +530,7 @@ export class GameEngine {
 
   // Voices of the surviving professors carrying through the ruins near Site-501.
   private labVoiceTimer = 1.2;
+  private labVoiceClipsPreloaded = false;
 
   // Lifecycle: a run starts as an egg and grows through the stages in lifecycle.ts.
   private lifeStage: LifeStage = 'egg';
@@ -5800,14 +5788,20 @@ export class GameEngine {
    */
   private updateLabVoices(dt: number): void {
     this.labVoiceTimer = Math.max(0, this.labVoiceTimer - dt);
-    if (this.labVoiceTimer > 0) return;
     if (this.currentLayer !== 'surface') return;
     const p = this.player;
     const site = getSiteLocation(this.seed);
-    if (Math.hypot(p.x - site.x, p.y - site.y) > LAB_VOICE_RADIUS) {
-      this.labVoiceTimer = 0.4;
+    const distToSite = Math.hypot(p.x - site.x, p.y - site.y);
+    if (distToSite > LAB_VOICE_RADIUS) {
+      if (this.labVoiceTimer <= 0) this.labVoiceTimer = 0.4;
       return;
     }
+    // Warm the clip cache as soon as the lab is in earshot (fetch only; decoding is lazy).
+    if (!this.labVoiceClipsPreloaded) {
+      this.labVoiceClipsPreloaded = true;
+      this.audio.preloadVoiceClips(allResearcherClipIds());
+    }
+    if (this.labVoiceTimer > 0) return;
     const speakers = this.enemies.filter((e) => e.kind === 'researcher' && e.aiState === 'patrol');
     const speaker = speakers.length > 0 ? speakers[Math.floor(Math.random() * speakers.length)] : null;
     if (!speaker) {
@@ -5821,19 +5815,26 @@ export class GameEngine {
       this.labVoiceTimer = 0.9;
       return;
     }
-    this.labVoiceTimer = 2.4 + Math.random() * 2.6;
-    const line = LAB_VOICE_LINES[Math.floor(Math.random() * LAB_VOICE_LINES.length)];
-    // Each of the three surviving researchers keeps their own pitch.
-    const pitches = [116, 138, 154];
-    const pitch = pitches[(speaker.id + 1) % pitches.length];
-    this.audio.playProfessorVoice({
-      pitch,
-      pan: computeVoicePan(p.angle, dx, dy),
-      distance: computeVoiceDistance(dist),
-      mode: 'speak',
-      syllables: 3 + Math.floor(Math.random() * 3),
+    // Leave room for the clip to finish before the next muttering (clips run ~2-4 s).
+    this.labVoiceTimer = 3.0 + Math.random() * 3.0;
+    const slot = researcherSlot(speaker.id);
+    const lineIndex = Math.floor(Math.random() * LAB_VOICE_LINES.length);
+    const clip = labClip(lineIndex, slot);
+    const pan = computeVoicePan(p.angle, dx, dy);
+    const distance = computeVoiceDistance(dist);
+    this.audio.playVoiceClip(clip.id, {
+      pan,
+      distance,
+      gain: 0.95,
+      fallback: {
+        pitch: RESEARCHER_VOICES[slot]?.fallbackPitch ?? 138,
+        pan,
+        distance,
+        mode: 'speak',
+        syllables: 3 + Math.floor(Math.random() * 3),
+      },
     });
-    this.spawnFloatingText(speaker.x, speaker.y, line, '#e2e8f0', 0.92, '🗣️', undefined, speaker.radius * 3.4);
+    this.spawnFloatingText(speaker.x, speaker.y, clip.text, '#e2e8f0', 0.92, '🗣️', undefined, speaker.radius * 3.4);
   }
 
   /**
@@ -5891,26 +5892,31 @@ export class GameEngine {
         // Nervous chatter, shared cooldown so the room doesn't babble at once.
         if (this.residentChatCooldown <= 0 && distToPlayer < 215) {
           this.residentChatCooldown = isDodo ? 2.8 : 3.4;
-          const line = isDodo
-            ? DODO_CHATTER[Math.floor(Math.random() * DODO_CHATTER.length)]
-            : RESEARCHER_LINES[Math.floor(Math.random() * RESEARCHER_LINES.length)];
-          this.spawnFloatingText(
-            en.x,
-            en.y,
-            line,
-            isDodo ? '#fde047' : '#e2e8f0',
-            isDodo ? 1.0 : 0.9,
-            undefined,
-            undefined,
-            en.radius * 2.6
-          );
           if (isDodo) {
+            const line = DODO_CHATTER[Math.floor(Math.random() * DODO_CHATTER.length)];
+            this.spawnFloatingText(en.x, en.y, line, '#fde047', 1.0, undefined, undefined, en.radius * 2.6);
             this.audio.playDodoSquawk();
             if (Math.random() < 0.5) this.audio.playDodoFlutter();
-          } else if (cornered) {
-            this.audio.playResearcherCower();
           } else {
-            this.audio.playResearcherYelp();
+            // A real spoken line in the survivor's own voice, panned and muffled by distance.
+            const slot = researcherSlot(en.id);
+            const clip = panicClip(Math.floor(Math.random() * RESEARCHER_PANIC_LINES.length), slot);
+            const pan = computeVoicePan(p.angle, en.x - p.x, en.y - p.y);
+            const distance = computeVoiceDistance(distToPlayer);
+            this.audio.playVoiceClip(clip.id, {
+              pan,
+              distance,
+              gain: 0.95,
+              fallback: {
+                pitch: RESEARCHER_VOICES[slot]?.fallbackPitch ?? 138,
+                pan,
+                distance,
+                mode: 'shout',
+                syllables: 3,
+              },
+            });
+            this.spawnFloatingText(en.x, en.y, clip.text, '#e2e8f0', 0.9, undefined, undefined, en.radius * 2.6);
+            if (cornered) this.audio.playResearcherCower();
           }
         }
       }

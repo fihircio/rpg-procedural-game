@@ -1,5 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { SoundEngine } from '../game/audio';
+import {
+  allProfessorClipIds,
+  caughtClip,
+  murmurClips,
+  professorVoicePack,
+  screamClip,
+  yellClips,
+  type ClippedVoiceLine,
+} from '../game/voiceLines';
 
 export interface PrologueBreakoutProps {
   open: boolean;
@@ -26,14 +35,6 @@ interface ProfessorSpec {
   hair: string;
   coat: string;
   glasses: boolean;
-  /** Base pitch (Hz) for this professor's synthesised voice. */
-  pitch: number;
-  /** Nervous mutterings while the tube still holds. */
-  murmurs: string[];
-  /** Panicked calls while fleeing. */
-  yells: string[];
-  /** Short scream when the tube shatters. */
-  scream: string;
 }
 
 const PROFESSOR_SPECS: ProfessorSpec[] = [
@@ -50,10 +51,6 @@ const PROFESSOR_SPECS: ProfessorSpec[] = [
     hair: '#d9d4cc',
     coat: '#eef1ea',
     glasses: true,
-    pitch: 108,
-    murmurs: ["It's reading warm—", 'Keep the tube sealed—', 'Trial fourteen… again?'],
-    yells: ['No, no, no—', 'Get back—!', 'Osei, the door—!'],
-    scream: 'NO—!',
   },
   {
     id: 'osei',
@@ -68,10 +65,6 @@ const PROFESSOR_SPECS: ProfessorSpec[] = [
     hair: '#1c1512',
     coat: '#e9eee7',
     glasses: false,
-    pitch: 124,
-    murmurs: ['The scaffold is holding—', 'Steady, steady—'],
-    yells: ['Get away—!', "Don't touch that—!", 'Halden—!'],
-    scream: 'GET BACK—!',
   },
   {
     id: 'park',
@@ -86,10 +79,6 @@ const PROFESSOR_SPECS: ProfessorSpec[] = [
     hair: '#171412',
     coat: '#f0f3ec',
     glasses: false,
-    pitch: 138,
-    murmurs: ['Gauge is climbing—', "That's not the dodo—"],
-    yells: ['Stay back!', "It's loose—!", 'Not the tube—!'],
-    scream: 'NO NO—!',
   },
   {
     id: 'lindqvist',
@@ -104,10 +93,6 @@ const PROFESSOR_SPECS: ProfessorSpec[] = [
     hair: '#8a6a4a',
     coat: '#edf0e9',
     glasses: false,
-    pitch: 154,
-    murmurs: ["I don't like this—", "Halden, it's moving—"],
-    yells: ['Run—!', "It's behind us—!", 'Help—!'],
-    scream: 'HELP—!',
   },
 ];
 
@@ -457,6 +442,7 @@ export const PrologueBreakout: React.FC<PrologueBreakoutProps> = ({ open, onDone
     // (phase 'gameover' is the silent profile) and let the game engine's frozen room tone
     // remain the only background bed while the breakout is up.
     const audio = new SoundEngine();
+    audio.preloadVoiceClips(allProfessorClipIds());
     audio.updateAmbient(0, {
       biomeId: 'canopy',
       weatherKind: 'clear',
@@ -737,9 +723,6 @@ export const PrologueBreakout: React.FC<PrologueBreakoutProps> = ({ open, onDone
             >
               <span aria-hidden="true" className="h-1 w-1 rounded-full" style={{ backgroundColor: bubble.accent }} />
               {bubble.name}
-              {bubble.shout ? (
-                <span className="text-[#fecaca]">{bubble.kind === 'scream' ? '· !' : '· shout'}</span>
-              ) : null}
             </div>
             <div className="mt-1 font-display text-[12px] font-bold leading-snug text-[#f6fbf7] sm:text-[13px]">
               {bubble.text}
@@ -933,13 +916,13 @@ interface GrabState {
   fromY: number;
 }
 
-/** A professor voice queued on game time (so pauses pause the voices too). */
+/** A professor voice clip queued on game time (so pauses pause the voices too). */
 interface VoiceEvent {
   at: number;
   profId: string;
+  /** Clip id under public/voices/ (e.g. halden_murmur_1). */
+  clipId: string;
   text: string;
-  mode: 'speak' | 'shout';
-  syllables: number;
   distance: number;
   kind: 'murmur' | 'yell' | 'scream';
 }
@@ -1302,14 +1285,12 @@ function createBreakoutGame(
     return clamp((prof.x / WORLD_W) * 2 - 1, -0.9, 0.9);
   }
 
-  function pickLine(lines: string[], key: string) {
-    if (lines.length === 0) return '';
-    if (lines.length === 1) return lines[0];
+  function pickClip(lines: ClippedVoiceLine[], key: string): ClippedVoiceLine {
     let line = lines[Math.floor(Math.random() * lines.length)];
-    for (let guard = 0; guard < 4 && line === lastLineByKey[key]; guard += 1) {
+    for (let guard = 0; guard < 4 && line && line.id === lastLineByKey[key]; guard += 1) {
       line = lines[Math.floor(Math.random() * lines.length)];
     }
-    lastLineByKey[key] = line;
+    if (line) lastLineByKey[key] = line.id;
     return line;
   }
 
@@ -1335,21 +1316,13 @@ function createBreakoutGame(
     });
   }
 
-  /** Queue a professor line on game time so pauses pause the voices too. */
-  function queueVoice(
-    prof: Prof,
-    text: string,
-    kind: BreakoutSpeech['kind'],
-    delay: number,
-    syllables: number,
-    distance: number
-  ) {
+  /** Queue a professor voice clip on game time so pauses pause the voices too. */
+  function queueVoice(prof: Prof, line: ClippedVoiceLine, kind: BreakoutSpeech['kind'], delay: number, distance: number) {
     voiceQueue.push({
       at: time + delay,
       profId: prof.id,
-      text,
-      mode: kind === 'murmur' ? 'speak' : 'shout',
-      syllables,
+      clipId: line.id,
+      text: line.text,
       distance,
       kind,
     });
@@ -1363,12 +1336,20 @@ function createBreakoutGame(
       voiceQueue.splice(i, 1);
       const prof = professors.find((p) => p.id === ev.profId);
       if (!prof) continue;
-      audio.playProfessorVoice({
-        pitch: prof.pitch,
-        pan: voicePan(prof),
+      const pack = professorVoicePack(prof.id);
+      if (!pack) continue;
+      const pan = voicePan(prof);
+      audio.playVoiceClip(ev.clipId, {
+        pan,
         distance: ev.distance,
-        mode: ev.mode,
-        syllables: ev.syllables,
+        gain: ev.kind === 'murmur' ? 0.95 : 1.1,
+        fallback: {
+          pitch: pack.fallbackPitch,
+          pan,
+          distance: ev.distance,
+          mode: ev.kind === 'murmur' ? 'speak' : 'shout',
+          syllables: 3,
+        },
       });
       showSpeech(prof, ev.text, ev.kind);
     }
@@ -1386,14 +1367,10 @@ function createBreakoutGame(
           const pool = fresh.length > 0 ? fresh : alive;
           const speaker = pool[Math.floor(Math.random() * pool.length)];
           if (speaker) {
-            queueVoice(
-              speaker,
-              pickLine(speaker.murmurs, `murmur:${speaker.id}`),
-              'murmur',
-              0,
-              3 + Math.floor(Math.random() * 3),
-              0.3
-            );
+            const pack = professorVoicePack(speaker.id);
+            if (pack) {
+              queueVoice(speaker, pickClip(murmurClips(pack), `murmur:${speaker.id}`), 'murmur', 0, 0.3);
+            }
             lastMurmurSpeaker = speaker.id;
             murmurTimer = rand(2.2, 4.2);
           }
@@ -1417,14 +1394,16 @@ function createBreakoutGame(
         }
         const busyBiting = grab !== null || attack?.kind === 'grab';
         if (nearest && nearestD <= YELL_RANGE && nearest.panicT <= 0 && !busyBiting && voiceQueue.length === 0) {
-          queueVoice(
-            nearest,
-            pickLine(nearest.yells, `yell:${nearest.id}`),
-            'yell',
-            0,
-            3,
-            clamp(nearestD / 620, 0.12, 0.7)
-          );
+          const pack = professorVoicePack(nearest.id);
+          if (pack) {
+            queueVoice(
+              nearest,
+              pickClip(yellClips(pack), `yell:${nearest.id}`),
+              'yell',
+              0,
+              clamp(nearestD / 620, 0.12, 0.7)
+            );
+          }
           fleeYellTimer = rand(1.4, 2.2);
         } else {
           fleeYellTimer = 0.35;
@@ -1480,7 +1459,9 @@ function createBreakoutGame(
     const stagger = [0, 0.08, 0.16, 0.24];
     professors.forEach((p, index) => {
       if (p.phase === 'eaten') return;
-      queueVoice(p, p.scream, 'scream', stagger[index % stagger.length], 2, 0.2);
+      const pack = professorVoicePack(p.id);
+      if (!pack) return;
+      queueVoice(p, screamClip(pack), 'scream', stagger[index % stagger.length], 0.2);
     });
     murmurTimer = 1e9;
     fleeYellTimer = 1.2 + Math.random() * 0.3;
@@ -1527,14 +1508,17 @@ function createBreakoutGame(
     attackCooldown = GRAB_DUR;
     contactCooldown = AUTO_BITE_COOLDOWN;
     spawnSparks(prof.x, prof.y, reduced ? 3 : 6, [prof.accent, '#ffffff'], 150, 0.3, 2);
-    // Cut-off scream as the tongue latches; the gulp lands with the chomp/toast.
-    audio.playProfessorVoice({
-      pitch: prof.pitch,
-      pan: voicePan(prof),
-      distance: 0.15,
-      mode: 'shout',
-      syllables: 2,
-    });
+    // Cut-off cry as the tongue latches; the gulp lands with the chomp/toast.
+    const caughtPack = professorVoicePack(prof.id);
+    if (caughtPack) {
+      const pan = voicePan(prof);
+      audio.playVoiceClip(caughtClip(caughtPack).id, {
+        pan,
+        distance: 0.15,
+        gain: 1.05,
+        fallback: { pitch: caughtPack.fallbackPitch, pan, distance: 0.15, mode: 'shout', syllables: 2 },
+      });
+    }
     fleeYellTimer = Math.max(fleeYellTimer, 1.05);
     for (let i = voiceQueue.length - 1; i >= 0; i -= 1) {
       if (voiceQueue[i].profId === prof.id) voiceQueue.splice(i, 1);

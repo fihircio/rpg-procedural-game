@@ -1,4 +1,5 @@
 import { BiomeId, GamePhase, WeatherKind } from './types';
+import { voiceClipUrl } from './voiceLines';
 
 export interface AmbientMixProfile {
   masterScale: number;
@@ -237,6 +238,18 @@ export interface ProfessorVoiceOptions {
   syllables?: number;
 }
 
+/** Options for a pre-rendered voice clip (public/voices/<id>.mp3). */
+export interface VoiceClipOptions {
+  /** Stereo position: -1 hard left, 0 centre, +1 hard right. */
+  pan?: number;
+  /** 0 = beside you, 1 = far down the hall; lowers, muffles and echoes the clip. */
+  distance?: number;
+  /** Loudness multiplier (1 = normal, ~1.15 for shouts/screams). */
+  gain?: number;
+  /** Synthesised fallback used only if the clip cannot be fetched or decoded. */
+  fallback?: ProfessorVoiceOptions;
+}
+
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -245,6 +258,12 @@ export class SoundEngine {
   private ambient: AmbientGraph | null = null;
   private muted = false;
   private lastBreathSoundAt = 0;
+
+  // Pre-rendered professor voice clips (public/voices/<id>.mp3): raw fetches are
+  // started by preloadVoiceClips and decoded lazily on first play.
+  private voiceRaw = new Map<string, Promise<ArrayBuffer | null>>();
+  private voiceBuffers = new Map<string, AudioBuffer>();
+  private voiceFailed = new Set<string>();
 
   private gustTimer = 1.8;
   private howlTimer = 4.5;
@@ -325,6 +344,9 @@ export class SoundEngine {
       this.noiseBuffer = null;
       this.loopNoiseBuffer = null;
     }
+    this.voiceRaw.clear();
+    this.voiceBuffers.clear();
+    this.voiceFailed.clear();
   }
 
   private createNoiseBuffer(ctx: AudioContext, seconds: number, seamlessPink: boolean): AudioBuffer {
@@ -1585,6 +1607,121 @@ export class SoundEngine {
     osc.stop(endT + 0.04);
     vib.start(now);
     vib.stop(endT + 0.04);
+  }
+
+  /* ------------------- Pre-rendered professor voice clips ------------------- */
+
+  /**
+   * Starts fetching raw bytes for voice clips (public/voices/<id>.mp3) so the
+   * first playback is instant. Safe to call before the first user gesture; the
+   * bytes are decoded lazily on first play. Unknown/failed ids are ignored.
+   */
+  public preloadVoiceClips(ids: readonly string[]): void {
+    if (typeof fetch !== 'function') return;
+    for (const id of ids) {
+      if (this.voiceRaw.has(id) || this.voiceBuffers.has(id) || this.voiceFailed.has(id)) continue;
+      const url = voiceClipUrl(id);
+      this.voiceRaw.set(
+        id,
+        fetch(url)
+          .then((res) => (res.ok ? res.arrayBuffer() : null))
+          .catch(() => null)
+      );
+    }
+  }
+
+  private async ensureVoiceBuffer(id: string): Promise<AudioBuffer | null> {
+    const cached = this.voiceBuffers.get(id);
+    if (cached) return cached;
+    if (this.voiceFailed.has(id)) return null;
+    let pending = this.voiceRaw.get(id);
+    if (!pending) {
+      this.preloadVoiceClips([id]);
+      pending = this.voiceRaw.get(id);
+    }
+    if (!pending) return null;
+    const bytes = await pending;
+    const ctx = this.ctx;
+    if (!bytes || !ctx) {
+      this.voiceFailed.add(id);
+      return null;
+    }
+    try {
+      const buffer = await ctx.decodeAudioData(bytes.slice(0));
+      this.voiceBuffers.set(id, buffer);
+      return buffer;
+    } catch {
+      this.voiceFailed.add(id);
+      return null;
+    }
+  }
+
+  /**
+   * Plays a pre-rendered voice clip through the same distance / pan / echo
+   * chain as the synthesised professor voice, so real TTS lines still sound
+   * like they come from across the lab. The clip is fetched and decoded lazily
+   * (call preloadVoiceClips first for instant playback). If the asset is
+   * missing or undecodable, falls back to playProfessorVoice so the professor
+   * still has a voice.
+   */
+  public playVoiceClip(id: string, opts: VoiceClipOptions = {}): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    void this.ensureVoiceBuffer(id).then((buffer) => {
+      // The engine may have been disposed (or muted) while the clip loaded.
+      if (!this.ctx || !this.masterGain) return;
+      if (buffer) {
+        this.playVoiceBuffer(buffer, opts);
+        return;
+      }
+      const fallback = opts.fallback ?? {};
+      this.playProfessorVoice({ ...fallback, pan: opts.pan, distance: opts.distance });
+    });
+  }
+
+  private playVoiceBuffer(buffer: AudioBuffer, opts: VoiceClipOptions): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.masterGain) return;
+    const now = ctx.currentTime;
+    const dist = Math.max(0, Math.min(1, opts.distance ?? 0.25));
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+
+    // Overall level falls with distance; optional stereo pan -> master.
+    const out = ctx.createGain();
+    out.gain.value = (opts.gain ?? 1) * (1 - dist * 0.5);
+    let pan: StereoPannerNode | null = null;
+    if (typeof ctx.createStereoPanner === 'function') {
+      pan = ctx.createStereoPanner();
+      pan.pan.value = Math.max(-1, Math.min(1, opts.pan ?? 0));
+      pan.connect(out);
+    }
+    out.connect(this.masterGain);
+    const sink: AudioNode = pan ?? out;
+
+    // Hall: muffle low-pass that closes with distance, plus one echo tap.
+    const muffle = ctx.createBiquadFilter();
+    muffle.type = 'lowpass';
+    muffle.frequency.value = 2600 - dist * 1700;
+    source.connect(muffle);
+    muffle.connect(sink);
+
+    if (dist > 0.08) {
+      const echo = ctx.createDelay(0.6);
+      echo.delayTime.value = 0.14 + Math.random() * 0.08;
+      const echoLp = ctx.createBiquadFilter();
+      echoLp.type = 'lowpass';
+      echoLp.frequency.value = 1400 - dist * 520;
+      const echoGain = ctx.createGain();
+      echoGain.gain.value = 0.16 + dist * 0.22;
+      muffle.connect(echo);
+      echo.connect(echoLp);
+      echoLp.connect(echoGain);
+      echoGain.connect(sink);
+    }
+
+    source.start(now);
   }
 
   /* ------------------------- The Prime's wind tongue ------------------------ */

@@ -1,0 +1,133 @@
+{
+  "_note": "Single source of truth for the professors' spoken lines. Captions show `text`; the neural voice speaks `say` (defaults to `text`). Edit lines here, then run `python scripts/generate-voices.py` to rebuild public/voices/*.mp3. See README ('Changing the professors' lines').",
+  "version": 1,
+  "professors": [
+    {
+      "id": "halden",
+      "name": "Dr. Halden",
+      "voice": "en-US-ChristopherNeural",
+      "rate": "-3%",
+      "pitch": "-3Hz",
+      "volume": "+0%",
+      "fallbackPitch": 108,
+      "murmurs": [
+        { "text": "It's reading warm—", "say": "It's reading warm." },
+        { "text": "Keep the tube sealed—", "say": "Keep the tube sealed." },
+        { "text": "Trial fourteen… again?", "say": "Trial fourteen… again?" }
+      ],
+      "yells": [
+        { "text": "No, no, no—", "say": "No, no, no!" },
+        { "text": "Get back—!", "say": "Get back!" },
+        { "text": "Osei, the door—!", "say": "Osei, the door!" }
+      ],
+      "scream": { "text": "NO—!", "say": "No!" },
+      "caught": { "text": "Ah—!", "say": "Ah!" }
+    },
+    {
+      "id": "osei",
+      "name": "Dr. Osei",
+      "voice": "en-US-AndrewNeural",
+      "rate": "+2%",
+      "pitch": "+0Hz",
+      "volume": "+0%",
+      "fallbackPitch": 124,
+      "murmurs": [
+        { "text": "The scaffold is holding—", "say": "The scaffold is holding." },
+        { "text": "Steady, steady—", "say": "Steady, steady." }
+      ],
+      "yells": [
+        { "text": "Get away—!", "say": "Get away!" },
+        { "text": "Don't touch that—!", "say": "Don't touch that!" },
+        { "text": "Halden—!", "say": "Halden!" }
+      ],
+      "scream": { "text": "GET BACK—!", "say": "Get back!" },
+      "caught": { "text": "No—!", "say": "No!" }
+    },
+    {
+      "id": "park",
+      "name": "Dr. Park",
+      "voice": "en-US-BrianNeural",
+      "rate": "+5%",
+      "pitch": "+3Hz",
+      "volume": "+0%",
+      "fallbackPitch": 138,
+      "murmurs": [
+        { "text": "Gauge is climbing—", "say": "Gauge is climbing." },
+        { "text": "That's not the dodo—", "say": "That's not the dodo." }
+      ],
+      "yells": [
+        { "text": "Stay back!", "say": "Stay back!" },
+        { "text": "It's loose—!", "say": "It's loose!" },
+        { "text": "Not the tube—!", "say": "Not the tube!" }
+      ],
+      "scream": { "text": "NO NO—!", "say": "No, no!" },
+      "caught": { "text": "Ah—!", "say": "Ah!" }
+    },
+    {
+      "id": "lindqvist",
+      "name": "Dr. Lindqvist",
+      "voice": "en-GB-OliverNeural",
+      "rate": "+6%",
+      "pitch": "-2Hz",
+      "volume": "+0%",
+      "fallbackPitch": 154,
+      "murmurs": [
+        { "text": "I don't like this—", "say": "I don't like this." },
+        { "text": "Halden, it's moving—", "say": "Halden, it's moving." }
+      ],
+      "yells": [
+        { "text": "Run—!", "say": "Run!" },
+        { "text": "It's behind us—!", "say": "It's behind us!" },
+        { "text": "Help—!", "say": "Help!" }
+      ],
+      "scream": { "text": "HELP—!", "say": "Help!" },
+      "caught": { "text": "Ugh—!", "say": "Ugh!" }
+    }
+  ],
+  "researchers": [
+    {
+      "slot": 0,
+      "voice": "en-US-GuyNeural",
+      "rate": "+2%",
+      "pitch": "-2Hz",
+      "volume": "+0%",
+      "fallbackPitch": 116
+    },
+    {
+      "slot": 1,
+      "voice": "en-US-SteffanNeural",
+      "rate": "+4%",
+      "pitch": "+0Hz",
+      "volume": "+0%",
+      "fallbackPitch": 138
+    },
+    {
+      "slot": 2,
+      "voice": "en-AU-WilliamMultilingualNeural",
+      "rate": "+3%",
+      "pitch": "+2Hz",
+      "volume": "+0%",
+      "fallbackPitch": 154
+    }
+  ],
+  "labLines": [
+    { "text": "Halden? Halden, answer me—", "say": "Halden? Halden, answer me." },
+    { "text": "The gauge is still climbing—", "say": "The gauge is still climbing." },
+    { "text": "I was in the east wing. I heard nothing—", "say": "I was in the east wing. I heard nothing." },
+    { "text": "Get back in the tube—", "say": "Get back in the tube." },
+    { "text": "It was never supposed to hold!", "say": "It was never supposed to hold!" },
+    { "text": "The dodo was never the mission—", "say": "The dodo was never the mission." },
+    { "text": "The tank is still warm. Why is it still warm?", "say": "The tank is still warm. Why is it still warm?" },
+    { "text": "We should have run. Why didn't we run?", "say": "We should have run. Why didn't we run?" },
+    { "text": "It's still in the trees—", "say": "It's still in the trees." },
+    { "text": "The sample is still… reading. It shouldn't be reading.", "say": "The sample is still… reading. It shouldn't be reading." }
+  ],
+  "panicLines": [
+    { "text": "Get back in the tube—", "say": "Get back in the tube!" },
+    { "text": "It was never supposed to hold!", "say": "It was never supposed to hold!" },
+    { "text": "Halden? Is that you?", "say": "Halden? Is that you?" },
+    { "text": "I was in the east wing, I heard nothing—", "say": "I was in the east wing. I heard nothing." },
+    { "text": "No no no, not again—", "say": "No, no, no, not again!" },
+    { "text": "The dodo was never the mission!", "say": "The dodo was never the mission!" }
+  ]
+}
