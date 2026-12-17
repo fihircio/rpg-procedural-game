@@ -3,6 +3,7 @@ import { SoundEngine } from '../game/audio';
 import {
   allProfessorClipIds,
   caughtClip,
+  eatenClip,
   murmurClips,
   professorVoicePack,
   screamClip,
@@ -1342,7 +1343,7 @@ function createBreakoutGame(
       audio.playVoiceClip(ev.clipId, {
         pan,
         distance: ev.distance,
-        gain: ev.kind === 'murmur' ? 0.95 : 1.1,
+        gain: ev.kind === 'murmur' ? 0.95 : ev.kind === 'scream' ? 1.5 : 1.15,
         fallback: {
           pitch: pack.fallbackPitch,
           pan,
@@ -1509,14 +1510,15 @@ function createBreakoutGame(
     contactCooldown = AUTO_BITE_COOLDOWN;
     spawnSparks(prof.x, prof.y, reduced ? 3 : 6, [prof.accent, '#ffffff'], 150, 0.3, 2);
     // Cut-off cry as the tongue latches; the gulp lands with the chomp/toast.
+    // A really loud, dry scream as the tongue latches on.
     const caughtPack = professorVoicePack(prof.id);
     if (caughtPack) {
       const pan = voicePan(prof);
       audio.playVoiceClip(caughtClip(caughtPack).id, {
         pan,
-        distance: 0.15,
-        gain: 1.05,
-        fallback: { pitch: caughtPack.fallbackPitch, pan, distance: 0.15, mode: 'shout', syllables: 2 },
+        distance: 0.04,
+        gain: 2.1,
+        fallback: { pitch: caughtPack.fallbackPitch, pan, distance: 0.04, mode: 'shout', syllables: 2 },
       });
     }
     fleeYellTimer = Math.max(fleeYellTimer, 1.05);
@@ -1609,6 +1611,17 @@ function createBreakoutGame(
         cb.onEaten(prof.id);
         pushToast(prof);
         audio.playResidentGulp();
+        // The loud dying scream as the tongue finishes the job, on top of the gulp.
+        const eatenPack = professorVoicePack(prof.id);
+        if (eatenPack) {
+          const pan = voicePan(prof);
+          audio.playVoiceClip(eatenClip(eatenPack).id, {
+            pan,
+            distance: 0.03,
+            gain: 2.35,
+            fallback: { pitch: eatenPack.fallbackPitch, pan, distance: 0.03, mode: 'shout', syllables: 3 },
+          });
+        }
         fleeYellTimer = Math.max(fleeYellTimer, 1.05);
         shake = Math.max(shake, 9);
         flash = Math.max(flash, 0.22);

@@ -47,11 +47,13 @@ import {
 import { ARCHIVE_ENTRIES, getArchiveEntry, readArchiveEntry } from './story';
 import {
   LAB_VOICE_LINES,
+  RESEARCHER_DEATH_LINES,
   RESEARCHER_PANIC_LINES,
   RESEARCHER_VOICES,
   allResearcherClipIds,
   labClip,
   panicClip,
+  researcherDeathClip,
   researcherSlot,
 } from './voiceLines';
 import {
@@ -5654,6 +5656,22 @@ export class GameEngine {
         this.audio.playResidentGulp();
         this.spawnFloatingText(en.x, en.y, '…dodo.', '#fbbf24', 0.95, undefined, undefined, en.radius * 3.4);
       } else if (en.kind === 'researcher') {
+        // A really loud dying scream in the survivor's own voice, then the gulp.
+        const slot = researcherSlot(en.id);
+        const pan = computeVoicePan(this.player.angle, en.x - this.player.x, en.y - this.player.y);
+        const deathClip = researcherDeathClip(Math.floor(Math.random() * RESEARCHER_DEATH_LINES.length), slot);
+        this.audio.playVoiceClip(deathClip.id, {
+          pan,
+          distance: 0.05,
+          gain: 2.2,
+          fallback: {
+            pitch: RESEARCHER_VOICES[slot]?.fallbackPitch ?? 138,
+            pan,
+            distance: 0.05,
+            mode: 'shout',
+            syllables: 2,
+          },
+        });
         this.audio.playResidentGulp();
         this.spawnFloatingText(
           en.x,

@@ -6,6 +6,7 @@ import { getAmbientProfile } from './audio';
 import {
   LAB_VOICE_LINES,
   PROFESSOR_VOICES,
+  RESEARCHER_DEATH_LINES,
   RESEARCHER_PANIC_LINES,
   RESEARCHER_VOICES,
   VOICE_CLIP_DIR,
@@ -13,10 +14,12 @@ import {
   allResearcherClipIds,
   allVoiceClipIds,
   caughtClip,
+  eatenClip,
   labClip,
   murmurClips,
   panicClip,
   professorVoicePack,
+  researcherDeathClip,
   researcherSlot,
   screamClip,
   voiceClipUrl,
@@ -211,6 +214,7 @@ test('professor voice lines are well-formed and every clip ships', () => {
   assert.equal(RESEARCHER_VOICES.length, 3);
   assert.ok(LAB_VOICE_LINES.length >= 8);
   assert.ok(RESEARCHER_PANIC_LINES.length >= 4);
+  assert.ok(RESEARCHER_DEATH_LINES.length >= 2, 'survivors have death screams too');
   assert.deepEqual(
     PROFESSOR_VOICES.map((p) => p.id).sort(),
     ['halden', 'lindqvist', 'osei', 'park']
@@ -220,14 +224,14 @@ test('professor voice lines are well-formed and every clip ships', () => {
     assert.ok(pack.voice.startsWith('en-'), `${pack.id} has an English TTS voice`);
     assert.ok(pack.murmurs.length >= 2, `${pack.id} mutters at his bench`);
     assert.ok(pack.yells.length >= 2, `${pack.id} yells while fleeing`);
-    for (const line of [...pack.murmurs, ...pack.yells, pack.scream, pack.caught]) {
+    for (const line of [...pack.murmurs, ...pack.yells, pack.scream, pack.caught, pack.eaten]) {
       assert.ok(line.text.trim().length > 0, `${pack.id}: every line has caption text`);
       assert.ok((line.say ?? line.text).trim().length > 0, `${pack.id}: every line has spoken text`);
     }
   }
-  for (const line of [...LAB_VOICE_LINES, ...RESEARCHER_PANIC_LINES]) {
-    assert.ok(line.text.trim().length > 0, 'lab/panic line has caption text');
-    assert.ok((line.say ?? line.text).trim().length > 0, 'lab/panic line has spoken text');
+  for (const line of [...LAB_VOICE_LINES, ...RESEARCHER_PANIC_LINES, ...RESEARCHER_DEATH_LINES]) {
+    assert.ok(line.text.trim().length > 0, 'lab/panic/death line has caption text');
+    assert.ok((line.say ?? line.text).trim().length > 0, 'lab/panic/death line has spoken text');
   }
 
   // Clip ids are unique and deterministic; the helpers wrap indices safely.
@@ -235,19 +239,23 @@ test('professor voice lines are well-formed and every clip ships', () => {
   assert.equal(new Set(ids).size, ids.length, 'clip ids are unique');
   assert.equal(
     allProfessorClipIds().length,
-    PROFESSOR_VOICES.reduce((n, p) => n + p.murmurs.length + p.yells.length + 2, 0)
+    PROFESSOR_VOICES.reduce((n, p) => n + p.murmurs.length + p.yells.length + 3, 0)
   );
   assert.equal(
     allResearcherClipIds().length,
-    (LAB_VOICE_LINES.length + RESEARCHER_PANIC_LINES.length) * RESEARCHER_VOICES.length
+    (LAB_VOICE_LINES.length + RESEARCHER_PANIC_LINES.length + RESEARCHER_DEATH_LINES.length) *
+      RESEARCHER_VOICES.length
   );
   assert.equal(labClip(0, 0).id, 'lab_1_0');
   assert.equal(panicClip(0, 2).id, 'panic_1_2');
+  assert.equal(researcherDeathClip(0, 2).id, 'die_1_2');
   assert.equal(professorVoicePack('halden')?.name, 'Dr. Halden');
   assert.equal(professorVoicePack('nobody'), undefined);
   assert.equal(murmurClips(professorVoicePack('halden')!).length, 3);
   assert.equal(screamClip(professorVoicePack('park')!).id, 'park_scream');
   assert.equal(caughtClip(professorVoicePack('lindqvist')!).id, 'lindqvist_caught');
+  assert.equal(eatenClip(professorVoicePack('osei')!).id, 'osei_eaten');
+  assert.equal(eatenClip(professorVoicePack('osei')!).text, 'NOOO—!');
   assert.equal(voiceClipUrl('halden_scream'), '/voices/halden_scream.mp3');
   assert.equal(VOICE_CLIP_DIR, '/voices');
   assert.equal(researcherSlot(0), 1);
@@ -255,6 +263,10 @@ test('professor voice lines are well-formed and every clip ships', () => {
   // Out-of-range indices wrap instead of producing a missing clip.
   assert.equal(labClip(LAB_VOICE_LINES.length, 0).id, 'lab_1_0');
   assert.equal(panicClip(-1, 0).id, `panic_${RESEARCHER_PANIC_LINES.length}_0`);
+  assert.equal(
+    researcherDeathClip(RESEARCHER_DEATH_LINES.length, 1).id,
+    `die_1_1`
+  );
 
   // Every clip the game can ask for ships in public/voices/ (the game falls
   // back to the synthesised voice if one is missing, but tests guard the set).

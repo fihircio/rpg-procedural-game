@@ -40,10 +40,12 @@ DEFAULT_OUT = ROOT / "public" / "voices"
 KIND_BEND = {
     "murmur": {"rate": 0, "pitch": 0, "volume": 0},
     "yell": {"rate": 16, "pitch": 5, "volume": 18},
-    "scream": {"rate": 26, "pitch": 9, "volume": 25},
-    "caught": {"rate": 14, "pitch": 5, "volume": 15},
+    "scream": {"rate": 28, "pitch": 10, "volume": 28},
+    "caught": {"rate": 22, "pitch": 9, "volume": 26},
+    "eaten": {"rate": 34, "pitch": 13, "volume": 36},
     "lab": {"rate": 2, "pitch": 0, "volume": 0},
     "panic": {"rate": 14, "pitch": 4, "volume": 16},
+    "death": {"rate": 32, "pitch": 11, "volume": 36},
 }
 
 
@@ -101,6 +103,8 @@ def build_clips(data: dict) -> list[dict]:
         clips.append({"id": f"{pid}_scream", "text": spoken(prof.get("scream", {})), "voice": voice, "rate": rate, "pitch": pitch, "volume": volume})
         rate, pitch, volume = combine(*base, "caught")
         clips.append({"id": f"{pid}_caught", "text": spoken(prof.get("caught", {})), "voice": voice, "rate": rate, "pitch": pitch, "volume": volume})
+        rate, pitch, volume = combine(*base, "eaten")
+        clips.append({"id": f"{pid}_eaten", "text": spoken(prof.get("eaten", {})), "voice": voice, "rate": rate, "pitch": pitch, "volume": volume})
 
     researchers = data.get("researchers", [])
     for speaker in researchers:
@@ -113,6 +117,9 @@ def build_clips(data: dict) -> list[dict]:
         for i, line in enumerate(data.get("panicLines", []), start=1):
             rate, pitch, volume = combine(*base, "panic")
             clips.append({"id": f"panic_{i}_{slot}", "text": spoken(line), "voice": voice, "rate": rate, "pitch": pitch, "volume": volume})
+        for i, line in enumerate(data.get("researcherDeaths", []), start=1):
+            rate, pitch, volume = combine(*base, "death")
+            clips.append({"id": f"die_{i}_{slot}", "text": spoken(line), "voice": voice, "rate": rate, "pitch": pitch, "volume": volume})
 
     return clips
 

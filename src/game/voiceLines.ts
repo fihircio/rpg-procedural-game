@@ -6,8 +6,8 @@
  * Captions show `text`; the neural voice speaks `say` (defaults to `text`).
  *
  * Clip ids are deterministic:
- *   professor: `<profId>_murmur_<n>`, `<profId>_yell_<n>`, `<profId>_scream`, `<profId>_caught`
- *   researcher: `lab_<line>_<slot>`, `panic_<line>_<slot>` (slot = one of the three survivor voices)
+ *   professor: `<profId>_murmur_<n>`, `<profId>_yell_<n>`, `<profId>_scream`, `<profId>_caught`, `<profId>_eaten`
+ *   researcher: `lab_<line>_<slot>`, `panic_<line>_<slot>`, `die_<line>_<slot>` (slot = one of the three survivor voices)
  */
 import raw from './voice-lines.json';
 
@@ -37,7 +37,10 @@ export interface ProfessorVoicePack {
   murmurs: VoiceLine[];
   yells: VoiceLine[];
   scream: VoiceLine;
+  /** Short sharp cry as the tongue latches on. */
   caught: VoiceLine;
+  /** The loud dying scream as the professor is eaten. */
+  eaten: VoiceLine;
 }
 
 export interface ResearcherVoice {
@@ -53,6 +56,7 @@ export const PROFESSOR_VOICES: ProfessorVoicePack[] = raw.professors as unknown 
 export const RESEARCHER_VOICES: ResearcherVoice[] = raw.researchers as unknown as ResearcherVoice[];
 export const LAB_VOICE_LINES: VoiceLine[] = raw.labLines as unknown as VoiceLine[];
 export const RESEARCHER_PANIC_LINES: VoiceLine[] = raw.panicLines as unknown as VoiceLine[];
+export const RESEARCHER_DEATH_LINES: VoiceLine[] = raw.researcherDeaths as unknown as VoiceLine[];
 
 /** Folder (site-root relative) that holds the generated mp3 clips. */
 export const VOICE_CLIP_DIR = '/voices';
@@ -85,6 +89,10 @@ export function caughtClip(pack: ProfessorVoicePack): ClippedVoiceLine {
   return withId(`${pack.id}_caught`, pack.caught);
 }
 
+export function eatenClip(pack: ProfessorVoicePack): ClippedVoiceLine {
+  return withId(`${pack.id}_eaten`, pack.eaten);
+}
+
 /** Which of the three survivor voices a researcher uses (stable for the run). */
 export function researcherSlot(speakerId: number): number {
   const count = Math.max(1, RESEARCHER_VOICES.length);
@@ -106,18 +114,24 @@ export function panicClip(lineIndex: number, slot: number): ClippedVoiceLine {
   return withId(`panic_${i + 1}_${slot}`, RESEARCHER_PANIC_LINES[i]);
 }
 
+/** The loud dying scream when a survivor is eaten in the run. */
+export function researcherDeathClip(lineIndex: number, slot: number): ClippedVoiceLine {
+  const i = wrapIndex(lineIndex, RESEARCHER_DEATH_LINES.length);
+  return withId(`die_${i + 1}_${slot}`, RESEARCHER_DEATH_LINES[i]);
+}
+
 /** Every clip id the breakout's four professors use. */
 export function allProfessorClipIds(): string[] {
   const ids: string[] = [];
   for (const pack of PROFESSOR_VOICES) {
     for (const line of murmurClips(pack)) ids.push(line.id);
     for (const line of yellClips(pack)) ids.push(line.id);
-    ids.push(screamClip(pack).id, caughtClip(pack).id);
+    ids.push(screamClip(pack).id, caughtClip(pack).id, eatenClip(pack).id);
   }
   return ids;
 }
 
-/** Every clip id the Site-501 researchers use (calm lab mutterings + panic lines). */
+/** Every clip id the Site-501 researchers use (calm lab mutterings + panic lines + death screams). */
 export function allResearcherClipIds(): string[] {
   const ids: string[] = [];
   for (let i = 0; i < LAB_VOICE_LINES.length; i++) {
@@ -125,6 +139,9 @@ export function allResearcherClipIds(): string[] {
   }
   for (let i = 0; i < RESEARCHER_PANIC_LINES.length; i++) {
     for (const voice of RESEARCHER_VOICES) ids.push(panicClip(i, voice.slot).id);
+  }
+  for (let i = 0; i < RESEARCHER_DEATH_LINES.length; i++) {
+    for (const voice of RESEARCHER_VOICES) ids.push(researcherDeathClip(i, voice.slot).id);
   }
   return ids;
 }
