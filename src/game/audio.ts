@@ -246,6 +246,13 @@ export interface VoiceClipOptions {
   distance?: number;
   /** Loudness multiplier (1 = normal, ~1.15 for shouts/screams). */
   gain?: number;
+  /**
+   * Keep the close-up scream open instead of closing the hall muffle to ~2.6 kHz.
+   * Used for the recorded scream layers (and stacked layers over the TTS words) so a
+   * raw scream right beside you stays piercing rather than sounding like it is
+   * behind a wall; the low-pass still narrows with distance.
+   */
+  bright?: boolean;
   /** Synthesised fallback used only if the clip cannot be fetched or decoded. */
   fallback?: ProfessorVoiceOptions;
 }
@@ -264,6 +271,8 @@ export class SoundEngine {
   private voiceRaw = new Map<string, Promise<ArrayBuffer | null>>();
   private voiceBuffers = new Map<string, AudioBuffer>();
   private voiceFailed = new Set<string>();
+  /** Soft limiter on the voice bus: lets layered screams add up loudly without hard clipping. */
+  private voiceLimiter: DynamicsCompressorNode | null = null;
 
   private gustTimer = 1.8;
   private howlTimer = 4.5;
@@ -347,6 +356,7 @@ export class SoundEngine {
     this.voiceRaw.clear();
     this.voiceBuffers.clear();
     this.voiceFailed.clear();
+    this.voiceLimiter = null;
   }
 
   private createNoiseBuffer(ctx: AudioContext, seconds: number, seamlessPink: boolean): AudioBuffer {
@@ -1679,6 +1689,27 @@ export class SoundEngine {
     });
   }
 
+  /**
+   * A soft limiter on the voice bus (threshold -3 dBFS, 20:1). Voices are the only
+   * thing we stack on purpose — a capture shriek + the dragged-in scream + the TTS
+   * word, then the dying wail + the TTS word + the gulp — and without this the sum
+   * would hard-clip at the master. Single voices pass through essentially unchanged.
+   */
+  private ensureVoiceLimiter(): DynamicsCompressorNode | null {
+    if (!this.ctx || !this.masterGain) return null;
+    if (!this.voiceLimiter) {
+      const c = this.ctx.createDynamicsCompressor();
+      c.threshold.value = -3;
+      c.knee.value = 4;
+      c.ratio.value = 20;
+      c.attack.value = 0.002;
+      c.release.value = 0.12;
+      c.connect(this.masterGain);
+      this.voiceLimiter = c;
+    }
+    return this.voiceLimiter;
+  }
+
   private playVoiceBuffer(buffer: AudioBuffer, opts: VoiceClipOptions): void {
     const ctx = this.ctx;
     if (!ctx || !this.masterGain) return;
@@ -1688,7 +1719,7 @@ export class SoundEngine {
     const source = ctx.createBufferSource();
     source.buffer = buffer;
 
-    // Overall level falls with distance; optional stereo pan -> master.
+    // Overall level falls with distance; optional stereo pan -> voice limiter -> master.
     const out = ctx.createGain();
     out.gain.value = (opts.gain ?? 1) * (1 - dist * 0.5);
     let pan: StereoPannerNode | null = null;
@@ -1697,13 +1728,14 @@ export class SoundEngine {
       pan.pan.value = Math.max(-1, Math.min(1, opts.pan ?? 0));
       pan.connect(out);
     }
-    out.connect(this.masterGain);
+    out.connect(this.ensureVoiceLimiter() ?? this.masterGain);
     const sink: AudioNode = pan ?? out;
 
-    // Hall: muffle low-pass that closes with distance, plus one echo tap.
+    // Hall: muffle low-pass that closes with distance, plus one echo tap. A bright
+    // close-up scream keeps the top end open (still narrowing as it gets farther away).
     const muffle = ctx.createBiquadFilter();
     muffle.type = 'lowpass';
-    muffle.frequency.value = 2600 - dist * 1700;
+    muffle.frequency.value = opts.bright ? 9500 - dist * 3000 : 2600 - dist * 1700;
     source.connect(muffle);
     muffle.connect(sink);
 

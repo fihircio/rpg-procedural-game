@@ -1,14 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { SoundEngine } from '../game/audio';
 import {
+  RECORDED_SCREAM_IDS,
   allProfessorClipIds,
   caughtClip,
   eatenClip,
   murmurClips,
   professorVoicePack,
+  recordedScreamId,
   screamClip,
   yellClips,
   type ClippedVoiceLine,
+  type RecordedScreamType,
 } from '../game/voiceLines';
 
 export interface PrologueBreakoutProps {
@@ -443,7 +446,7 @@ export const PrologueBreakout: React.FC<PrologueBreakoutProps> = ({ open, onDone
     // (phase 'gameover' is the silent profile) and let the game engine's frozen room tone
     // remain the only background bed while the breakout is up.
     const audio = new SoundEngine();
-    audio.preloadVoiceClips(allProfessorClipIds());
+    audio.preloadVoiceClips([...allProfessorClipIds(), ...RECORDED_SCREAM_IDS]);
     audio.updateAmbient(0, {
       biomeId: 'canopy',
       weatherKind: 'clear',
@@ -928,6 +931,19 @@ interface VoiceEvent {
   kind: 'murmur' | 'yell' | 'scream';
 }
 
+/**
+ * A recorded scream layer queued on game time (no caption): the dragged-in "scream"
+ * that starts a beat after the capture and carries into the chomp. The capture shriek
+ * and the dying wail are played straight away in startGrab / the eaten block.
+ */
+interface ScreamLayer {
+  at: number;
+  profId: string;
+  type: RecordedScreamType;
+  gain: number;
+  distance: number;
+}
+
 function normalizeKey(event: KeyboardEvent): string | null {
   switch (event.code) {
     case 'Space':
@@ -1027,6 +1043,7 @@ function createBreakoutGame(
   let lastMurmurSpeaker = '';
   const lastLineByKey: Record<string, string> = {};
   const voiceQueue: VoiceEvent[] = [];
+  const screamQueue: ScreamLayer[] = [];
   let attackCooldown = 0;
   let contactCooldown = 0;
   let attack: ProjectileAttack | null = null;
@@ -1165,6 +1182,7 @@ function createBreakoutGame(
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
     voiceQueue.length = 0;
+    screamQueue.length = 0;
     keys.clear();
     mouseDown = false;
     cb.onDone();
@@ -1356,6 +1374,33 @@ function createBreakoutGame(
     }
   }
 
+  /** Queue a recorded scream layer on game time (so pauses pause the screams too). */
+  function queueScream(prof: Prof, type: RecordedScreamType, delay: number, gain: number, distance: number) {
+    screamQueue.push({ at: time + delay, profId: prof.id, type, gain, distance });
+  }
+
+  /** Play every queued recorded scream whose game-time has arrived. */
+  function flushScreams() {
+    for (let i = screamQueue.length - 1; i >= 0; i -= 1) {
+      const ev = screamQueue[i];
+      if (ev.at > time) continue;
+      screamQueue.splice(i, 1);
+      const prof = professors.find((p) => p.id === ev.profId);
+      if (!prof || prof.phase === 'eaten') continue;
+      const pack = professorVoicePack(prof.id);
+      const pan = voicePan(prof);
+      audio.playVoiceClip(recordedScreamId(prof.id, ev.type), {
+        pan,
+        distance: ev.distance,
+        gain: ev.gain,
+        bright: true,
+        fallback: pack
+          ? { pitch: pack.fallbackPitch, pan, distance: ev.distance, mode: 'shout', syllables: 2 }
+          : undefined,
+      });
+    }
+  }
+
   function updateVoiceCues(dt: number) {
     if (phase === 'tube') {
       // Pre-shatter lab murmurs: one nervous professor at a time, every ~2.2–4.2s.
@@ -1457,6 +1502,7 @@ function createBreakoutGame(
     // Glass + low thump, then all four voices land as a staggered chorus (~0–240ms).
     audio.playPounceLand();
     voiceQueue.length = 0;
+    screamQueue.length = 0;
     const stagger = [0, 0.08, 0.16, 0.24];
     professors.forEach((p, index) => {
       if (p.phase === 'eaten') return;
@@ -1509,17 +1555,27 @@ function createBreakoutGame(
     attackCooldown = GRAB_DUR;
     contactCooldown = AUTO_BITE_COOLDOWN;
     spawnSparks(prof.x, prof.y, reduced ? 3 : 6, [prof.accent, '#ffffff'], 150, 0.3, 2);
-    // Cut-off cry as the tongue latches; the gulp lands with the chomp/toast.
-    // A really loud, dry scream as the tongue latches on.
+    // The capture: the TTS word ("No!", "Wait!", "Get off!"), the recorded shriek
+    // right on top of it, and the recorded dragged-in scream queued ~160 ms later so
+    // the screaming runs on into the chomp. Raw layers over the words, bright and
+    // close, all through the voice limiter.
     const caughtPack = professorVoicePack(prof.id);
     if (caughtPack) {
       const pan = voicePan(prof);
       audio.playVoiceClip(caughtClip(caughtPack).id, {
         pan,
         distance: 0.04,
-        gain: 2.1,
+        gain: 1.9,
         fallback: { pitch: caughtPack.fallbackPitch, pan, distance: 0.04, mode: 'shout', syllables: 2 },
       });
+      audio.playVoiceClip(recordedScreamId(prof.id, 'shriek'), {
+        pan,
+        distance: 0.04,
+        gain: 1.9,
+        bright: true,
+        fallback: { pitch: caughtPack.fallbackPitch, pan, distance: 0.04, mode: 'shout', syllables: 2 },
+      });
+      queueScream(prof, 'scream', 0.16, 1.8, 0.05);
     }
     fleeYellTimer = Math.max(fleeYellTimer, 1.05);
     for (let i = voiceQueue.length - 1; i >= 0; i -= 1) {
@@ -1577,6 +1633,7 @@ function createBreakoutGame(
     cb.onBanner({ id: bannerSeq, text: 'INTO THE TREES', sub: 'YOU ARE OUT', tone: 'escape' });
     root.classList.add('pbk-escaping');
     voiceQueue.length = 0;
+    screamQueue.length = 0;
     audio.playLeap();
     spawnSparks(player.x, player.y, reduced ? 8 : 20, ['#86efac', '#34d399', '#e0fbff'], 230, 0.75, 2.1);
   }
@@ -1611,14 +1668,22 @@ function createBreakoutGame(
         cb.onEaten(prof.id);
         pushToast(prof);
         audio.playResidentGulp();
-        // The loud dying scream as the tongue finishes the job, on top of the gulp.
+        // The chomp: the TTS dying word and the recorded long dying wail (bright,
+        // close) land on top of the gulp; the dragged-in scream is still ringing under.
         const eatenPack = professorVoicePack(prof.id);
         if (eatenPack) {
           const pan = voicePan(prof);
           audio.playVoiceClip(eatenClip(eatenPack).id, {
             pan,
             distance: 0.03,
-            gain: 2.35,
+            gain: 2.0,
+            fallback: { pitch: eatenPack.fallbackPitch, pan, distance: 0.03, mode: 'shout', syllables: 3 },
+          });
+          audio.playVoiceClip(recordedScreamId(prof.id, 'dying'), {
+            pan,
+            distance: 0.03,
+            gain: 2.3,
+            bright: true,
             fallback: { pitch: eatenPack.fallbackPitch, pan, distance: 0.03, mode: 'shout', syllables: 3 },
           });
         }
@@ -1990,6 +2055,7 @@ function createBreakoutGame(
     // --- voices: lab murmurs, fleeing yells, queued shouts ----------------
     updateVoiceCues(dt);
     flushVoices();
+    flushScreams();
   }
 
   /* ---------------------------------- draw --------------------------------- */
@@ -3480,6 +3546,7 @@ function createBreakoutGame(
     keys.clear();
     mouseDown = false;
     voiceQueue.length = 0;
+    screamQueue.length = 0;
     window.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('keyup', onKeyUp, true);
     window.removeEventListener('blur', onWindowBlur);

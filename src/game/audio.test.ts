@@ -6,6 +6,8 @@ import { getAmbientProfile } from './audio';
 import {
   LAB_VOICE_LINES,
   PROFESSOR_VOICES,
+  RECORDED_SCREAM_IDS,
+  RECORDED_SCREAM_TYPES,
   RESEARCHER_DEATH_LINES,
   RESEARCHER_PANIC_LINES,
   RESEARCHER_VOICES,
@@ -19,6 +21,7 @@ import {
   murmurClips,
   panicClip,
   professorVoicePack,
+  recordedScreamId,
   researcherDeathClip,
   researcherSlot,
   screamClip,
@@ -268,18 +271,35 @@ test('professor voice lines are well-formed and every clip ships', () => {
     `die_1_1`
   );
 
-  // Every clip the game can ask for ships in public/voices/ (the game falls
-  // back to the synthesised voice if one is missing, but tests guard the set).
+  // Recorded scream layers (the owner's recording): 4 professors x 3 types,
+  // deterministic ids, kept separate from the TTS line ids.
+  assert.deepEqual([...RECORDED_SCREAM_TYPES].sort(), ['dying', 'scream', 'shriek']);
+  assert.equal(RECORDED_SCREAM_IDS.length, PROFESSOR_VOICES.length * RECORDED_SCREAM_TYPES.length);
+  assert.equal(new Set(RECORDED_SCREAM_IDS).size, RECORDED_SCREAM_IDS.length, 'recorded scream ids are unique');
+  for (const prof of PROFESSOR_VOICES) {
+    for (const type of RECORDED_SCREAM_TYPES) {
+      const id = recordedScreamId(prof.id, type);
+      assert.ok(id.startsWith(`rec_${prof.id}_`), 'recorded scream id names its professor');
+      assert.ok(!ids.includes(id), 'recorded scream ids stay separate from the TTS ids');
+      assert.ok(RECORDED_SCREAM_IDS.includes(id));
+    }
+  }
+  assert.equal(recordedScreamId('park', 'dying'), 'rec_park_dying');
+
+  // Every clip the game can ask for ships in public/voices/ (TTS lines + recorded
+  // screams; the game falls back to the synthesised voice if one is missing, but
+  // tests guard the set).
   const dir = fileURLToPath(new URL('../../public/voices/', import.meta.url));
-  const missing = ids.filter((id) => !existsSync(`${dir}${id}.mp3`));
+  const allShippedIds = [...ids, ...RECORDED_SCREAM_IDS];
+  const missing = allShippedIds.filter((id) => !existsSync(`${dir}${id}.mp3`));
   assert.deepEqual(missing, [], `missing voice clips: ${missing.join(', ')}`);
   // ... and no stale clips are left behind after a line is renamed or removed.
   const shipped = readdirSync(dir)
     .filter((f) => f.endsWith('.mp3'))
     .map((f) => f.replace(/\.mp3$/, ''));
   assert.deepEqual(
-    shipped.filter((f) => !ids.includes(f)),
+    shipped.filter((f) => !allShippedIds.includes(f)),
     [],
-    'stale voice clips not referenced by voice-lines.json'
+    'stale voice clips not referenced by voice-lines.json or the recorded scream set'
   );
 });
