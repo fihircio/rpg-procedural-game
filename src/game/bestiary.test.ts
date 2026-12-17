@@ -29,9 +29,10 @@ test('recording kills discovers entry and increments kill count', () => {
   assert.equal(afterKill.brute.discovered, true);
   assert.equal(afterKill.brute.kills, 1);
   assert.equal(countDiscoveredFauna(afterKill), 1);
-  assert.equal(BESTIARY_ENTRIES.length, 12);
+  assert.equal(BESTIARY_ENTRIES.length, 13);
   assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === 'hunter'));
   assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === 'boss'));
+  assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === 'ultra'), 'the Gigantic Ultra has a bestiary entry');
   assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === 'cave_stalker'));
   assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === 'crystal_beetle'));
   assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === 'sky_skimmer'));
@@ -56,6 +57,7 @@ test('the living Site-501 residents have their own bestiary entries', () => {
   const initial = createInitialBestiaryProgress();
   assert.equal(initial.dodo.discovered, false);
   assert.equal(initial.researcher.discovered, false);
+  assert.equal(initial.ultra.discovered, false);
   // Encountering and killing one records normally.
   const met = recordFaunaEncounter(initial, 'dodo', 30);
   assert.equal(met.newlyUnlocked, true);

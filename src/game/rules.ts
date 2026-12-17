@@ -539,3 +539,63 @@ export function computeVoicePan(playerAngle: number, dx: number, dy: number): nu
 export function computeVoiceDistance(dist: number): number {
   return Math.max(0, Math.min(1, (dist - LAB_VOICE_FULL_DISTANCE) / LAB_VOICE_FADE_RANGE));
 }
+
+// ---------------------------------------------------------------------------
+// The matriarch's vitality: a bigger health pool, out-of-combat regeneration
+// and richer food healing (the run is long; these keep a careful player alive).
+// ---------------------------------------------------------------------------
+
+/** Seconds after the last hit before out-of-combat health regeneration starts. */
+export const HEALTH_REGEN_DELAY_SECONDS = 2.5;
+/** Out-of-combat regeneration as a share of max health per second. */
+export const HEALTH_REGEN_PCT_PER_SECOND = 0.025;
+/** Flat out-of-combat regeneration on top of the share, HP per second. */
+export const HEALTH_REGEN_FLAT_PER_SECOND = 2;
+/** Hunger must be above this for the matriarch to knit back together. */
+export const HEALTH_REGEN_MIN_HUNGER = 5;
+/** Multiplier on the health restored by eaten food / carcasses. */
+export const FOOD_HEAL_MULT = 1.6;
+
+export interface RegenStepInput {
+  hp: number;
+  maxHp: number;
+  hunger: number;
+  /** Seconds since the matriarch last took a hit. */
+  sinceHurt: number;
+  dt: number;
+}
+
+export interface RegenStepOutput {
+  hp: number;
+  regenerating: boolean;
+  /** HP per second currently being restored (0 when not regenerating). */
+  ratePerSec: number;
+}
+
+/**
+ * Out-of-combat health regeneration (pure, used by the engine and pinned by
+ * tests). After HEALTH_REGEN_DELAY_SECONDS without a hit — and while not
+ * starving — the matriarch heals maxHp × HEALTH_REGEN_PCT_PER_SECOND plus
+ * HEALTH_REGEN_FLAT_PER_SECOND each second, capped at maxHp.
+ */
+export function stepOutOfCombatRegen(input: RegenStepInput): RegenStepOutput {
+  const { hp, maxHp, hunger, sinceHurt, dt } = input;
+  if (hp <= 0 || hp >= maxHp || hunger <= HEALTH_REGEN_MIN_HUNGER || sinceHurt < HEALTH_REGEN_DELAY_SECONDS) {
+    return { hp, regenerating: false, ratePerSec: 0 };
+  }
+  const ratePerSec = maxHp * HEALTH_REGEN_PCT_PER_SECOND + HEALTH_REGEN_FLAT_PER_SECOND;
+  return { hp: Math.min(maxHp, hp + ratePerSec * dt), regenerating: true, ratePerSec };
+}
+
+// ---------------------------------------------------------------------------
+// The Gigantic Ultra (the ultra titan that wakes after the Prime, or late)
+// ---------------------------------------------------------------------------
+
+/** The Ultra's health is this many times the matriarch's maximum health when it wakes. */
+export const ULTRA_HEALTH_MULT = 3;
+/** Seconds into the run after which the Ultra can wake (once no other boss is alive). */
+export const ULTRA_SPAWN_LATE_SECONDS = 160;
+/** Seconds after the Prime is slain that the Ultra wakes. */
+export const ULTRA_SPAWN_AFTER_PRIME_SECONDS = 12;
+/** Ring radius (from the player) at which the Ultra appears. */
+export const ULTRA_SPAWN_RING = 520;

@@ -7297,6 +7297,9 @@ export function buildEnemy3D(kind: EnemyKind, radiusMeters: number, textures: Sh
   // and animation behaviour.
   if (kind === 'dodo') return buildDodoRig(radiusMeters, textures);
   if (kind === 'researcher') return buildResearcherRig(radiusMeters, textures);
+  // The Gigantic Ultra is an ultra titan with its own dedicated rig (early-return so every
+  // hostile path below keeps its exact geometry, mesh count and animation behaviour).
+  if (kind === 'ultra') return buildUltraRig(radiusMeters, textures);
 
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -7626,6 +7629,349 @@ export function buildEnemy3D(kind: EnemyKind, radiusMeters: number, textures: Sh
       } else {
         mainMat.emissive.set('#000000');
         mainMat.emissiveIntensity = 0;
+      }
+    },
+    dispose: () => disposeObject3D(root),
+  };
+}
+
+/**
+ * The Gigantic Ultra — the Prime's elder: an ultra titan roughly 2.5× her linear size,
+ * with three times the matriarch's vitality. Authored in metres for radiusMeters = 4.8
+ * (about a 10.8 m nose-to-tail footprint, ~5.8 m wide, ~6.4 m to the horn tips, soles at
+ * y = 0), facing +X like every other enemy rig. Obsidian/crimson plates, magenta heat,
+ * pale white-hot eyes and a forest of swept-back horns; her three tongues — ember orange,
+ * brood violet and wind teal — hang beneath the glowing maw.
+ */
+function buildUltraRig(radiusMeters: number, textures: SharedTextures): Enemy3DRig {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+  const rig = new THREE.Group();
+  rig.scale.setScalar(Math.max(0.5, radiusMeters / 5.8));
+  body.add(rig);
+
+  const carapaceMat = new THREE.MeshStandardMaterial({
+    color: '#3a0e18',
+    map: textures.chitin,
+    bumpMap: textures.chitinBump,
+    bumpScale: 0.06,
+    roughnessMap: textures.chitinRough,
+    roughness: 0.62,
+    metalness: 0.08,
+  });
+  const plateMat = new THREE.MeshStandardMaterial({
+    color: '#5a0d1d',
+    map: textures.chitin,
+    bumpMap: textures.chitinBump,
+    bumpScale: 0.045,
+    roughnessMap: textures.chitinRough,
+    roughness: 0.54,
+    metalness: 0.14,
+  });
+  const hotMat = new THREE.MeshStandardMaterial({
+    color: '#e11d48',
+    emissive: '#f43f5e',
+    emissiveIntensity: 0.95,
+    roughness: 0.34,
+    metalness: 0.2,
+  });
+  const emberMat = new THREE.MeshStandardMaterial({ color: '#fb923c', emissive: '#f97316', emissiveIntensity: 0.95, roughness: 0.4 });
+  const broodMat = new THREE.MeshStandardMaterial({ color: '#a78bfa', emissive: '#8b5cf6', emissiveIntensity: 0.95, roughness: 0.4 });
+  const windMat = new THREE.MeshStandardMaterial({ color: '#67e8f9', emissive: '#22d3ee', emissiveIntensity: 0.95, roughness: 0.4 });
+  const eyeMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', emissive: '#ffffff', emissiveIntensity: 1.5, roughness: 0.2, metalness: 0 });
+  const tuskMat = new THREE.MeshStandardMaterial({ color: '#d6d3d1', roughness: 0.52, metalness: 0.14 });
+
+  const add = (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    parent: THREE.Object3D = rig
+  ): THREE.Mesh => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    parent.add(mesh);
+    return mesh;
+  };
+
+  // ---- Heavy barrel thorax + underside plate ----
+  const thorax = add(
+    createSculptedSegmentGeo(3.1, 2.3, 2.65, 18, 12, { frontTaper: 0.8, rearTaper: 0.72, dorsalRidge: 0.22, ribFreq: 4, ribDepth: 0.075 }),
+    carapaceMat,
+    0.2,
+    3.1,
+    0
+  );
+  thorax.castShadow = true;
+  const belly = add(new THREE.SphereGeometry(2.0, 14, 10), plateMat, 0.25, 2.2, 0);
+  belly.scale.set(1.55, 0.6, 1.32);
+
+  // ---- Abdomen and spiked tail ----
+  add(
+    createSculptedSegmentGeo(2.4, 1.85, 2.15, 16, 10, { frontTaper: 0.96, rearTaper: 0.56, dorsalRidge: 0.26, ribFreq: 3, ribDepth: 0.065 }),
+    carapaceMat,
+    -2.7,
+    2.95,
+    0
+  );
+  const tailA = add(new THREE.CapsuleGeometry(0.72, 1.5, 4, 8), plateMat, -4.85, 2.45, 0);
+  tailA.rotation.z = Math.PI * 0.42;
+  const tailB = add(new THREE.CapsuleGeometry(0.54, 1.2, 4, 8), carapaceMat, -6.05, 2.05, 0);
+  tailB.rotation.z = Math.PI * 0.38;
+  const tailBarb = add(new THREE.ConeGeometry(0.42, 1.5, 6), hotMat, -6.95, 1.72, 0);
+  tailBarb.rotation.z = -Math.PI * 0.62;
+
+  // ---- Four pillar legs (hips low on the thorax, feet planted wide) ----
+  const legs: Array<{ group: THREE.Group; side: -1 | 1; order: number }> = [];
+  const makeLeg = (hx: number, side: -1 | 1, order: number): void => {
+    const hip = new THREE.Group();
+    hip.position.set(hx, 2.8, side * 1.95);
+    rig.add(hip);
+    const upper = add(new THREE.CapsuleGeometry(0.5, 1.15, 4, 8), carapaceMat, 0, -0.55, side * 0.26, hip);
+    upper.rotation.x = side * 0.42;
+    add(new THREE.SphereGeometry(0.5, 10, 8), plateMat, 0.12, -1.12, side * 0.52, hip);
+    const shin = add(new THREE.CapsuleGeometry(0.42, 1.05, 4, 8), plateMat, 0.16, -1.6, side * 0.74, hip);
+    shin.rotation.x = -side * 0.22;
+    const foot = add(new THREE.SphereGeometry(0.64, 10, 8), carapaceMat, 0.3, -2.38, side * 0.8, hip);
+    foot.scale.set(1.32, 0.5, 1.06);
+    // hot claw tips at the knee and the toe
+    const kneeClaw = add(new THREE.ConeGeometry(0.16, 0.72, 6), hotMat, 0.38, -1.16, side * 0.98, hip);
+    kneeClaw.rotation.x = side * 0.95;
+    const toeClaw = add(new THREE.ConeGeometry(0.13, 0.6, 6), hotMat, 0.98, -2.36, side * 0.86, hip);
+    toeClaw.rotation.z = -1.35;
+    legs.push({ group: hip, side, order });
+  };
+  makeLeg(1.7, -1, 0);
+  makeLeg(1.7, 1, 1);
+  makeLeg(-1.25, -1, 2);
+  makeLeg(-1.25, 1, 3);
+
+  // ---- Two massive club-arms ----
+  const arms: Array<{ group: THREE.Group; side: -1 | 1 }> = [];
+  const makeArm = (side: -1 | 1): void => {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(2.35, 3.75, side * 2.15);
+    rig.add(shoulder);
+    const upper = add(new THREE.CapsuleGeometry(0.56, 1.35, 4, 8), carapaceMat, 0.22, -0.72, side * 0.55, shoulder);
+    upper.rotation.x = side * 0.38;
+    upper.rotation.z = -0.2;
+    const elbow = add(new THREE.SphereGeometry(0.58, 10, 8), plateMat, 0.52, -1.42, side * 0.95, shoulder);
+    elbow.scale.set(1, 0.95, 1);
+    const fore = add(new THREE.CapsuleGeometry(0.62, 1.5, 4, 8), carapaceMat, 0.82, -2.05, side * 1.12, shoulder);
+    fore.rotation.x = side * 0.16;
+    fore.rotation.z = -0.22;
+    const club = add(new THREE.SphereGeometry(0.86, 12, 10), plateMat, 1.02, -2.62, side * 1.22, shoulder);
+    club.scale.set(1.18, 0.94, 0.98);
+    // three hot knuckle spikes on each club
+    const knuckleA = add(new THREE.ConeGeometry(0.2, 0.92, 6), hotMat, 1.52, -2.48, side * 1.1, shoulder);
+    knuckleA.rotation.z = -1.15;
+    const knuckleB = add(new THREE.ConeGeometry(0.18, 0.82, 6), hotMat, 1.3, -2.52, side * 1.72, shoulder);
+    knuckleB.rotation.x = side * 0.8;
+    knuckleB.rotation.z = -1.0;
+    const knuckleC = add(new THREE.ConeGeometry(0.16, 0.74, 6), hotMat, 1.18, -3.36, side * 1.22, shoulder);
+    knuckleC.rotation.z = 0.3;
+    arms.push({ group: shoulder, side });
+  };
+  makeArm(-1);
+  makeArm(1);
+
+  // ---- Crown of swept-back horns: head pair rows + a forest on the shoulders/back ----
+  const makeHorn = (x: number, y: number, z: number, len: number, rad: number, backTilt: number, mat: THREE.Material = plateMat): THREE.Mesh => {
+    const horn = add(new THREE.ConeGeometry(rad, len, 7), mat, x, y, z);
+    horn.rotation.z = backTilt;
+    horn.rotation.x = z === 0 ? 0 : Math.sign(z) * 0.18;
+    return horn;
+  };
+  // shoulder / back forest (swept back toward the tail and up)
+  const backHorns: Array<[number, number, number, number, number]> = [
+    [-0.35, 5.25, -1.15, 3.1, 0.46],
+    [-0.35, 5.25, 1.15, 3.1, 0.46],
+    [-1.45, 5.05, -0.8, 3.8, 0.52],
+    [-1.45, 5.05, 0.8, 3.8, 0.52],
+    [-2.45, 4.7, 0, 4.2, 0.58],
+    [-2.95, 4.35, -0.75, 2.8, 0.4],
+    [-2.95, 4.35, 0.75, 2.8, 0.4],
+  ];
+  for (const [hx, hy, hz, len, rad] of backHorns) {
+    makeHorn(hx, hy, hz, len, rad, 0.5 + (Math.abs(hz) * 0.1), busyCarapace(hy, len));
+  }
+  function busyCarapace(hy: number, len: number): THREE.Material {
+    // the tallest crown horns carry a hot tip; others are plated
+    return len >= 3.0 ? plateMat : carapaceMat;
+  }
+  // hot tips on the three tallest horns
+  for (const [hx, hy, hz, len, rad] of [
+    [-1.45, 5.05, -0.8, 3.8, 0.52],
+    [-1.45, 5.05, 0.8, 3.8, 0.52],
+    [-2.45, 4.7, 0, 4.2, 0.58],
+  ]) {
+    const tip = add(new THREE.ConeGeometry(rad * 0.42, len * 0.34, 7), hotMat, hx - Math.sin(0.5) * len * 0.42, hy + Math.cos(0.5) * len * 0.42, hz);
+    tip.rotation.z = 0.5;
+    tip.rotation.x = hz === 0 ? 0 : Math.sign(hz) * 0.18;
+  }
+
+  // ---- Dorsal spine spikes ----
+  for (let i = 0; i < 5; i++) {
+    const sx = 2.15 - i * 1.0;
+    const spike = add(new THREE.ConeGeometry(0.36, 1.15 + (i === 0 || i === 2 ? 0.35 : 0), 6), i % 2 === 0 ? hotMat : plateMat, sx, 5.42 - Math.abs(sx) * 0.12, 0);
+    spike.rotation.z = 0.42;
+  }
+
+  // ---- Head: horned skull, heavy jaw, glowing maw, tusks, white-hot eyes ----
+  const headGroup = new THREE.Group();
+  headGroup.position.set(3.15, 3.72, 0);
+  rig.add(headGroup);
+  add(new THREE.SphereGeometry(1.22, 14, 12), carapaceMat, 0.5, 0.18, 0).scale.set(1.2, 0.98, 1.06);
+  const brow = add(new THREE.SphereGeometry(0.85, 12, 8), plateMat, 0.72, 0.72, 0);
+  brow.scale.set(1.35, 0.55, 1.25);
+  const snout = add(new THREE.SphereGeometry(0.94, 12, 10), plateMat, 1.42, -0.28, 0);
+  snout.scale.set(1.28, 0.76, 0.94);
+  const jaw = add(new THREE.SphereGeometry(0.78, 12, 8), carapaceMat, 1.46, -0.86, 0);
+  jaw.scale.set(1.24, 0.5, 0.9);
+  // glowing maw: deep hot core with an ember heart
+  const maw = add(new THREE.SphereGeometry(0.56, 12, 10), hotMat, 1.86, -0.62, 0);
+  maw.scale.set(0.7, 0.86, 0.9);
+  add(new THREE.SphereGeometry(0.3, 10, 8), emberMat, 1.98, -0.62, 0).scale.set(0.7, 0.8, 0.86);
+  // curved tusks sweeping forward and up
+  for (const side of [-1, 1] as const) {
+    const tusk = add(new THREE.ConeGeometry(0.28, 2.0, 7), tuskMat, 2.12, -0.64, side * 0.62);
+    tusk.rotation.z = -1.15;
+    tusk.rotation.x = side * 0.3;
+    const tuskTip = add(new THREE.ConeGeometry(0.12, 0.6, 6), hotMat, 2.82, 0.02, side * 0.74);
+    tuskTip.rotation.z = -1.0;
+    tuskTip.rotation.x = side * 0.3;
+  }
+  // crown horns on the skull (two rows, swept back)
+  for (let i = 0; i < 3; i++) {
+    for (const side of [-1, 1] as const) {
+      makeHorn(0.42 - i * 0.46, 1.1 + i * 0.16, side * (0.48 + i * 0.14), 2.7 - i * 0.32, 0.38 - i * 0.04, 0.62 + i * 0.08, i === 0 ? hotMat : plateMat);
+    }
+  }
+  // white-hot eyes: two large mains, two smaller above, plus brow spikes
+  for (const side of [-1, 1] as const) {
+    add(new THREE.SphereGeometry(0.27, 10, 8), eyeMat, 1.48, 0.4, side * 0.62);
+    add(new THREE.SphereGeometry(0.18, 8, 8), eyeMat, 0.96, 0.78, side * 0.92);
+    const browSpike = add(new THREE.ConeGeometry(0.16, 0.86, 6), hotMat, 1.08, 0.9, side * 0.5);
+    browSpike.rotation.z = -0.5;
+  }
+
+  // ---- Chest vents: glowing slits either side of the sternum ----
+  for (const side of [-1, 1] as const) {
+    for (let i = 0; i < 3; i++) {
+      const vent = add(new THREE.BoxGeometry(0.16, 0.72 - i * 0.1, 0.22), hotMat, 2.62 - i * 0.28, 2.55 + i * 0.42, side * (0.86 - i * 0.12));
+      vent.rotation.x = side * 0.24;
+      vent.rotation.z = 0.28;
+    }
+  }
+
+  // ---- The three tongues hanging under the maw (ember / brood / wind) ----
+  const tongues: THREE.Group[] = [];
+  const tongueMats = [emberMat, broodMat, windMat];
+  for (let i = 0; i < 3; i++) {
+    const tongue = new THREE.Group();
+    tongue.position.set(2.95, 2.3, (i - 1) * 0.62);
+    tongue.rotation.z = -1.15;
+    rig.add(tongue);
+    const strand = add(new THREE.ConeGeometry(0.14, 1.9, 6), tongueMats[i], 0, -0.95, 0, tongue);
+    strand.rotation.z = 0.06 * (i - 1);
+    const bulb = add(new THREE.SphereGeometry(0.18, 8, 8), tongueMats[i], 0.02, -1.9, 0, tongue);
+    bulb.scale.set(1, 1.25, 1);
+    tongues.push(tongue);
+  }
+
+  return {
+    root,
+    body,
+    animate: (time, gaitPhase, aiState, hitFlash, burnTimer, acidTimer = 0) => {
+      const moving = aiState === 'approach' || aiState === 'lunge';
+      const walkAmp = moving ? 1 : 0.32;
+      const bob = Math.abs(Math.sin(gaitPhase)) * (moving ? 0.2 : 0.08);
+      const lift = aiState === 'windup' ? 0.34 : aiState === 'charge' ? -0.16 : aiState === 'ko' ? -0.5 : 0;
+      body.position.y = bob + lift;
+      const lean =
+        aiState === 'windup'
+          ? 0.25
+          : aiState === 'barrage'
+            ? 0.1
+            : aiState === 'charge'
+              ? -0.14
+              : aiState === 'lunge'
+                ? -0.26
+                : aiState === 'recover'
+                  ? -0.08
+                  : aiState === 'ko'
+                    ? -0.42
+                    : 0;
+      body.rotation.z = lean + Math.sin(time * 1.1) * 0.014;
+      body.rotation.x = Math.sin(time * 0.85) * 0.022;
+
+      for (const leg of legs) {
+        const phase = gaitPhase + (leg.order < 2 ? 0 : Math.PI) + (leg.side > 0 ? 0.5 : 0);
+        leg.group.rotation.z = Math.sin(phase) * 0.24 * walkAmp;
+      }
+      for (const arm of arms) {
+        let pitch = Math.sin(time * 1.15 + (arm.side > 0 ? 1.7 : 0)) * 0.08;
+        let spread = arm.side * 0.06;
+        if (aiState === 'windup') {
+          pitch = -0.72;
+          spread = arm.side * 0.38;
+        } else if (aiState === 'barrage') {
+          pitch = -0.34;
+          spread = arm.side * 0.58;
+        } else if (aiState === 'charge') {
+          pitch = 0.34;
+          spread = arm.side * 0.42;
+        } else if (aiState === 'lunge') {
+          pitch = 0.64;
+          spread = arm.side * 0.25;
+        } else if (aiState === 'recover') {
+          pitch = 0.2;
+          spread = arm.side * 0.14;
+        } else if (aiState === 'ko') {
+          pitch = 0.5;
+          spread = arm.side * 0.2;
+        }
+        arm.group.rotation.z = pitch;
+        arm.group.rotation.x = spread;
+      }
+      headGroup.rotation.z =
+        aiState === 'charge' ? -0.2 : aiState === 'lunge' ? -0.1 : aiState === 'windup' ? 0.2 : aiState === 'ko' ? -0.3 : Math.sin(time * 1.4) * 0.045;
+      headGroup.rotation.y = aiState === 'recover' ? Math.sin(time * 3) * 0.1 : Math.sin(time * 0.8) * 0.035;
+
+      for (let i = 0; i < tongues.length; i++) {
+        tongues[i].rotation.x = Math.sin(time * 2.1 + i * 2.1) * 0.22;
+        tongues[i].rotation.z = -1.15 + Math.sin(time * 1.7 + i * 1.3) * 0.12;
+      }
+
+      hotMat.emissiveIntensity = 0.85 + Math.sin(time * 3.2) * 0.2 + (aiState === 'windup' || aiState === 'charge' ? 0.35 : 0);
+      emberMat.emissiveIntensity = 0.85 + Math.sin(time * 4 + 0.5) * 0.2;
+      broodMat.emissiveIntensity = 0.85 + Math.sin(time * 4 + 2.5) * 0.2;
+      windMat.emissiveIntensity = 0.85 + Math.sin(time * 4 + 4.5) * 0.2;
+      eyeMat.emissiveIntensity = 1.4 + Math.sin(time * 5.5) * 0.25;
+
+      if (hitFlash > 0) {
+        carapaceMat.emissive.set('#ffffff');
+        carapaceMat.emissiveIntensity = 0.6;
+        plateMat.emissive.set('#ffffff');
+        plateMat.emissiveIntensity = 0.5;
+      } else if (acidTimer > 0) {
+        carapaceMat.emissive.set('#84cc16');
+        carapaceMat.emissiveIntensity = 0.55 + Math.sin(time * 16) * 0.2;
+        plateMat.emissive.set('#84cc16');
+        plateMat.emissiveIntensity = 0.48;
+      } else if (burnTimer > 0) {
+        carapaceMat.emissive.set('#f97316');
+        carapaceMat.emissiveIntensity = 0.55;
+        plateMat.emissive.set('#f97316');
+        plateMat.emissiveIntensity = 0.48;
+      } else {
+        carapaceMat.emissive.set('#000000');
+        carapaceMat.emissiveIntensity = 0;
+        plateMat.emissive.set('#000000');
+        plateMat.emissiveIntensity = 0;
       }
     },
     dispose: () => disposeObject3D(root),

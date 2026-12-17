@@ -68,7 +68,8 @@ export type EnemyKind =
   | 'sky_skimmer'
   | 'crag_raptor'
   | 'dodo'
-  | 'researcher';
+  | 'researcher'
+  | 'ultra';
 
 export interface CaveEntrance {
   id: number;
@@ -401,6 +402,8 @@ export interface Projectile {
   maxLife: number;
   kind: 'spore' | 'thorn' | 'dart' | 'net' | 'mortar' | 'hatchling_acid' | 'player_acid';
   fromEnemy: boolean;
+  /** Who to blame when this projectile hits the player (e.g. "Gigantic Ultra"). */
+  sourceName?: string;
   layer?: WorldLayer;
   altZ2D?: number;
 }
@@ -543,6 +546,8 @@ export interface HudSnapshot {
   hp: number;
   maxHp: number;
   ghostHp: number;
+  /** HP per second restored by out-of-combat regeneration right now (0 when not regenerating). */
+  regenPerSec: number;
   hunger: number;
   maxHunger: number;
   thermal: number;

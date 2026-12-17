@@ -28,12 +28,14 @@ The prologue is **playable**: seven illustrated cards sandwich a short lab escap
 |---|---|
 | **Playable prologue** | 7 illustrated cards (3 before / 4 after) around a top-down lab breakout: crack and shatter the tube in 5 hits, catch four named fleeing professors (Dr. Halden, Dr. Osei, Dr. Park, Dr. Lindqvist — each with a last line), escape into the trees. ~30–60 s, skippable. The professors **speak in real neural-TTS voices** — murmurs at their benches while the tube holds, a four-voice scream when it bursts, panicked shouts while fleeing and a loud scream when caught and a louder dying scream when eaten, all captioned and panned by where they stand. |
 | **Seven-stage lifecycle** | `egg → facehugger → cocoon → nymph → juvenile → matriarch → apex`. As a facehugger you latch onto a host's face; as a cocoon you gestate inside it and **choose a form**; later choices pick a lineage. Form choices are **2-2-3** — two facehugger builds, two cocoon builds, three lineage nymphs — and each lineage has its own apex form. |
+| **A matriarch who endures** | **Bigger health pools** by stage — egg 80, facehugger 100, cocoon 130, nymph 170, juvenile 210, matriarch/apex 240 base, before growth upgrades — plus **out-of-combat regeneration**: after 2.5 s without a hit, and while fed, you heal **2.5% max HP/s + 2 HP/s** (shown as **↻ +X/s** beside Vitality), and **food heals ×1.6**. Built so a careful run lasts longer. |
 | **Three lineages, 11 upgrades** | Thermal → **Pyre-Maw Ravager**, Mobility → **Stalker-Arachnid**, Brood → **Brood Matriarch**. Upgrades cost biomass, are gated by lineage affinity (10 / 24 / 40), and a run commits to **one lineage** — the other two apexes close. |
 | **Twelve trials** | Three chains — exploration, hunt, evolution — paying biomass, ending in **ascension** (victory); after winning you may keep playing. |
 | **Nine biomes, three layers** | Emerald Canopy, Sunlit Fernglade, Site-501 Ruins, Thermal Caldera, Frozen Glacier, High Canopy, Sky Ledges, Subterranean Cavern, Thermal Abyss — on the surface, in the cavern and across the sky decks. Sinkholes lead down; updrafts and wind spires lift you up. Weather follows the biome. |
 | **A living Site-501** | A fixed lab in the ruins (shattered containment tube, `SCP-50109802` specimen tank, pedestal, outbuildings, five readable terminals) and a perimeter post near the clearing (two more terminals). A **Revenant Dodo** potters around the perimeter post from the start; coming near the lab wakes three dodos and three surviving **Site Researchers** — harmless residents with their own bestiary cards, wander/panic/chatter/cower behaviour, and a last line when caught. The three survivors have **real voices that carry through the ruins**: calm researchers mutter lab lines in their own neural-TTS voices every few seconds — panned to their side of you and muffled with distance, captioned with 🗣️ where they stand; when spooked they yell spoken panic lines — and die with a loud scream when eaten. |
-| **12 bestiary creatures** | Ten hostile kinds plus the **Revenant Dodo** (*Project DODO's Only Success*) and the **Site Researcher** (*Surviving Lab Staff*) — each with lore, weakness, tactics and a drawn portrait; discovery and kill counts persist. |
+| **13 bestiary creatures** | Eleven hostile kinds — including the **Gigantic Ultra** — plus the **Revenant Dodo** (*Project DODO's Only Success*) and the **Site Researcher** (*Surviving Lab Staff*) — each with lore, weakness, tactics and a drawn portrait; discovery and kill counts persist. |
 | **The Prime** | The **Apex Dreadgorgon** — a colossal boss that spawns on a timer and fights with **three tongues**: an *ember* ground slam, a *brood* fan of violet bio-mortars and a telegraphed *wind* dash across the arena. Each has its own colour callout, ring and sound. |
+| **The Gigantic Ultra** | The Prime's elder: a horned, club-armed ultra titan roughly 2.5× her linear size, with **health equal to 3 × your maximum health** the moment she wakes — plus the three tongues grown enormous: a wider ember slam (112 + radius, 42 damage, 0.86 s windup), a fan of **twelve** 24-damage brood mortars and a faster, longer wind dash (720 speed, 0.44 s, 78% damage). She wakes **12 s after the Prime is slain**, or on a **late timer (~2 min 40 s)** once no boss is standing (the Prime's respawn waits until she has had her turn) and never respawns; her fall drops **two Apex Cores** and pays **+1500 score / +120 Biomass**. She has her own bestiary card and her own 3D rig. |
 | **Monstrous Wings** | A third forelimb type, selectable in the character editor: **Wing Glide** (hold Space while falling), **Wing Beat** (a fresh Space press in mid-air for height), and long **landing hands** that plant on the floor at rest and tuck back along the wing in flight. |
 | **The archive** | Seven lab logs read with **J** at terminals in the world, saved between runs, listed in an **Archive** screen (read entries + locked hints). The last one names the Apex Dreadgorgon as the Prime — your mother. |
 | **Procedural audio** | No audio files: biome- and weather-reactive wind, rain, insects, drips and growls; synthesised effects for claws, breath, acid, eggs, roars, wing beats — plus the residents' squawks, yelps, whimpers and the wind dash's charge and whoosh; and the professors' **neural-TTS voices**: 90 pre-rendered clips (breakout murmurs, screams, yells, capture cries and dying screams; lab mutterings, panic lines and death screams) played through the same pan/muffle/echo chain — with capture and eaten screams played hot and near-dry — plus a synth fallback if a clip is missing. |
@@ -47,6 +49,10 @@ The prologue is **playable**: seven illustrated cards sandwich a short lab escap
 | The Prime's wind tongue (telegraph) | Revenant Dodo card | Site Researcher card |
 |---|---|---|
 | ![Wind Tongue callout, lane ring and wind streaks](docs/images/wind-tongue.jpg) | ![Revenant Dodo bestiary card](docs/images/bestiary-dodo.jpg) | ![Site Researcher bestiary card](docs/images/bestiary-researcher.jpg) |
+
+| The Gigantic Ultra | Gigantic Ultra bestiary card |
+|---|---|
+| ![The horned Gigantic Ultra cresting the ridge, boss bar reading GIGANTIC ULTRA 720/720](docs/images/ultra.jpg) | ![Gigantic Ultra bestiary card — The Ultra — Colossal Apex](docs/images/bestiary-ultra.jpg) |
 
 ## Play it
 
@@ -62,7 +68,7 @@ Then open **http://localhost:3000**. On first visit the prologue offers itself; 
 | Script | What it does |
 |---|---|
 | `npm run dev` | Vite dev server on port 3000 (`--host=0.0.0.0`) |
-| `npm test` | Runs the eight `node:test` suites in `src/game/*.test.ts` (101 tests) |
+| `npm test` | Runs the eight `node:test` suites in `src/game/*.test.ts` (102 tests) |
 | `npm run typecheck` / `npm run lint` | `tsc --noEmit` |
 | `npm run build` | Production build into `dist/` |
 | `npm run preview` | Serves the production build |
@@ -109,6 +115,8 @@ Handy for jumping straight to a feature (combine with `&`):
 | `?wings=1` | Set the forelimb to Monstrous Wings |
 | `?site=1` / `?site=perimeter` | Teleport to Site-501 / the perimeter post |
 | `?boss=1` | Spawn the Apex Dreadgorgon immediately |
+| `?ultra=1` | Spawn the **Gigantic Ultra** immediately, straight ahead — with 3× your current maximum health |
+| `?hurt=1` | Drop the player to 45% health so you can watch the out-of-combat regeneration (↻ +X/s) kick in after 2.5 s |
 | `?trials=12` | Mark the first N trials complete — with `?autostart=1`, `12` shows the ascension screen |
 | `?affinity=40` | Grant lineage affinity (unlocks gated upgrades) |
 | `?biomass=200` | Grant biomass |
@@ -143,16 +151,16 @@ src/
     lifecycle.ts          7-stage ladder, forms, thresholds, latching/gestation/cocoon/egg rules
     evolution.ts          11 upgrades, costs, affinity gates, lineages, forelimb types, computed stats
     quests.ts             12 trials, rewards, ascension
-    rules.ts              shared tuning constants and maths (survival, combat, camera, wings, wind dash, biome names)
+    rules.ts              shared tuning constants and maths (survival, regen, food healing, combat, camera, wings, wind dash, Ultra, biome names)
     story.ts              prologue panels, 7 archive logs, epilogues
-    bestiary.ts           12 creature entries + discovery/kill tracking
+    bestiary.ts           13 creature entries + discovery/kill tracking
     worldGen.ts           biomes, chunks, props, Site-501 & perimeter landmarks, cave entrances, sky decks
     models3d.ts           every 3D model built from primitives at load time
     audio.ts              procedural WebAudio: ambience + every sound effect + voice-clip playback
     voiceLines.ts         typed cast + line helpers for the professors' voice clips
     voice-lines.json      the professors' lines, voices and captions (edit here)
     renderer.ts           minimap
-    *.test.ts             8 node:test suites (101 tests)
+    *.test.ts             8 node:test suites (102 tests)
   components/…            see above
 scripts/generate-voices.py  rebuilds public/voices/*.mp3 from voice-lines.json (edge-tts)
 public/voices/            90 pre-rendered neural-TTS professor clips (~1.2 MB)
@@ -170,10 +178,10 @@ floorplan/                generated architecture map (by the floorplan skill; no
 
 ## Status & known limitations
 
-- **Verified** (17 Dec 2026): typecheck clean, **101/101 tests pass**, production build OK; the playable prologue, archive screens and Site-501 residents were smoke-tested in headless Chrome with no runtime errors. The professor voices were verified through their captions in headless runs (breakout murmurs and shatter screams; lab mutterings at Site-501) with a clean console, and the neural-TTS clips themselves were verified too: the breakout fetched and decoded all 33 professor clips and played real clips through murmurs, the four shatter screams, fleeing yells, a capture scream and a dying scream (not the fallback), Site-501 fetched 57 researcher clips and played a lab line, and in-page decode checks confirmed the scream clips decode cleanly (e.g. halden_eaten 1.87 s, die_1_0 2.33 s).
+- **Verified** (17 Dec 2026): typecheck clean, **102/102 tests pass**, production build OK; the playable prologue, archive screens and Site-501 residents were smoke-tested in headless Chrome with no runtime errors. The professor voices were verified through their captions in headless runs (breakout murmurs and shatter screams; lab mutterings at Site-501) with a clean console, and the neural-TTS clips themselves were verified too: the breakout fetched and decoded all 33 professor clips and played real clips through murmurs, the four shatter screams, fleeing yells, a capture scream and a dying scream (not the fallback), Site-501 fetched 57 researcher clips and played a lab line, and in-page decode checks confirmed the scream clips decode cleanly (e.g. halden_eaten 1.87 s, die_1_0 2.33 s). The Gigantic Ultra and the vitality pass were verified in headless Chrome too: `?ultra=1` put **GIGANTIC ULTRA 720/720** in the boss bar (exactly 3× the matriarch's 240 max HP), her bestiary card appeared in the list ("Gigantic Ultra — The Ultra — Colossal Apex", 2 / 13 Fauna Catalogued), her wind dash landed for 33 damage, and after `?hurt=1` the **↻ +8.0/s** chip appeared and HP climbed 108 → 152; console clean.
 - All models, textures and sound effects are procedural and generated at load time — no sprites, models, textures, music or SFX files ship with the game. The exception is the professors' voices: 90 neural-TTS mp3 clips (~1.2 MB) in `public/voices/`, rendered from `src/game/voice-lines.json` by `scripts/generate-voices.py`. The UI loads three fonts from Google Fonts.
 - **Keyboard + mouse only** — there are no touch controls; the playable breakout is keyboard-only and letterboxes on portrait phones.
-- Balance is tuned by numbers and smoke tests, not by long hand-playtests; the Prime's wind dash in particular was retuned for readability (0.62 s gather, ~248-unit reach, 65% slam damage, 1.35 s miss recovery) and may want another pass by feel.
+- Balance is tuned by numbers and smoke tests, not by long hand-playtests; the Prime's wind dash in particular was retuned for readability (0.62 s gather, ~248-unit reach, 65% slam damage, 1.35 s miss recovery) and may want another pass by feel. The new vitality numbers (hpBase, regeneration, food ×1.6) and the Gigantic Ultra's 3× health and enlarged attacks are first-pass tuning set from the numbers and HUD readings in headless runs, not long playtests — adjust `ULTRA_*` / `HEALTH_REGEN_*` / `FOOD_HEAL_MULT` in `rules.ts` or `hpBase` in `lifecycle.ts` if the balance feels off.
 - Tests cover the pure systems (`rules`, `evolution`, `lifecycle`, `worldGen`, `quests`, `bestiary`, `story`, ambient audio mix). There is no browser e2e suite in the repo — UI flows are checked by hand or with ad-hoc headless renders.
 - Floorplan map data and the `docs/` preview captures are development artefacts; `docs/` text is mirrored in this repo, the large PNG captures are not.
 

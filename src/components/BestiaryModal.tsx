@@ -225,6 +225,39 @@ const FaunaPortrait: React.FC<{ kind: EnemyKind; discovered: boolean }> = ({
         </g>
       )}
 
+      {kind === 'ultra' && (
+        <g transform="translate(60, 60)">
+          {/* crown of horns */}
+          <path
+            d="M-46 -8 L-30 -20 L-36 -44 L-14 -28 L-4 -50 L8 -28 L28 -46 L26 -20 L46 -8 L30 2 L44 12 L26 22 L34 46 L10 28 L0 50 L-10 28 L-34 46 L-26 22 L-44 12 L-30 2 Z"
+            fill={discovered ? '#2a0b12' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.8"
+          />
+          {/* inner carapace */}
+          <path
+            d="M-30 -4 L-14 -22 L10 -24 L28 -8 L32 8 L14 22 L-10 24 L-28 10 Z"
+            fill={discovered ? '#4c0519' : silhouetteFill}
+            stroke={outline}
+            strokeWidth="2.4"
+          />
+          {discovered && (
+            <>
+              {/* hot vent cracks + magenta maw */}
+              <path d="M-24 -2 L-12 -6 L-16 2 L-4 0" fill="none" stroke="#f43f5e" strokeWidth="2" strokeLinecap="round" />
+              <path d="M4 12 L14 8 L10 16 L22 14" fill="none" stroke="#fb7185" strokeWidth="1.8" strokeLinecap="round" />
+              <ellipse cx="12" cy="0" rx="7" ry="9" fill="#e11d48" stroke="#fda4af" strokeWidth="1.4" />
+              <ellipse cx="13" cy="0" rx="2.6" ry="4.2" fill="#fde68a" />
+              {/* pale white-hot eyes */}
+              <circle cx="24" cy="-9" r="3.1" fill="#f8fafc" />
+              <circle cx="24" cy="9" r="3.1" fill="#f8fafc" />
+              <circle cx="25.2" cy="-9" r="1.2" fill="#f43f5e" />
+              <circle cx="25.2" cy="9" r="1.2" fill="#f43f5e" />
+            </>
+          )}
+        </g>
+      )}
+
       {kind === 'cave_stalker' && (
         <g transform="translate(60, 60) rotate(-14)">
           <path

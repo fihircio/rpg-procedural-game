@@ -49,6 +49,16 @@ import {
   LAB_VOICE_FADE_RANGE,
   computeVoicePan,
   computeVoiceDistance,
+  FOOD_HEAL_MULT,
+  HEALTH_REGEN_DELAY_SECONDS,
+  HEALTH_REGEN_FLAT_PER_SECOND,
+  HEALTH_REGEN_MIN_HUNGER,
+  HEALTH_REGEN_PCT_PER_SECOND,
+  ULTRA_HEALTH_MULT,
+  ULTRA_SPAWN_AFTER_PRIME_SECONDS,
+  ULTRA_SPAWN_LATE_SECONDS,
+  ULTRA_SPAWN_RING,
+  stepOutOfCombatRegen,
 } from './rules';
 import { WorldProp } from './types';
 
@@ -439,4 +449,34 @@ test('lab voices are panned to the speaker side and fade with distance', () => {
   assert.equal(computeVoiceDistance(9999), 1);
   assert.ok(computeVoiceDistance(250) > 0 && computeVoiceDistance(250) < 1);
   assert.ok(computeVoiceDistance(200) < computeVoiceDistance(400), 'farther is more muffled');
+});
+
+test('vitality: out-of-combat regeneration, richer food and the Ultra', () => {
+  // Bigger pools by design: food heals more, and regen only starts after a quiet spell.
+  assert.ok(FOOD_HEAL_MULT > 1, 'food heals more than before');
+  assert.ok(HEALTH_REGEN_DELAY_SECONDS > 0 && HEALTH_REGEN_PCT_PER_SECOND > 0 && HEALTH_REGEN_FLAT_PER_SECOND > 0);
+  const fresh = stepOutOfCombatRegen({ hp: 100, maxHp: 300, hunger: 60, sinceHurt: 0, dt: 0.1 });
+  assert.equal(fresh.hp, 100, 'no regen while the hit is still fresh');
+  assert.equal(fresh.regenerating, false);
+  assert.equal(fresh.ratePerSec, 0);
+  const justBefore = stepOutOfCombatRegen({ hp: 100, maxHp: 300, hunger: 60, sinceHurt: HEALTH_REGEN_DELAY_SECONDS - 0.01, dt: 0.1 });
+  assert.equal(justBefore.hp, 100, 'still no regen just before the delay');
+  const healing = stepOutOfCombatRegen({ hp: 100, maxHp: 300, hunger: 60, sinceHurt: HEALTH_REGEN_DELAY_SECONDS, dt: 1 });
+  const expectedRate = 300 * HEALTH_REGEN_PCT_PER_SECOND + HEALTH_REGEN_FLAT_PER_SECOND;
+  assert.equal(healing.regenerating, true);
+  assert.ok(Math.abs(healing.ratePerSec - expectedRate) < 1e-9);
+  assert.ok(Math.abs(healing.hp - (100 + expectedRate)) < 1e-9, 'heals the expected rate once the delay is over');
+  const starved = stepOutOfCombatRegen({ hp: 100, maxHp: 300, hunger: HEALTH_REGEN_MIN_HUNGER - 1, sinceHurt: 99, dt: 1 });
+  assert.equal(starved.hp, 100, 'no regen while starving');
+  assert.equal(starved.regenerating, false);
+  const capped = stepOutOfCombatRegen({ hp: 299, maxHp: 300, hunger: 80, sinceHurt: 99, dt: 10 });
+  assert.equal(capped.hp, 300, 'never overheals');
+  const full = stepOutOfCombatRegen({ hp: 300, maxHp: 300, hunger: 80, sinceHurt: 99, dt: 1 });
+  assert.equal(full.regenerating, false);
+
+  // The Gigantic Ultra wakes with exactly three times our max health.
+  assert.equal(ULTRA_HEALTH_MULT, 3);
+  assert.ok(ULTRA_SPAWN_RING > 300 && ULTRA_SPAWN_RING < 800, 'the Ultra appears at a boss-sized ring');
+  assert.ok(ULTRA_SPAWN_LATE_SECONDS > 85, 'it is a late threat (after the Prime first spawns)');
+  assert.ok(ULTRA_SPAWN_AFTER_PRIME_SECONDS >= 5 && ULTRA_SPAWN_AFTER_PRIME_SECONDS <= 30, 'a short pause after the Prime falls');
 });

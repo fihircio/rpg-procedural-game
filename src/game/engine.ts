@@ -200,6 +200,12 @@ import {
   LAB_VOICE_RADIUS,
   computeVoiceDistance,
   computeVoicePan,
+  FOOD_HEAL_MULT,
+  stepOutOfCombatRegen,
+  ULTRA_HEALTH_MULT,
+  ULTRA_SPAWN_AFTER_PRIME_SECONDS,
+  ULTRA_SPAWN_LATE_SECONDS,
+  ULTRA_SPAWN_RING,
 } from './rules';
 import {
   AcidCrater,
@@ -429,6 +435,10 @@ export class GameEngine {
   private kills = 0;
   private hatchlingsHatched = 0;
   private lastDamageSource = 'Jungle Predators';
+  /** Game time of the last hit taken; drives out-of-combat regeneration. */
+  private lastHurtAt = -999;
+  private regenerating = false;
+  private regenPerSec = 0;
 
   private hitstopTimer = 0;
   private trauma = 0;
@@ -441,6 +451,9 @@ export class GameEngine {
   private alertLevel = 0;
   private hunterSquadCooldown = 18;
   private bossSpawnTimer = 85;
+  /** The Gigantic Ultra wakes at most once per run. */
+  private ultraSpawned = false;
+  private primeKilledAt: number | null = null;
   private acidHealTick = 0;
   private ventHealTick = 0;
   private recentEggLayTimer = 0;
@@ -1053,6 +1066,32 @@ export class GameEngine {
     );
   }
 
+  /** Test hook (URL parameter): spawn the Gigantic Ultra straight away. */
+  public debugSpawnUltra(): void {
+    this.ultraSpawned = true;
+    this.spawnEnemyAtRing(420, 'ultra');
+    // Put her straight ahead of the matriarch (so the debug spawn is also a good look at her).
+    const u = this.enemies.find((e) => e.kind === 'ultra');
+    if (u) {
+      u.x = this.player.x + Math.cos(this.player.angle) * 320;
+      u.y = this.player.y + Math.sin(this.player.angle) * 320;
+      u.homeX = u.x;
+      u.homeY = u.y;
+    }
+    this.audio.playBossAlert();
+    this.spawnFloatingText(this.player.x, this.player.y, 'GIGANTIC ULTRA APPROACHING!', '#f43f5e', 1.45, '💀', 'alert');
+  }
+
+  /** Test hook (URL parameter): hurt the player to a fraction of her health, to watch her regenerate. */
+  public debugHurtPlayer(fraction = 0.45): void {
+    const p = this.player;
+    if (this.lifeStage === 'egg') return;
+    p.hp = Math.max(1, Math.round(p.maxHp * fraction));
+    p.ghostHp = Math.max(p.ghostHp, p.hp);
+    this.lastHurtAt = this.elapsedSec;
+    this.emitHud();
+  }
+
   /** Test hook (URL parameter): put the player at Site-501 or the perimeter post. */
   public debugTeleportToSite(which: 'site' | 'perimeter'): void {
     const loc = which === 'site' ? getSiteLocation(this.seed) : getPerimeterLocation(this.seed);
@@ -1530,7 +1569,8 @@ export class GameEngine {
       kind === 'hunter' ||
       kind === 'crystal_beetle' ||
       kind === 'crag_raptor' ||
-      kind === 'boss'
+      kind === 'boss' ||
+      kind === 'ultra'
     );
   }
 
@@ -2408,6 +2448,11 @@ export class GameEngine {
     this.alertLevel = 0;
     this.hunterSquadCooldown = 18;
     this.bossSpawnTimer = 85;
+    this.ultraSpawned = false;
+    this.primeKilledAt = null;
+    this.lastHurtAt = -999;
+    this.regenerating = false;
+    this.regenPerSec = 0;
     this.slashAnimTimer = 0;
     this.recentEggLayTimer = 0;
     this.sacBirthFlashTimer = 0;
@@ -4095,6 +4140,22 @@ export class GameEngine {
       this.lastDamageSource = 'Starvation';
     }
 
+    // Out-of-combat regeneration: after a few seconds without a hit (and while fed),
+    // the matriarch knits back together at a share of her health plus a flat rate.
+    const regen = stepOutOfCombatRegen({
+      hp: p.hp,
+      maxHp: p.maxHp,
+      hunger: p.hunger,
+      sinceHurt: this.elapsedSec - this.lastHurtAt,
+      dt,
+    });
+    if (regen.hp !== p.hp) {
+      p.hp = regen.hp;
+      if (p.ghostHp < p.hp) p.ghostHp = p.hp;
+    }
+    this.regenerating = regen.regenerating;
+    this.regenPerSec = regen.ratePerSec;
+
     // B = Toggle Nest Scouting Ring / Confirm Placement
     if (this.justPressed.has('KeyB')) {
       if (this.nestBuildMode) {
@@ -5594,20 +5655,25 @@ export class GameEngine {
     if (en.hp <= 0) {
       en.aiState = 'ko';
       en.hasToken = false;
-      en.koDuration = en.kind === 'boss' ? 0.75 : 0.36;
+      en.koDuration = en.kind === 'ultra' ? 1.0 : en.kind === 'boss' ? 0.75 : 0.36;
       en.koTimer = en.koDuration;
       this.kills += 1;
       this.advanceQuest('kills', 1);
       if (this.isEliteKind(en.kind)) this.advanceQuest('eliteKills', 1);
-      if (en.kind === 'boss') this.advanceQuest('bossKills', 1);
+      if (en.kind === 'boss') {
+        this.advanceQuest('bossKills', 1);
+        this.primeKilledAt = this.elapsedSec;
+      }
       this.alertLevel = clamp(this.alertLevel + (en.kind === 'hunter' ? 14 : 6), 0, 100);
       this.bestiary = recordFaunaKill(this.bestiary, en.kind, this.elapsedSec);
       this.saveBestiary(this.bestiary);
       this.callbacks.onBestiaryChange?.(this.bestiary);
       const pts =
-        en.kind === 'boss'
-          ? 400
-          : en.kind === 'hunter'
+        en.kind === 'ultra'
+          ? 1500
+          : en.kind === 'boss'
+            ? 400
+            : en.kind === 'hunter'
             ? 140
             : en.kind === 'brute'
               ? 120
@@ -5627,9 +5693,11 @@ export class GameEngine {
                             ? 60
                             : 50;
       const killBio =
-        en.kind === 'boss'
-          ? 35
-          : en.kind === 'hunter' || en.kind === 'crystal_beetle'
+        en.kind === 'ultra'
+          ? 120
+          : en.kind === 'boss'
+            ? 35
+            : en.kind === 'hunter' || en.kind === 'crystal_beetle'
             ? 14
             : en.kind === 'crag_raptor'
               ? 12
@@ -5683,6 +5751,11 @@ export class GameEngine {
           undefined,
           en.radius * 3.4
         );
+      } else if (en.kind === 'ultra') {
+        // The Ultra's fall: a quake, a banner and the run's biggest bounty.
+        this.trauma = Math.min(1, this.trauma + 0.7);
+        this.audio.playPounceLand();
+        this.spawnFloatingText(en.x, en.y, 'ULTRA SLAIN', '#f43f5e', 1.55, '💀', 'alert');
       }
 
       const enLayer = en.layer ?? 'surface';
@@ -5693,7 +5766,7 @@ export class GameEngine {
           ? this.cavernChunks.get(`${pcx},${pcy}`) || this.activeCavernChunks[0]
           : this.chunks.get(`${pcx},${pcy}`) || this.activeChunks[0]);
       if (ch) {
-        if (en.kind === 'boss') {
+        if (en.kind === 'boss' || en.kind === 'ultra') {
           ch.pickups.push({
             id: this.nextEntityId++,
             kind: 'apex_core',
@@ -5709,6 +5782,23 @@ export class GameEngine {
             layer: enLayer,
             altZ2D: en.altZ2D,
           });
+          if (en.kind === 'ultra') {
+            ch.pickups.push({
+              id: this.nextEntityId++,
+              kind: 'apex_core',
+              x: en.x + 46,
+              y: en.y + 24,
+              radius: 17,
+              hungerRestore: 45,
+              hpRestore: 35,
+              scoreValue: 150,
+              biomassValue: 75,
+              bobPhase: 1.7,
+              ttl: 60,
+              layer: enLayer,
+              altZ2D: en.altZ2D,
+            });
+          }
         } else if (en.kind === 'crystal_beetle') {
           ch.pickups.push({
             id: this.nextEntityId++,
@@ -5975,13 +6065,13 @@ export class GameEngine {
   }
 
   /** Wind streaks that mark the lane and reach of the Prime's telegraphed wind dash. */
-  private emitWindDashTelegraph(en: Enemy, tx: number, ty: number): void {
+  private emitWindDashTelegraph(en: Enemy, tx: number, ty: number, reachLimit?: number): void {
     const dx = tx - en.x;
     const dy = ty - en.y;
     const rawDist = Math.hypot(dx, dy) || 1;
     const ux = dx / rawDist;
     const uy = dy / rawDist;
-    const reach = Math.max(60, Math.min(rawDist, WIND_DASH_SPEED * WIND_DASH_LUNGE_SECONDS));
+    const reach = Math.max(60, Math.min(rawDist, reachLimit ?? WIND_DASH_SPEED * WIND_DASH_LUNGE_SECONDS));
     for (let i = 0; i < 14; i++) {
       const f = (i + 0.5) / 14;
       this.spawnParticle({
@@ -6032,6 +6122,7 @@ export class GameEngine {
     // A clasper clinging to cover is hunkered down behind it.
     if (this.latchTarget?.kind === 'prop' && this.formPassiveFlag('stealthCling')) amount *= 0.5;
     p.hp = clamp(p.hp - amount, 0, p.maxHp);
+    this.lastHurtAt = this.elapsedSec;
     p.invulnTimer = 0.45;
     p.hitFlash = 0.12;
     p.vx += Math.cos(knockAngle) * knockForce;
@@ -6088,7 +6179,7 @@ export class GameEngine {
       const distToPlayer = Math.hypot(p.x - en.x, p.y - en.y);
       // Site residents stay put for the whole run (so the living Site-501 survives a cave trip).
       const isSiteResident = en.kind === 'dodo' || en.kind === 'researcher';
-      if (en.kind !== 'boss' && !isSiteResident && distToPlayer > 1450) {
+      if (en.kind !== 'boss' && en.kind !== 'ultra' && !isSiteResident && distToPlayer > 1450) {
         this.enemies.splice(i, 1);
         continue;
       }
@@ -6547,44 +6638,68 @@ export class GameEngine {
           en.aiState = 'kite';
           en.stateTimer = 1.1;
         }
-      } else if (en.kind === 'boss') {
-        // The Prime has three tongues: an ember slam (close), a brood mortar fan (mid)
-        // and a wind dash (mid) — each with its own colour tell.
+      } else if (en.kind === 'boss' || en.kind === 'ultra') {
+        // The Prime — and her gigantic elder, the Ultra — have three tongues: an ember
+        // slam (close), a brood mortar fan (mid) and a wind dash (mid), each with its
+        // own colour tell. The Ultra's are bigger, longer and far more lethal.
+        const isUltra = en.kind === 'ultra';
+        const attackerName = isUltra ? 'Gigantic Ultra' : 'Apex Dreadgorgon';
+        const emberRange = isUltra ? 138 : WIND_DASH_MIN_RANGE;
+        const midMaxRange = isUltra ? 560 : WIND_DASH_MAX_RANGE;
+        const emberWindup = isUltra ? 0.86 : 0.72;
+        const emberRadius = isUltra ? 112 : 88;
+        const emberKnockback = isUltra ? 560 : 420;
+        const emberRecover = isUltra ? 1.05 : 1.2;
+        const broodWindup = isUltra ? 0.72 : 0.65;
+        const broodBolts = isUltra ? 12 : 8;
+        const broodDamage = isUltra ? 24 : 18;
+        const broodSpeed = isUltra ? 245 : 260;
+        const broodRadius = isUltra ? 11 : 9;
+        const broodLife = isUltra ? 1.9 : 1.7;
+        const broodRecover = isUltra ? 1.45 : 1.6;
+        const windWindup = isUltra ? 0.7 : WIND_DASH_WINDUP_SECONDS;
+        const windSpeed = isUltra ? 720 : WIND_DASH_SPEED;
+        const windLunge = isUltra ? 0.44 : WIND_DASH_LUNGE_SECONDS;
+        const windHitPadding = isUltra ? 20 : WIND_DASH_HIT_PADDING;
+        const windDamageMult = isUltra ? 0.78 : WIND_DASH_DAMAGE_MULT;
+        const windKnockback = isUltra ? 520 : WIND_DASH_KNOCKBACK;
+        const windRecoverMiss = isUltra ? 1.2 : WIND_DASH_RECOVER_SECONDS;
+        const windRecoverHit = isUltra ? 1.3 : WIND_DASH_RECOVER_HIT_SECONDS;
         if (en.aiState === 'approach') {
-          en.angle = lerpAngle(en.angle, angleToPlayer, Math.min(1, dt * 4));
+          en.angle = lerpAngle(en.angle, angleToPlayer, Math.min(1, dt * (isUltra ? 3 : 4)));
           en.vx = lerp(en.vx, Math.cos(angleToPlayer) * en.speed * speedMod, Math.min(1, dt * 4.5));
           en.vy = lerp(en.vy, Math.sin(angleToPlayer) * en.speed * speedMod, Math.min(1, dt * 4.5));
-          if (distToPlayer < WIND_DASH_MIN_RANGE && en.stateTimer <= 0) {
+          if (distToPlayer < emberRange && en.stateTimer <= 0) {
             // Ember tongue — ground slam under the player.
             en.aiState = 'windup';
-            en.stateTimer = 0.72;
+            en.stateTimer = emberWindup;
             en.telegraphX = p.x;
             en.telegraphY = p.y;
             this.audio.playTelegraph();
             this.spawnFloatingText(en.x, en.y, '🔥 EMBER TONGUE', '#fb923c', 1.15, undefined, undefined, en.radius * 2.6);
-            this.emitAcousticRipple(en.x, en.y, 190, 70, '#fb923c');
-          } else if (distToPlayer >= WIND_DASH_MIN_RANGE && distToPlayer < WIND_DASH_MAX_RANGE && en.stateTimer <= 0) {
+            this.emitAcousticRipple(en.x, en.y, isUltra ? 280 : 190, 70, '#fb923c');
+          } else if (distToPlayer >= emberRange && distToPlayer < midMaxRange && en.stateTimer <= 0) {
             this.bossAttackCycle += 1;
             if (this.bossAttackCycle % 2 === 0) {
               // Brood tongue — a fan of bio-mortar shells.
               en.aiState = 'barrage';
-              en.stateTimer = 0.65;
+              en.stateTimer = broodWindup;
               en.telegraphX = en.x;
               en.telegraphY = en.y;
               this.audio.playTelegraph();
               this.spawnFloatingText(en.x, en.y, '🌀 BROOD TONGUE', '#a78bfa', 1.15, undefined, undefined, en.radius * 2.6);
-              this.emitAcousticRipple(en.x, en.y, 170, 64, '#a78bfa');
+              this.emitAcousticRipple(en.x, en.y, isUltra ? 250 : 170, 64, '#a78bfa');
             } else {
               // Wind tongue — a telegraphed dash across the ground.
               en.aiState = 'charge';
-              en.stateTimer = WIND_DASH_WINDUP_SECONDS;
+              en.stateTimer = windWindup;
               en.telegraphX = p.x;
               en.telegraphY = p.y;
               this.audio.playTelegraph();
               this.audio.playWindCharge();
-              this.emitWindDashTelegraph(en, p.x, p.y);
+              this.emitWindDashTelegraph(en, p.x, p.y, isUltra ? windSpeed * windLunge : undefined);
               this.spawnFloatingText(en.x, en.y, '🌪 WIND TONGUE', '#67e8f9', 1.15, undefined, undefined, en.radius * 2.6);
-              this.emitAcousticRipple(en.x, en.y, 170, 64, '#67e8f9');
+              this.emitAcousticRipple(en.x, en.y, isUltra ? 250 : 170, 64, '#67e8f9');
             }
           }
         } else if (en.aiState === 'windup') {
@@ -6592,11 +6707,11 @@ export class GameEngine {
           en.vy *= 0.8;
           if (en.stateTimer <= 0) {
             en.aiState = 'recover';
-            en.stateTimer = 1.2;
-            this.trauma = Math.min(1, this.trauma + 0.45);
-            this.emitAcousticRipple(en.telegraphX, en.telegraphY, 420, 92, '#f97316');
-            if (Math.hypot(p.x - en.telegraphX, p.y - en.telegraphY) <= 88 + p.radius) {
-              this.damagePlayer(en.damage, 'Apex Dreadgorgon', angleToPlayer, 420, en);
+            en.stateTimer = emberRecover;
+            this.trauma = Math.min(1, this.trauma + (isUltra ? 0.62 : 0.45));
+            this.emitAcousticRipple(en.telegraphX, en.telegraphY, isUltra ? 520 : 420, 92, '#f97316');
+            if (Math.hypot(p.x - en.telegraphX, p.y - en.telegraphY) <= emberRadius + p.radius) {
+              this.damagePlayer(en.damage, attackerName, angleToPlayer, emberKnockback, en);
             }
           }
         } else if (en.aiState === 'barrage') {
@@ -6604,22 +6719,23 @@ export class GameEngine {
           en.vy *= 0.8;
           if (en.stateTimer <= 0) {
             en.aiState = 'recover';
-            en.stateTimer = 1.6;
-            this.emitAcousticRipple(en.x, en.y, 400, 90, '#a78bfa');
-            for (let m = 0; m < 8; m++) {
-              const a = (m / 8) * Math.PI * 2 + angleToPlayer;
+            en.stateTimer = broodRecover;
+            this.emitAcousticRipple(en.x, en.y, isUltra ? 480 : 400, 90, '#a78bfa');
+            for (let m = 0; m < broodBolts; m++) {
+              const a = (m / broodBolts) * Math.PI * 2 + angleToPlayer;
               this.projectiles.push({
                 id: this.nextEntityId++,
                 x: en.x + Math.cos(a) * 28,
                 y: en.y + Math.sin(a) * 28,
-                vx: Math.cos(a) * 260,
-                vy: Math.sin(a) * 260,
-                radius: 9,
-                damage: 18,
-                life: 1.7,
-                maxLife: 1.7,
+                vx: Math.cos(a) * broodSpeed,
+                vy: Math.sin(a) * broodSpeed,
+                radius: broodRadius,
+                damage: broodDamage,
+                life: broodLife,
+                maxLife: broodLife,
                 kind: 'mortar',
                 fromEnemy: true,
+                sourceName: attackerName,
               });
             }
           }
@@ -6631,21 +6747,23 @@ export class GameEngine {
             const dashA = Math.atan2(en.telegraphY - en.y, en.telegraphX - en.x);
             en.angle = dashA;
             en.aiState = 'lunge';
-            en.stateTimer = WIND_DASH_LUNGE_SECONDS;
-            en.vx = Math.cos(dashA) * WIND_DASH_SPEED;
-            en.vy = Math.sin(dashA) * WIND_DASH_SPEED;
+            en.stateTimer = windLunge;
+            en.vx = Math.cos(dashA) * windSpeed;
+            en.vy = Math.sin(dashA) * windSpeed;
             this.audio.playWindDash();
             en.telegraphX = en.x;
             en.telegraphY = en.y;
-            this.emitAcousticRipple(en.x, en.y, 240, 60, '#67e8f9');
+            this.emitAcousticRipple(en.x, en.y, isUltra ? 320 : 240, 60, '#67e8f9');
           }
         } else if (en.aiState === 'lunge') {
           // A streaming wind trail behind the dash.
           if (en.stateTimer > 0.05) {
-            for (let t = 0; t < 2; t++) {
+            const trailCount = isUltra ? 3 : 2;
+            const spread = isUltra ? 74 : 44;
+            for (let t = 0; t < trailCount; t++) {
               this.spawnParticle({
-                x: en.x + (Math.random() - 0.5) * 44,
-                y: en.y + (Math.random() - 0.5) * 44,
+                x: en.x + (Math.random() - 0.5) * spread,
+                y: en.y + (Math.random() - 0.5) * spread,
                 z: 8 + Math.random() * 30,
                 vx: -en.vx * 0.14 + (Math.random() - 0.5) * 30,
                 vy: -en.vy * 0.14 + (Math.random() - 0.5) * 30,
@@ -6661,22 +6779,22 @@ export class GameEngine {
           }
           if (en.stateTimer <= 0) {
             en.aiState = 'recover';
-            en.stateTimer = WIND_DASH_RECOVER_SECONDS;
+            en.stateTimer = windRecoverMiss;
             en.vx *= 0.3;
             en.vy *= 0.3;
-          } else if (distToPlayer <= p.radius + en.radius + WIND_DASH_HIT_PADDING) {
+          } else if (distToPlayer <= p.radius + en.radius + windHitPadding) {
             this.damagePlayer(
-              en.damage * WIND_DASH_DAMAGE_MULT,
-              'Apex Dreadgorgon',
+              en.damage * windDamageMult,
+              attackerName,
               Math.atan2(p.y - en.y, p.x - en.x),
-              WIND_DASH_KNOCKBACK,
+              windKnockback,
               en
             );
             en.aiState = 'recover';
-            en.stateTimer = WIND_DASH_RECOVER_HIT_SECONDS;
+            en.stateTimer = windRecoverHit;
             en.vx *= 0.2;
             en.vy *= 0.2;
-            this.emitAcousticRipple(p.x, p.y, 220, 70, '#67e8f9');
+            this.emitAcousticRipple(p.x, p.y, isUltra ? 300 : 220, 70, '#67e8f9');
           }
         } else if (en.stateTimer <= 0) {
           en.aiState = 'approach';
@@ -7032,7 +7150,7 @@ export class GameEngine {
       ) {
         const srcName =
           pr.kind === 'mortar'
-            ? 'Apex Dreadgorgon'
+            ? (pr.sourceName ?? 'Apex Dreadgorgon')
             : pr.kind === 'dart' || pr.kind === 'net'
               ? 'Expedition Tracker'
               : pr.kind === 'spore'
@@ -7167,7 +7285,7 @@ export class GameEngine {
             this.wood += woodGain;
             this.awardBiomass(bioGain);
             p.hunger = clamp(p.hunger + pk.hungerRestore, 0, p.maxHunger);
-            p.hp = clamp(p.hp + pk.hpRestore, 0, p.maxHp);
+            p.hp = clamp(p.hp + pk.hpRestore * FOOD_HEAL_MULT, 0, p.maxHp);
             this.score += pk.scoreValue;
             this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
             if (this.score > this.bestScore) {
@@ -7193,7 +7311,7 @@ export class GameEngine {
                           ? 6
                           : 4);
             p.hunger = clamp(p.hunger + pk.hungerRestore, 0, p.maxHunger);
-            p.hp = clamp(p.hp + pk.hpRestore, 0, p.maxHp);
+            p.hp = clamp(p.hp + pk.hpRestore * FOOD_HEAL_MULT, 0, p.maxHp);
             this.score += pk.scoreValue;
             this.awardBiomass(bioGain);
             this.callbacks.onEvolutionChange?.(this.evolution, this.biomass);
@@ -7237,11 +7355,29 @@ export class GameEngine {
       }
 
       const hasBoss = this.enemies.some((e) => e.kind === 'boss' && e.aiState !== 'ko');
-      if (this.bossSpawnTimer <= 0 && !hasBoss && !inNest && !sheltered && !highVantage && !playerInSky) {
+      const hasUltra = this.enemies.some((e) => e.kind === 'ultra' && e.aiState !== 'ko');
+      const anyBossAlive = hasBoss || hasUltra;
+      // Once the Prime has fallen, the Ultra is owed a turn before the Prime may return.
+      const ultraOwed = !this.ultraSpawned && this.primeKilledAt !== null;
+      if (this.bossSpawnTimer <= 0 && !anyBossAlive && !ultraOwed && !inNest && !sheltered && !highVantage && !playerInSky) {
         this.bossSpawnTimer = 115;
         this.audio.playBossAlert();
         this.spawnEnemyAtRing(480, 'boss');
         this.spawnFloatingText(this.player.x, this.player.y, 'APEX DREADGORGON NEARBY!', '#f97316', 1.3, '☠️', 'alert');
+      }
+
+      // The Gigantic Ultra: wakes 12 s after the Prime is slain, or on a late timer
+      // (once no other boss is standing, and only when the matriarch is exposed).
+      if (!this.ultraSpawned && !anyBossAlive && !inNest && !sheltered && !highVantage && !playerInSky) {
+        const primeDownLongEnough =
+          this.primeKilledAt !== null && this.elapsedSec - this.primeKilledAt >= ULTRA_SPAWN_AFTER_PRIME_SECONDS;
+        if (primeDownLongEnough || this.elapsedSec >= ULTRA_SPAWN_LATE_SECONDS) {
+          this.ultraSpawned = true;
+          this.audio.playBossAlert();
+          this.spawnEnemyAtRing(ULTRA_SPAWN_RING, 'ultra');
+          this.spawnFloatingText(this.player.x, this.player.y, 'GIGANTIC ULTRA APPROACHING!', '#f43f5e', 1.45, '💀', 'alert');
+          this.spawnFloatingText(this.player.x, this.player.y, 'THE ULTRA WAKES', '#e11d48', 1.15, undefined, 'alert');
+        }
       }
 
       // High-altitude patrolling Sky Skimmers & Crag Raptors on nearby canopy plateaus / sky ledges
@@ -7383,6 +7519,14 @@ export class GameEngine {
       radius = 38;
       armor = 0.4;
       aiState = 'approach';
+    } else if (kind === 'ultra') {
+      // Three times the matriarch's maximum health at the moment she wakes.
+      hp = Math.round(this.player.maxHp * ULTRA_HEALTH_MULT);
+      speed = 84;
+      damage = 42;
+      radius = 82;
+      armor = 0.55;
+      aiState = 'approach';
     } else if (kind === 'vine') {
       hp = 54 * scale;
       speed = 0;
@@ -7447,17 +7591,19 @@ export class GameEngine {
       armor,
       speed,
       damage,
-      aggroState: kind === 'dodo' || kind === 'researcher' ? 'patrol' : Math.random() < 0.35 ? 'idle' : 'patrol',
+      aggroState: kind === 'ultra' ? 'combat' : kind === 'dodo' || kind === 'researcher' ? 'patrol' : Math.random() < 0.35 ? 'idle' : 'patrol',
       homeX: x,
       homeY: y,
       patrolTargetX: x + Math.cos(patrolA) * patrolD,
       patrolTargetY: y + Math.sin(patrolA) * patrolD,
-      territoryRadius: kind === 'boss' ? 580 : kind === 'dodo' || kind === 'researcher' ? 240 : 450,
+      territoryRadius: kind === 'ultra' ? 900 : kind === 'boss' ? 580 : kind === 'dodo' || kind === 'researcher' ? 240 : 450,
       aggroSightRadius:
         kind === 'dodo' || kind === 'researcher'
           ? 140
           : kind === 'boss'
             ? 320
+          : kind === 'ultra'
+            ? 420
           : kind === 'hunter'
             ? 280
             : kind === 'crag_raptor'
@@ -7774,7 +7920,8 @@ export class GameEngine {
     const weatherMods = getWeatherModifiers(this.activeWeatherVisual, this.weatherIntensity);
     const broodStats = computeBroodStats(this.evolution);
     const matStats = computeMatriarchStats(this.evolution, this.appearance);
-    const bossEnemy = this.enemies.find((e) => e.kind === 'boss' && e.aiState !== 'ko');
+    const ultraEnemy = this.enemies.find((e) => e.kind === 'ultra' && e.aiState !== 'ko');
+    const bossEnemy = ultraEnemy ?? this.enemies.find((e) => e.kind === 'boss' && e.aiState !== 'ko');
     const droneCount = this.hatchlings.filter((h) => h.variant === 'drone').length;
     const nearby = this.findNearbyCaveEntrance();
     const inCavern = this.currentLayer === 'cavern';
@@ -7870,12 +8017,13 @@ export class GameEngine {
         : null,
       boss: bossEnemy
         ? {
-            name: 'Apex Dreadgorgon',
+            name: bossEnemy.kind === 'ultra' ? 'GIGANTIC ULTRA' : 'Apex Dreadgorgon',
             hp: Math.max(0, Math.round(bossEnemy.hp)),
             maxHp: bossEnemy.maxHp,
           }
         : null,
       starving: p.hunger <= 0.1,
+      regenPerSec: this.regenerating ? Math.round(this.regenPerSec * 10) / 10 : 0,
       muted: this.audio.isMuted(),
       viewMode: this.viewMode,
       thirdPersonZoom: this.thirdPersonZoomTarget,

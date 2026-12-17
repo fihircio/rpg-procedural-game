@@ -34,6 +34,7 @@ const INITIAL_HUD: HudSnapshot = {
   hp: 100,
   maxHp: 100,
   ghostHp: 100,
+  regenPerSec: 0,
   hunger: 100,
   maxHunger: 100,
   thermal: 100,
@@ -270,6 +271,12 @@ export default function App() {
     }
     if (params.get('boss') === '1') {
       engine.debugSpawnBoss();
+    }
+    if (params.get('ultra') === '1') {
+      engine.debugSpawnUltra();
+    }
+    if (params.get('hurt') === '1') {
+      engine.debugHurtPlayer();
     }
 
     engine.startLoop();

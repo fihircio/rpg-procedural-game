@@ -438,6 +438,15 @@ export const GameHud: React.FC<GameHudProps> = ({
                     />
                   </svg>
                   Vitality
+                  {hud.regenPerSec > 0 && (
+                    <span
+                      className="ml-0.5 text-[10px] font-mono-tabular font-semibold text-[#86efac]"
+                      data-testid="hud-regen"
+                      title="Out-of-combat regeneration"
+                    >
+                      ↻ +{hud.regenPerSec.toFixed(1)}/s
+                    </span>
+                  )}
                 </span>
                 <span className="font-mono-tabular text-xs font-bold text-[#fecaca]" data-testid="hud-hp">
                   {hud.hp}/{hud.maxHp}

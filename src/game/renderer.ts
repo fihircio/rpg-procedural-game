@@ -291,8 +291,10 @@ export function renderMinimap(
     const my = toMapY(en.y);
     const isSkyFoe = en.kind === 'sky_skimmer' || en.kind === 'crag_raptor';
     ctx.fillStyle =
-      en.kind === 'boss'
-        ? '#f97316'
+      en.kind === 'ultra'
+        ? '#f43f5e'
+        : en.kind === 'boss'
+          ? '#f97316'
         : en.kind === 'hunter'
           ? '#fbbf24'
           : en.kind === 'cave_stalker'
@@ -309,7 +311,7 @@ export function renderMinimap(
                       ? '#e2e8f0'
                       : '#f87171';
     ctx.beginPath();
-    ctx.arc(mx, my, en.kind === 'boss' ? 4.8 : en.kind === 'brute' ? 3.5 : 2.6, 0, Math.PI * 2);
+    ctx.arc(mx, my, en.kind === 'ultra' ? 6.6 : en.kind === 'boss' ? 4.8 : en.kind === 'brute' ? 3.5 : 2.6, 0, Math.PI * 2);
     ctx.fill();
     if (isSkyFoe) {
       ctx.strokeStyle = 'rgba(186, 230, 253, 0.8)';
