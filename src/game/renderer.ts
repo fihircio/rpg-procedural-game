@@ -305,13 +305,19 @@ export function renderMinimap(
                 ? '#7dd3fc'
                 : en.kind === 'crag_raptor'
                   ? '#fbbf24'
-                  : en.kind === 'dodo'
-                    ? '#fde047'
+                  : en.kind === 'camper'
+                    ? '#fde68a'
+                    : en.kind === 'vlogger'
+                      ? '#f472b6'
+                      : en.kind === 'adventurer'
+                        ? '#fb923c'
+                        : en.kind === 'dodo'
+                          ? '#fde047'
                     : en.kind === 'researcher'
                       ? '#e2e8f0'
                       : '#f87171';
     ctx.beginPath();
-    ctx.arc(mx, my, en.kind === 'ultra' ? 6.6 : en.kind === 'boss' ? 4.8 : en.kind === 'brute' ? 3.5 : 2.6, 0, Math.PI * 2);
+    ctx.arc(mx, my, en.kind === 'ultra' ? 6.6 : en.kind === 'boss' ? 4.8 : en.kind === 'adventurer' ? 3.4 : en.kind === 'brute' ? 3.5 : 2.6, 0, Math.PI * 2);
     ctx.fill();
     if (isSkyFoe) {
       ctx.strokeStyle = 'rgba(186, 230, 253, 0.8)';

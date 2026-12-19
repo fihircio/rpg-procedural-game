@@ -189,6 +189,48 @@ export function getPerimeterLocation(seed: number): SiteLocation {
   return { x: 0, y: Math.round(dist), angle: Math.PI / 2, dist };
 }
 
+/**
+ * The Jungle Campsite: where the campers, livestreamers and adventure hunters
+ * have pitched their tents. A short walk out from the clearing in the canopy or
+ * the fernglade — deterministic for a seed, clear of sinkholes and the other
+ * landmarks (Site-501 in the ruins, the perimeter post).
+ */
+export function getCampLocation(seed: number): SiteLocation {
+  const rng = createSeededRng((seed * 2654435761 + 733) | 0);
+  const sinkholes = getCaveEntrances(seed);
+  const site = getSiteLocation(seed);
+  const perimeter = getPerimeterLocation(seed);
+  const rings = [700, 780, 860, 920];
+  for (const dist of rings) {
+    const baseAngle = rng() * Math.PI * 2;
+    for (let step = 0; step < 36; step++) {
+      const angle = baseAngle + (step / 36) * Math.PI * 2;
+      const x = Math.round(Math.cos(angle) * dist);
+      const y = Math.round(Math.sin(angle) * dist);
+      const biome = getBiomeAt(x, y, seed);
+      if (biome !== 'canopy' && biome !== 'fernglade') continue;
+      if (Math.hypot(x, y) < SPAWN_SAFE_RADIUS + 320) continue;
+      if (isNearAnySinkhole(x, y, sinkholes, 200)) continue;
+      if (Math.hypot(x - perimeter.x, y - perimeter.y) < 270) continue;
+      if (Math.hypot(x - site.x, y - site.y) < 340) continue;
+      return { x, y, angle, dist };
+    }
+  }
+  // Fallback: any canopy / fernglade spot on a safe ring, away from the other landmarks.
+  for (let step = 0; step < 96; step++) {
+    const angle = (step / 96) * Math.PI * 2;
+    const x = Math.round(Math.cos(angle) * 760);
+    const y = Math.round(Math.sin(angle) * 760);
+    const biome = getBiomeAt(x, y, seed);
+    if (biome !== 'canopy' && biome !== 'fernglade') continue;
+    if (isNearAnySinkhole(x, y, sinkholes, 160)) continue;
+    if (Math.hypot(x - perimeter.x, y - perimeter.y) < 200) continue;
+    if (Math.hypot(x - site.x, y - site.y) < 280) continue;
+    return { x, y, angle, dist: 760 };
+  }
+  return { x: 760, y: 0, angle: 0, dist: 760 };
+}
+
 export function generateChunk(
   cx: number,
   cy: number,
@@ -306,6 +348,19 @@ export function generateChunk(
   ];
   for (const spec of perimeterLandmarks) addLandmark(perimeter.x, perimeter.y, spec);
 
+  // The Jungle Campsite: two canvas tents, a campfire, a livestream camera on a
+  // tripod and supply crates — the humans themselves wake on approach (engine).
+  const camp = getCampLocation(seed);
+  const campLandmarks: LandmarkSpec[] = [
+    ['tent', -74, -54, 34, 46, { variant: 0 }],
+    ['tent', 76, -46, 34, 44, { variant: 1 }],
+    ['campfire', 4, 16, 20, 22],
+    ['camera_tripod', 42, -10, 10, 34],
+    ['crate', -38, 62, 20, 24],
+    ['crate', 98, 42, 20, 24],
+  ];
+  for (const spec of campLandmarks) addLandmark(camp.x, camp.y, spec);
+
   // Generate obstacle & flora props
   const candidates = 26;
   for (let i = 0; i < candidates; i++) {
@@ -343,6 +398,12 @@ export function generateChunk(
 
     if (biome === 'caldera' && kind === 'tree' && rng() < 0.45) {
       kind = 'boulder';
+    }
+
+    // Keep a camping clearing around the Jungle Campsite: only ferns inside ~215 units,
+    // so the tents, fire and people are actually visible when you walk up.
+    if (Math.hypot(px - camp.x, py - camp.y) < 215) {
+      kind = 'fern';
     }
 
     let radius = 22;

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   generateChunk,
   getBiomeAt,
+  getCampLocation,
   getCaveEntrances,
   getPerimeterLocation,
   getSiteLocation,
@@ -305,6 +306,62 @@ test('all seven archive logs are placed exactly once across the world', () => {
     [...ALL_ARCHIVE_IDS].sort(),
     'the world contains every archive log id exactly once'
   );
+});
+
+test('getCampLocation is deterministic, lands in the canopy or fernglade and is clear of the other landmarks', () => {
+  const seeds = [482917, 123456, 999999, 777777, 100000, 1337, 424242];
+  const camps = seeds.map((seed) => getCampLocation(seed));
+  for (let i = 0; i < seeds.length; i++) {
+    const seed = seeds[i];
+    const camp = camps[i];
+    assert.deepEqual(getCampLocation(seed), camp, `camp for seed ${seed} is deterministic`);
+    const biome = getBiomeAt(camp.x, camp.y, seed);
+    assert.ok(
+      biome === 'canopy' || biome === 'fernglade',
+      `camp for seed ${seed} lands in canopy or fernglade (got ${biome})`
+    );
+    const dist = Math.hypot(camp.x, camp.y);
+    assert.ok(dist >= 680 && dist <= 940, `camp for seed ${seed} sits on the camp ring (dist ${dist})`);
+    assert.ok(dist > SPAWN_SAFE_RADIUS + 300, `camp for seed ${seed} is well outside the spawn safe radius`);
+    assert.ok(
+      !isNearAnySinkhole(camp.x, camp.y, getCaveEntrances(seed), 150),
+      `camp for seed ${seed} is clear of sinkholes`
+    );
+    const site = getSiteLocation(seed);
+    const perimeter = getPerimeterLocation(seed);
+    assert.ok(Math.hypot(camp.x - site.x, camp.y - site.y) >= 300, `camp for seed ${seed} is away from Site-501`);
+    assert.ok(
+      Math.hypot(camp.x - perimeter.x, camp.y - perimeter.y) >= 240,
+      `camp for seed ${seed} is away from the perimeter post`
+    );
+  }
+  const distinct = new Set(camps.map((camp) => `${camp.x},${camp.y}`));
+  assert.ok(distinct.size >= 4, 'different seeds place the camp in different spots');
+});
+
+test('camp landmarks appear around the camp: two tents, a campfire, a camera tripod and supply crates', () => {
+  const seed = 482917;
+  const camp = getCampLocation(seed);
+  const cx = Math.floor(camp.x / CHUNK_SIZE);
+  const cy = Math.floor(camp.y / CHUNK_SIZE);
+  const nextId = makeNextId();
+  const props: Array<{ kind: string; x: number; y: number; id: number }> = [];
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      props.push(...generateChunk(cx + dx, cy + dy, seed, nextId).props);
+    }
+  }
+  const nearCamp = props.filter((p) => Math.hypot(p.x - camp.x, p.y - camp.y) <= 200);
+  const kinds = (kind: string) => nearCamp.filter((p) => p.kind === kind);
+  assert.equal(kinds('tent').length, 2, 'two canvas tents stand at the camp');
+  assert.equal(kinds('campfire').length, 1, 'one campfire burns at the camp');
+  assert.equal(kinds('camera_tripod').length, 1, 'one livestream camera tripod is set up');
+  assert.ok(kinds('crate').length >= 2, 'at least two supply crates sit around the camp');
+  const ids = nearCamp.map((p) => p.id);
+  assert.equal(new Set(ids).size, ids.length, 'camp props carry unique ids');
+  for (const prop of nearCamp) {
+    assert.ok(Math.hypot(prop.x, prop.y) > SPAWN_SAFE_RADIUS, 'camp props are outside the spawn safe zone');
+  }
 });
 
 test('landmark props never spawn inside the spawn safe zone', () => {

@@ -6,6 +6,9 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    // Relative asset URLs so dist/ works when hosted from a subdirectory
+    // (itch.io HTML5 builds live under /html/<id>/, not at the domain root).
+    base: './',
     plugins: [
       react(),
       tailwindcss(),

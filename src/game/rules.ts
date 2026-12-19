@@ -599,3 +599,52 @@ export const ULTRA_SPAWN_LATE_SECONDS = 160;
 export const ULTRA_SPAWN_AFTER_PRIME_SECONDS = 12;
 /** Ring radius (from the player) at which the Ultra appears. */
 export const ULTRA_SPAWN_RING = 520;
+
+// ---------------------------------------------------------------------------
+// The Jungle Campsite: human campers, livestreamers and adventure hunters
+// ---------------------------------------------------------------------------
+
+/** Humans wake when the player comes within this distance of the camp. */
+export const CAMP_SPAWN_RADIUS = 940;
+/** Campers startle and vloggers start filming when the player is this close. */
+export const CAMP_SIGHT_RADIUS = 470;
+/** Bored campers / vloggers chatter among themselves within this radius of the player. */
+export const CAMP_CHATTER_RADIUS = 520;
+/** Campers bolt when the player is this close. */
+export const CAMPER_PANIC_RADIUS = 200;
+/** Cornered campers stop and cower inside this radius. */
+export const CAMPER_CORNER_RADIUS = 72;
+/** A vlogger backs away while filming if the player closes inside this radius. */
+export const VLOGGER_FILM_BACKOFF = 155;
+/** A filming vlogger drifts closer when the player is farther than this (but still in sight). */
+export const VLOGGER_FILM_APPROACH = 340;
+/** Adventure hunters "find the weird creature" when the player is within this distance (not an egg). */
+export const ADVENTURER_SIGHT_RADIUS = 360;
+/** The beat of disbelief between spotting the creature and turning hostile. */
+export const ADVENTURER_DISCOVER_DELAY = 0.85;
+/** An alerted hunter takes shots up to this range; closer than KEEP_DISTANCE it backs away. */
+export const ADVENTURER_COMBAT_RANGE = 380;
+export const ADVENTURER_KEEP_DISTANCE = 185;
+/** Rifle shot: damage, projectile speed, aim wind-up, shot cadence and knockback. */
+export const ADVENTURER_SHOT_DAMAGE = 14;
+export const ADVENTURER_SHOT_SPEED = 560;
+export const ADVENTURER_SHOT_WINDUP = 0.55;
+export const ADVENTURER_SHOT_COOLDOWN = 1.65;
+export const ADVENTURER_SHOT_KNOCKBACK = 120;
+/** Alert added once when a hunter calls the weird creature in. */
+export const ADVENTURER_DISCOVERY_ALERT = 15;
+/** Alert ticked per live camera per second while the stream stays on the matriarch. */
+export const LIVESTREAM_ALERT_PER_CAMERA_SEC = 0.55;
+/** Viewers at go-live, plus per-camera growth: base per second + share of the current audience. */
+export const LIVESTREAM_START_VIEWERS = 240;
+export const LIVESTREAM_VIEWERS_PER_CAMERA = 95;
+export const LIVESTREAM_VIEWER_GROWTH = 0.05;
+/** Viewer milestones (1K, 5K, 15K) and the alert burst each one triggers. */
+export const LIVESTREAM_VIEWER_MILESTONES = [1000, 5000, 15000] as const;
+export const LIVESTREAM_MILESTONE_ALERT = [10, 16, 25] as const;
+/** Peak viewers needed for "the clip is out" to still alert the Expedition after the feed dies. */
+export const LIVESTREAM_CLIP_OUT_VIEWERS = 1000;
+export const LIVESTREAM_CLIP_OUT_ALERT = 12;
+/** Grace seconds without a live camera before the feed reads "signal lost"; then how long until it ends. */
+export const LIVESTREAM_LOST_GRACE = 2.5;
+export const LIVESTREAM_ENDED_LINGER = 4.5;

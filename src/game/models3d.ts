@@ -6,6 +6,7 @@ import {
   resolveEvolvedForm,
 } from './evolution';
 import { EnemyKind, EvolvedForm, NestSuitability, PickupKind, PropKind } from './types';
+import { buildCampHumanRig, buildCampProp3D } from './campModels3d';
 
 export function detectSoftwareWebGL(gl: WebGLRenderingContext | WebGL2RenderingContext | null): boolean {
   if (!gl) return true;
@@ -5827,6 +5828,11 @@ export function buildProp3D(
   variant: number,
   textures: SharedTextures
 ): THREE.Group {
+  // Camp props live in campModels3d.ts (canvas tents, campfire, livestream tripod).
+  if (kind === 'tent' || kind === 'campfire' || kind === 'camera_tripod') {
+    return buildCampProp3D(kind, radiusMeters, heightMeters, variant, textures);
+  }
+
   const group = new THREE.Group();
 
   if (kind === 'boulder') {
@@ -7300,6 +7306,8 @@ export function buildEnemy3D(kind: EnemyKind, radiusMeters: number, textures: Sh
   // The Gigantic Ultra is an ultra titan with its own dedicated rig (early-return so every
   // hostile path below keeps its exact geometry, mesh count and animation behaviour).
   if (kind === 'ultra') return buildUltraRig(radiusMeters, textures);
+  // The Jungle Campsite humans (campers, vloggers, adventure hunters) live in campModels3d.ts.
+  if (kind === 'camper' || kind === 'vlogger' || kind === 'adventurer') return buildCampHumanRig(kind, radiusMeters, textures);
 
   const root = new THREE.Group();
   const body = new THREE.Group();

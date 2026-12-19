@@ -532,6 +532,98 @@ const FaunaPortrait: React.FC<{ kind: EnemyKind; discovered: boolean }> = ({
         </g>
       )}
 
+      {kind === 'camper' && (
+        <g transform="translate(58, 64)">
+          {/* backpack */}
+          <rect x="-27" y="-18" width="18" height="34" rx="5" fill={discovered ? '#6b4a2b' : silhouetteFill} stroke={outline} strokeWidth="2.2" />
+          {/* teal hoodie */}
+          <path d="M-15 -18 L-19 34 L19 34 L15 -18 Q0 -24 -15 -18 Z" fill={discovered ? '#2f6f6a' : silhouetteFill} stroke={outline} strokeWidth="2.6" strokeLinejoin="round" />
+          <path d="M-11 -17 Q0 -8 11 -17 L8 -10 Q0 -4 -8 -10 Z" fill={discovered ? '#3f8a83' : silhouetteFill} stroke={outline} strokeWidth="1.8" />
+          {/* head + mustard beanie */}
+          <circle cx="0" cy="-32" r="12" fill={discovered ? '#e8b98f' : silhouetteFill} stroke={outline} strokeWidth="2.4" />
+          <path d="M-12 -36 Q-11 -49 0 -49 Q11 -49 12 -36 Q0 -42 -12 -36 Z" fill={discovered ? '#f2b035' : silhouetteFill} stroke={outline} strokeWidth="2.2" />
+          <rect x="-12" y="-38" width="24" height="5" rx="2.5" fill={discovered ? '#d99a22' : silhouetteFill} stroke={outline} strokeWidth="1.8" />
+          {discovered && (
+            <>
+              <circle cx="-4.5" cy="-31" r="1.8" fill="#1b2430" />
+              <circle cx="4.5" cy="-31" r="1.8" fill="#1b2430" />
+              <path d="M-3 -25 Q0 -22.5 3 -25" stroke="#7c5a44" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+              <rect x="-9" y="9" width="18" height="6" rx="2" fill="#f2b035" opacity="0.92" />
+              <path d="M11 5 L23 -6" stroke="#b45309" strokeWidth="2" strokeLinecap="round" />
+              <circle cx="24" cy="-7" r="3.4" fill="#fde68a" stroke={outline} strokeWidth="1.4" />
+            </>
+          )}
+        </g>
+      )}
+
+      {kind === 'vlogger' && (
+        <g transform="translate(54, 64)">
+          {/* rose hoodie */}
+          <path d="M-14 -18 L-18 34 L18 34 L14 -18 Q0 -24 -14 -18 Z" fill={discovered ? '#f472b6' : silhouetteFill} stroke={outline} strokeWidth="2.6" strokeLinejoin="round" />
+          <path d="M-10 -16 L-12 12" stroke={discovered ? '#831843' : silhouetteFill} strokeWidth="3.5" strokeLinecap="round" />
+          {/* head + cap */}
+          <circle cx="0" cy="-32" r="12" fill={discovered ? '#e8b98f' : silhouetteFill} stroke={outline} strokeWidth="2.4" />
+          <path d="M-12 -36 Q-9 -48 2 -47 Q12 -46 12 -36 Z" fill={discovered ? '#1f2937' : silhouetteFill} stroke={outline} strokeWidth="2.2" />
+          <path d="M7 -37 Q20 -36 24 -31 Q16 -31 8 -32 Z" fill={discovered ? '#374151' : silhouetteFill} stroke={outline} strokeWidth="1.8" />
+          {discovered && (
+            <>
+              <circle cx="-4" cy="-31" r="1.8" fill="#1b2430" />
+              <circle cx="5" cy="-31" r="1.8" fill="#1b2430" />
+              <path d="M-3 -25 Q0 -22 4 -25" stroke="#7c5a44" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+              <rect x="-26" y="6" width="11" height="18" rx="2" fill="#374151" stroke={outline} strokeWidth="1.6" transform="rotate(-8 -20 15)" />
+              <rect x="-24" y="9" width="7" height="6" rx="1" fill="#fde68a" transform="rotate(-8 -20 12)" />
+            </>
+          )}
+          {/* raised arm with selfie stick + phone */}
+          <path d="M14 -12 Q26 -16 32 -24" stroke={discovered ? '#f9a8d4' : silhouetteFill} strokeWidth="7" fill="none" strokeLinecap="round" />
+          <line x1="32" y1="-24" x2="40" y2="-44" stroke={discovered ? '#111827' : silhouetteFill} strokeWidth="3" strokeLinecap="round" />
+          <rect x="31" y="-58" width="19" height="28" rx="3.5" fill={discovered ? '#111827' : silhouetteFill} stroke={outline} strokeWidth="2.2" transform="rotate(14 40 -44)" />
+          {discovered && (
+            <>
+              <rect x="34" y="-54" width="13" height="20" rx="1.6" fill="#bae6fd" transform="rotate(14 40 -44)" />
+              <circle cx="37" cy="-51" r="2.2" fill="#ef4444" />
+              <path d="M36 -40 L44 -40" stroke="#0284c7" strokeWidth="1.6" transform="rotate(14 40 -44)" />
+            </>
+          )}
+        </g>
+      )}
+
+      {kind === 'adventurer' && (
+        <g transform="translate(58, 64)">
+          {/* backpack */}
+          <rect x="-29" y="-14" width="16" height="30" rx="4" fill={discovered ? '#4d5a2a' : silhouetteFill} stroke={outline} strokeWidth="2.2" />
+          {/* khaki vest */}
+          <path d="M-16 -18 L-20 34 L20 34 L16 -18 Q0 -25 -16 -18 Z" fill={discovered ? '#8a7a4a' : silhouetteFill} stroke={outline} strokeWidth="2.6" strokeLinejoin="round" />
+          <path d="M-6 -18 L-9 6 L-2 8 Z" fill={discovered ? '#4d5a2a' : silhouetteFill} />
+          {/* head + wide-brim hat */}
+          <circle cx="0" cy="-32" r="12" fill={discovered ? '#d9a67a' : silhouetteFill} stroke={outline} strokeWidth="2.4" />
+          <path d="M-26 -38 Q0 -44 26 -38 Q20 -33 12 -34 L-12 -34 Q-20 -33 -26 -38 Z" fill={discovered ? '#6b5a32' : silhouetteFill} stroke={outline} strokeWidth="2.4" strokeLinejoin="round" />
+          <path d="M-12 -38 Q-10 -50 0 -50 Q10 -50 12 -38 Z" fill={discovered ? '#7c6a3c' : silhouetteFill} stroke={outline} strokeWidth="2.2" />
+          {discovered && (
+            <>
+              <rect x="-13" y="-40" width="26" height="4" rx="2" fill="#4d3b1d" />
+              <circle cx="-4.5" cy="-31" r="1.8" fill="#1b2430" />
+              <circle cx="4.5" cy="-31" r="1.8" fill="#1b2430" />
+              <path d="M-3 -25 Q0 -22.5 3 -25" stroke="#7c5a44" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+              <path d="M-7 -12 L-15 8" stroke="#3f6212" strokeWidth="4" strokeLinecap="round" />
+              <circle cx="-16" cy="11" r="3.2" fill="#1f2937" stroke={outline} strokeWidth="1.4" />
+            </>
+          )}
+          {/* rifle across the body */}
+          <path d="M-22 22 L26 -14" stroke={discovered ? '#3f3f46' : silhouetteFill} strokeWidth="4.6" strokeLinecap="round" />
+          <path d="M-28 26 L-18 18" stroke={discovered ? '#7c4a1e' : silhouetteFill} strokeWidth="7" strokeLinecap="round" />
+          {discovered && (
+            <>
+              <rect x="18" y="-14" width="14" height="4" rx="1.5" fill="#18181b" transform="rotate(-35 18 -14)" />
+              <circle cx="32" cy="-20" r="2" fill="#fbbf24" />
+            </>
+          )}
+          {/* arms */}
+          <path d="M-15 -12 Q-22 4 -12 16" stroke={discovered ? '#9b8a56' : silhouetteFill} strokeWidth="7" fill="none" strokeLinecap="round" />
+          <path d="M15 -12 Q22 0 12 12" stroke={discovered ? '#9b8a56' : silhouetteFill} strokeWidth="7" fill="none" strokeLinecap="round" />
+        </g>
+      )}
+
       {!discovered && (
         <text
           x="60"
@@ -566,12 +658,12 @@ export const BestiaryModal: React.FC<BestiaryModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-4 md:p-8 bg-[#040a07]/80"
+      className="fixed inset-0 z-40 flex items-center justify-center p-4 md:p-8 bg-[#040a07]/80 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="bestiary-heading"
     >
-      <div className="w-full max-w-3xl rounded-xl bg-[#0c1813] border border-[#86efac]/25 p-6 md:p-7 shadow-[0_24px_64px_rgba(0,0,0,0.75)]">
+      <div className="w-full max-w-3xl max-h-[calc(100vh-2rem)] md:max-h-[calc(100vh-4rem)] overflow-y-auto rounded-xl bg-[#0c1813] border border-[#86efac]/25 p-6 md:p-7 shadow-[0_24px_64px_rgba(0,0,0,0.75)]">
         {/* Header */}
         <div className="flex items-center justify-between gap-4 pb-4 border-b border-[#223e30]">
           <div>
@@ -600,7 +692,7 @@ export const BestiaryModal: React.FC<BestiaryModalProps> = ({
         {/* 2-Column Selector + Detail Panel */}
         <div className="grid grid-cols-1 md:grid-cols-[240px_1fr] gap-5 pt-5">
           {/* Left Fauna List */}
-          <div className="flex flex-col gap-2" role="tablist" aria-label="Jungle fauna entries">
+          <div className="flex flex-col gap-2 md:max-h-[calc(100vh-16rem)] md:overflow-y-auto md:pr-1" role="tablist" aria-label="Jungle fauna entries">
             {BESTIARY_ENTRIES.map((entry) => {
               const prog = bestiary[entry.kind];
               const isSelected = entry.kind === selectedEntry.kind;

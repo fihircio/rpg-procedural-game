@@ -55,6 +55,10 @@ import {
   panicClip,
   researcherDeathClip,
   researcherSlot,
+  allHumanClipIds,
+  humanClip,
+  humanVoicePack,
+  type HumanVoiceGroup,
 } from './voiceLines';
 import {
   COCOON_DAMAGE_REDUCTION,
@@ -206,6 +210,33 @@ import {
   ULTRA_SPAWN_AFTER_PRIME_SECONDS,
   ULTRA_SPAWN_LATE_SECONDS,
   ULTRA_SPAWN_RING,
+  CAMP_SPAWN_RADIUS,
+  CAMP_CHATTER_RADIUS,
+  CAMP_SIGHT_RADIUS,
+  CAMPER_PANIC_RADIUS,
+  CAMPER_CORNER_RADIUS,
+  VLOGGER_FILM_BACKOFF,
+  VLOGGER_FILM_APPROACH,
+  ADVENTURER_SIGHT_RADIUS,
+  ADVENTURER_DISCOVER_DELAY,
+  ADVENTURER_COMBAT_RANGE,
+  ADVENTURER_KEEP_DISTANCE,
+  ADVENTURER_SHOT_DAMAGE,
+  ADVENTURER_SHOT_SPEED,
+  ADVENTURER_SHOT_WINDUP,
+  ADVENTURER_SHOT_COOLDOWN,
+  ADVENTURER_SHOT_KNOCKBACK,
+  ADVENTURER_DISCOVERY_ALERT,
+  LIVESTREAM_ALERT_PER_CAMERA_SEC,
+  LIVESTREAM_START_VIEWERS,
+  LIVESTREAM_VIEWERS_PER_CAMERA,
+  LIVESTREAM_VIEWER_GROWTH,
+  LIVESTREAM_VIEWER_MILESTONES,
+  LIVESTREAM_MILESTONE_ALERT,
+  LIVESTREAM_CLIP_OUT_VIEWERS,
+  LIVESTREAM_CLIP_OUT_ALERT,
+  LIVESTREAM_LOST_GRACE,
+  LIVESTREAM_ENDED_LINGER,
 } from './rules';
 import {
   AcidCrater,
@@ -252,7 +283,7 @@ import {
   WorldLayer,
   WorldProp,
 } from './types';
-import { generateChunk, getBiomeAt, getCaveEntrances, getPerimeterLocation, getSiteLocation } from './worldGen';
+import { generateChunk, getBiomeAt, getCampLocation, getCaveEntrances, getPerimeterLocation, getSiteLocation } from './worldGen';
 
 const PARTICLE_POOL_SIZE = 240;
 const FLOAT_TEXT_POOL_SIZE = 44;
@@ -269,6 +300,80 @@ const BIOME_TOTAL = 9;
 
 /** What a panicking dodo says. The professors' spoken lines live in voiceLines.ts. */
 const DODO_CHATTER = ['BAWK!', 'BAWK BAWK!', '…kweh.', 'BAWK?'];
+/** Internal state of the campers' livestream (projected to the HUD's LiveStreamView). */
+interface LiveStreamState {
+  status: 'live' | 'lost' | 'ended';
+  viewers: number;
+  peak: number;
+  title: string;
+  chat: string[];
+  /** Seconds until the next chat line / hype check. */
+  chatTimer: number;
+  /** Grace left while no camera has the matriarch in frame. */
+  lostTimer: number;
+  /** How long an ended stream lingers on the HUD before it disappears. */
+  endedTimer: number;
+  /** Index of the next viewer milestone not yet crossed. */
+  milestone: number;
+  cameras: number;
+  clipOut: boolean;
+  endedReason: 'eaten' | 'signal' | null;
+}
+
+/** Who stands where at the Jungle Campsite (offsets from getCampLocation). */
+const CAMP_HUMAN_SPAWNS: Array<{ kind: EnemyKind; ox: number; oy: number }> = [
+  { kind: 'camper', ox: -26, oy: 36 },
+  { kind: 'camper', ox: 56, oy: 30 },
+  { kind: 'vlogger', ox: 36, oy: 0 },
+  { kind: 'vlogger', ox: -22, oy: -34 },
+  { kind: 'adventurer', ox: -120, oy: 26 },
+  { kind: 'adventurer', ox: 128, oy: -12 },
+];
+
+const LIVESTREAM_TITLES = [
+  'SOMETHING WEIRD IN THE JUNGLE',
+  'WE FOUND A CREATURE (NOT CLICKBAIT)',
+  'LIVE: THE CANOPY HAS A NEW APEX',
+];
+
+const LIVESTREAM_CHAT = [
+  'WTF IS THAT',
+  'is that real??',
+  'that is NOT a dodo',
+  'CHAT IS THAT A DINOSAUR',
+  'clip it clip it clip it',
+  'RUN',
+  'it has THREE tongues??',
+  'no way that is real',
+  'call the police',
+  'I am never camping again',
+  'the eyes!!',
+  'this is the best stream ever',
+  'SOMEONE CALL THE EXPEDITION',
+  'LMAOOO',
+  'it just looked at the camera',
+  'why is it so BIG',
+  'mods pin this',
+  'this beats the bear stream',
+];
+
+const LIVESTREAM_CHAT_VIRAL = [
+  'IT IS TRENDING',
+  'the clip is everywhere omg',
+  'the Expedition is in chat',
+  'NEWS IS PICKING THIS UP',
+  'WE ARE SO VIRAL',
+  'they are coming for it',
+  'best clip of the year',
+];
+
+const isCampHumanKind = (kind: EnemyKind): boolean =>
+  kind === 'camper' || kind === 'vlogger' || kind === 'adventurer';
+
+/** 1200 -> "1.2K", 15000 -> "15K". */
+const formatViewerCount = (n: number): string =>
+  n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, '')}K` : `${Math.round(n)}`;
+
 const BIOME_IDS: BiomeId[] = [
   'canopy',
   'fernglade',
@@ -454,6 +559,14 @@ export class GameEngine {
   /** The Gigantic Ultra wakes at most once per run. */
   private ultraSpawned = false;
   private primeKilledAt: number | null = null;
+
+  // Jungle Campsite humans + the livestream they run when they spot the matriarch.
+  private campSpawned = false;
+  private campDiscovery = false;
+  private campHumanVoiceCooldown = 0;
+  private campStreamsRun = 0;
+  private campRecTimer = 0;
+  private liveStreamState: LiveStreamState | null = null;
   private acidHealTick = 0;
   private ventHealTick = 0;
   private recentEggLayTimer = 0;
@@ -1106,6 +1219,26 @@ export class GameEngine {
     this.lastPlayerX = loc.x;
     this.lastPlayerY = loc.y;
     this.ensureChunksAround(loc.x, loc.y);
+    this.emitHud();
+  }
+
+  /** Test hook (URL parameter): put the player at the Jungle Campsite (humans wake on the next 0.4 s tick). */
+  public debugTeleportToCamp(): void {
+    const camp = getCampLocation(this.seed);
+    // A short walk (≈21 m) west of the camp, facing it: the tents, fire and people are ahead.
+    const x = camp.x - 520;
+    const y = camp.y + 30;
+    this.player.x = x;
+    this.player.y = y;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.elev = 0;
+    this.player.velZ = 0;
+    this.player.onGround = true;
+    this.player.altZ2D = this.getGroundHeight2D(x, y);
+    this.lastPlayerX = x;
+    this.lastPlayerY = y;
+    this.ensureChunksAround(x, y);
     this.emitHud();
   }
 
@@ -2431,6 +2564,12 @@ export class GameEngine {
     this.nearbyLogProp = null;
     this.siteResidentsSpawned = false;
     this.residentChatCooldown = 0;
+    this.campSpawned = false;
+    this.campDiscovery = false;
+    this.campHumanVoiceCooldown = 0;
+    this.campStreamsRun = 0;
+    this.campRecTimer = 0;
+    this.liveStreamState = null;
     this.bossAttackCycle = 0;
     this.labVoiceTimer = 1.2;
     this.biomeCheckTimer = 0;
@@ -3338,6 +3477,7 @@ export class GameEngine {
       this.trackBiomeDiscovery();
       this.updateNearbyLog();
       this.updateSiteResidents();
+      this.updateCampSpawn();
       this.updateLabVoices(0.4);
       if (this.currentLayer === 'surface' && (this.player.skyZone ?? 'surface') !== 'surface') {
         this.advanceQuest('skyVisited', 1);
@@ -3404,6 +3544,7 @@ export class GameEngine {
     this.ensureChunksAround(this.player.x, this.player.y);
     this.updateEggsAndHatchlings(dt);
     this.updateEnemies(dt);
+    this.updateCampSystem(dt);
     this.updateProjectiles(dt);
     this.updateScorchDecals(dt);
     this.updatePickups(dt);
@@ -5592,6 +5733,10 @@ export class GameEngine {
     en.aggroState = 'combat';
     en.leashTimer = 0;
     en.disengageCooldown = 0;
+    if (this.isCampHuman(en)) {
+      en.humanChatTimer = Math.min(en.humanChatTimer ?? 0, 0.1);
+      if (en.kind === 'adventurer' && !en.humanDiscovered) this.humanDiscoversCreature(en);
+    }
 
     const icon =
       source === 'acid'
@@ -5669,8 +5814,14 @@ export class GameEngine {
       this.saveBestiary(this.bestiary);
       this.callbacks.onBestiaryChange?.(this.bestiary);
       const pts =
-        en.kind === 'ultra'
-          ? 1500
+        en.kind === 'camper'
+          ? 70
+          : en.kind === 'vlogger'
+            ? 110
+            : en.kind === 'adventurer'
+              ? 150
+              : en.kind === 'ultra'
+                ? 1500
           : en.kind === 'boss'
             ? 400
             : en.kind === 'hunter'
@@ -5693,8 +5844,14 @@ export class GameEngine {
                             ? 60
                             : 50;
       const killBio =
-        en.kind === 'ultra'
-          ? 120
+        en.kind === 'camper'
+          ? 16
+          : en.kind === 'vlogger'
+            ? 22
+            : en.kind === 'adventurer'
+              ? 26
+              : en.kind === 'ultra'
+                ? 120
           : en.kind === 'boss'
             ? 35
             : en.kind === 'hunter' || en.kind === 'crystal_beetle'
@@ -5751,6 +5908,28 @@ export class GameEngine {
           undefined,
           en.radius * 3.4
         );
+      } else if (this.isCampHuman(en)) {
+        // Eating a camp human: the last line in their own voice, a gulp, and a short epitaph.
+        const humanPack = humanVoicePack(en.kind);
+        const pan = computeVoicePan(this.player.angle, en.x - this.player.x, en.y - this.player.y);
+        if (humanPack) {
+          const line = humanClip(humanPack, 'caught', Math.floor(Math.random() * humanPack.caught.length));
+          this.audio.playVoiceClip(line.id, {
+            pan,
+            distance: 0.05,
+            gain: 1.3,
+            fallback: { pitch: humanPack.fallbackPitch, pan, distance: 0.05, mode: 'shout', syllables: 2 },
+          });
+          this.spawnFloatingText(en.x, en.y, line.text, '#fde68a', 0.94, undefined, undefined, en.radius * 3.8);
+        }
+        this.audio.playResidentGulp();
+        const epitaph =
+          en.kind === 'camper'
+            ? '…should’ve stayed in the tent.'
+            : en.kind === 'vlogger'
+              ? '…and that’s the clip.'
+              : '…not on any animal show.';
+        this.spawnFloatingText(en.x, en.y, epitaph, '#fde68a', 0.95, undefined, undefined, en.radius * 3.2);
       } else if (en.kind === 'ultra') {
         // The Ultra's fall: a quake, a banner and the run's biggest bounty.
         this.trauma = Math.min(1, this.trauma + 0.7);
@@ -5852,6 +6031,547 @@ export class GameEngine {
       }
       this.emitHud();
     }
+  }
+
+  /* --------------------------- Jungle campsite ----------------------------- */
+
+  private isCampHuman(en: Enemy): boolean {
+    return isCampHumanKind(en.kind);
+  }
+
+  /** True when the matriarch is out in the open and not still an egg — the campers' "weird creature". */
+  private playerIsWeirdSighting(): boolean {
+    if (this.currentLayer !== 'surface') return false;
+    if (this.lifeStage === 'egg') return false;
+    if (this.nest?.playerInside && this.nest.sheltered) return false;
+    return true;
+  }
+
+  /** Calm wandering around a home point (campers, vloggers, hunters between beats). */
+  private humanPatrol(en: Enemy, dt: number, speed: number, homeRadius: number): void {
+    en.stateTimer -= dt;
+    const dx = en.patrolTargetX - en.x;
+    const dy = en.patrolTargetY - en.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 18 || en.stateTimer <= 0) {
+      en.stateTimer = 1.6 + Math.random() * 2.4;
+      const wa = Math.random() * Math.PI * 2;
+      const wd = 22 + Math.random() * homeRadius;
+      en.patrolTargetX = en.homeX + Math.cos(wa) * wd;
+      en.patrolTargetY = en.homeY + Math.sin(wa) * wd;
+      en.vx *= 0.5;
+      en.vy *= 0.5;
+    } else {
+      const a = Math.atan2(dy, dx);
+      en.angle = lerpAngle(en.angle, a, Math.min(1, dt * 4));
+      en.vx = lerp(en.vx, Math.cos(a) * speed, Math.min(1, dt * 5));
+      en.vy = lerp(en.vy, Math.sin(a) * speed, Math.min(1, dt * 5));
+    }
+    if (Math.hypot(en.x - en.homeX, en.y - en.homeY) > homeRadius + 120) {
+      en.patrolTargetX = en.homeX;
+      en.patrolTargetY = en.homeY;
+    }
+  }
+
+  /** Speak one of a camp human's lines in their own TTS voice, panned & muffled by distance, with a caption. */
+  private playHumanLine(en: Enemy, group: HumanVoiceGroup, opts: { gain?: number; color?: string } = {}): void {
+    // One camp voice at a time: the shared cooldown keeps three people from talking over each other.
+    if (this.campHumanVoiceCooldown > 0) return;
+    const pack = humanVoicePack(en.kind);
+    if (!pack) return;
+    const lines = pack[group];
+    if (!lines || lines.length === 0) return;
+    const line = humanClip(pack, group, Math.floor(Math.random() * lines.length));
+    const p = this.player;
+    const dx = en.x - p.x;
+    const dy = en.y - p.y;
+    const dist = Math.hypot(dx, dy);
+    const pan = computeVoicePan(p.angle, dx, dy);
+    const distance = computeVoiceDistance(dist);
+    this.audio.playVoiceClip(line.id, {
+      pan,
+      distance,
+      gain: opts.gain ?? 1.06,
+      fallback: { pitch: pack.fallbackPitch, pan, distance, mode: group === 'idle' ? 'speak' : 'shout', syllables: 3 },
+    });
+    const color = opts.color ?? (en.kind === 'vlogger' ? '#f9a8d4' : en.kind === 'adventurer' ? '#fdba74' : '#fde68a');
+    const icon = group === 'idle' ? undefined : en.kind === 'vlogger' ? '📱' : en.kind === 'adventurer' ? '🎯' : '❗';
+    // Stagger caption heights a little so two people talking at once stay readable.
+    const captionElev = en.radius * 3.8 + ((en.id * 37) % 34);
+    this.spawnFloatingText(en.x, en.y, line.text, color, 0.9, icon, undefined, captionElev);
+    this.campHumanVoiceCooldown = Math.max(this.campHumanVoiceCooldown, group === 'idle' ? 2.4 : 1.8);
+  }
+
+  /**
+   * Spawns the Jungle Campsite humans the first time the matriarch comes near the camp:
+   * two campers by the fire, two livestreamers (one on the tripod, one on the cooler)
+   * and two adventure hunters on the camp's edge, already watching the treeline.
+   */
+  private updateCampSpawn(): void {
+    if (this.campSpawned) return;
+    if (this.currentLayer !== 'surface') return;
+    const camp = getCampLocation(this.seed);
+    if (Math.hypot(this.player.x - camp.x, this.player.y - camp.y) > CAMP_SPAWN_RADIUS) return;
+    this.campSpawned = true;
+    this.audio.preloadVoiceClips(allHumanClipIds());
+    for (const spawn of CAMP_HUMAN_SPAWNS) {
+      this.spawnEnemyAtRing(0, spawn.kind, camp.x + spawn.ox, camp.y + spawn.oy);
+    }
+    for (const en of this.enemies) {
+      if (!this.isCampHuman(en)) continue;
+      en.homeX = en.x;
+      en.homeY = en.y;
+      en.patrolTargetX = en.x;
+      en.patrolTargetY = en.y;
+      en.humanChatTimer = 1.2 + Math.random() * 3.2;
+      en.humanShotTimer = 0;
+      en.humanStateTimer = 0;
+      en.humanRecording = false;
+      en.humanDiscovered = false;
+      en.humanMode = en.kind === 'adventurer' ? 'hunt' : 'calm';
+      en.aiState = en.kind === 'adventurer' ? 'hunt' : 'patrol';
+      en.aggroState = 'patrol';
+    }
+    this.spawnFloatingText(this.player.x, this.player.y, 'A campfire in the trees…', '#fbbf24', 1.05, '🏕️', 'alert');
+  }
+
+  /** Per-frame camp bookkeeping: the live cameras and the livestream state machine. */
+  private updateCampSystem(dt: number): void {
+    this.campHumanVoiceCooldown = Math.max(0, this.campHumanVoiceCooldown - dt);
+    let cameras = 0;
+    for (const en of this.enemies) {
+      if (en.kind === 'vlogger' && en.aiState !== 'ko' && en.humanRecording) cameras += 1;
+    }
+    this.updateLiveStream(dt, cameras);
+  }
+
+  /** The livestream: viewers, chat, viral milestones and alert; ends when the cameras die or lose the matriarch. */
+  private updateLiveStream(dt: number, cameras: number): void {
+    const p = this.player;
+    const anyVloggerAlive = this.enemies.some((e) => e.kind === 'vlogger' && e.aiState !== 'ko');
+    let s = this.liveStreamState;
+    // The camera crew is gone: the feed dies straight away.
+    if (s && s.status !== 'ended' && !anyVloggerAlive) {
+      this.endLiveStream('eaten');
+      s = this.liveStreamState;
+    }
+    if (!s) {
+      if (cameras === 0) return;
+      this.campStreamsRun += 1;
+      const title = LIVESTREAM_TITLES[Math.floor(Math.random() * LIVESTREAM_TITLES.length)];
+      const start = Math.max(140, LIVESTREAM_START_VIEWERS - (this.campStreamsRun - 1) * 50);
+      this.liveStreamState = {
+        status: 'live',
+        viewers: start,
+        peak: start,
+        title,
+        chat: ['you are live!', 'first'],
+        chatTimer: 0.55,
+        lostTimer: 0,
+        endedTimer: 0,
+        milestone: 0,
+        cameras,
+        clipOut: false,
+        endedReason: null,
+      };
+      this.audio.playStreamStart();
+      this.audio.playCameraBeep();
+      this.spawnFloatingText(p.x, p.y, 'LIVE · JUNGLE CAM', '#f472b6', 1.08, '🔴', 'alert');
+      return;
+    }
+    if (s.status === 'ended') {
+      s.endedTimer -= dt;
+      if (s.endedTimer <= 0) this.liveStreamState = null;
+      return;
+    }
+    s.cameras = cameras;
+    if (cameras === 0) {
+      if (s.status === 'live') {
+        s.status = 'lost';
+        s.lostTimer = LIVESTREAM_LOST_GRACE;
+        s.chatTimer = 0;
+        this.spawnFloatingText(p.x, p.y, 'SIGNAL LOST', '#fda4af', 1.0, '📴', 'alert');
+      }
+      s.lostTimer -= dt;
+      s.viewers = Math.max(45, s.viewers - dt * 24);
+      if (s.lostTimer <= 0) this.endLiveStream('signal');
+      return;
+    }
+    if (s.status === 'lost') s.status = 'live';
+
+    // The audience grows every second per camera in frame, plus a share of itself.
+    s.viewers += dt * cameras * (LIVESTREAM_VIEWERS_PER_CAMERA + s.viewers * LIVESTREAM_VIEWER_GROWTH);
+    s.peak = Math.max(s.peak, s.viewers);
+    this.alertLevel = clamp(this.alertLevel + dt * cameras * LIVESTREAM_ALERT_PER_CAMERA_SEC, 0, 100);
+
+    // Chat ticks; chat reacts harder once the clip is big.
+    s.chatTimer -= dt;
+    if (s.chatTimer <= 0) {
+      s.chatTimer = 0.75 + Math.random() * 0.7;
+      const pool = s.viewers >= 4000 ? LIVESTREAM_CHAT.concat(LIVESTREAM_CHAT_VIRAL) : LIVESTREAM_CHAT;
+      let line = pool[Math.floor(Math.random() * pool.length)];
+      if (s.chat[s.chat.length - 1] === line) line = pool[(pool.indexOf(line) + 1) % pool.length];
+      s.chat.push(line);
+      if (s.chat.length > 8) s.chat.shift();
+      this.audio.playStreamChat();
+      if (this.campHumanVoiceCooldown <= 0 && Math.random() < 0.34) {
+        const v = this.enemies.find((e) => e.kind === 'vlogger' && e.aiState !== 'ko' && e.humanRecording);
+        if (v) this.playHumanLine(v, 'hype', { gain: 1.08 });
+      }
+    }
+
+    // Viewer milestones: 1K "chat is losing it", 5K "clip goes viral", 15K "the Expedition is watching".
+    while (s.milestone < LIVESTREAM_VIEWER_MILESTONES.length && s.viewers >= LIVESTREAM_VIEWER_MILESTONES[s.milestone]) {
+      const idx = s.milestone;
+      s.milestone += 1;
+      const reached = LIVESTREAM_VIEWER_MILESTONES[idx];
+      this.alertLevel = clamp(this.alertLevel + LIVESTREAM_MILESTONE_ALERT[idx], 0, 100);
+      const label = reached >= 15000 ? 'THE EXPEDITION IS WATCHING' : reached >= 5000 ? 'CLIP GOES VIRAL' : 'CHAT IS LOSING IT';
+      this.spawnFloatingText(p.x, p.y, `${label} · ${formatViewerCount(reached)} WATCHING`, '#f472b6', 1.14, '🔴', 'alert');
+      this.audio.playCameraBeep();
+      const v = this.enemies.find((e) => e.kind === 'vlogger' && e.aiState !== 'ko' && e.humanRecording);
+      if (v) this.playHumanLine(v, 'hype', { gain: 1.14 });
+      if (reached >= 15000) {
+        // The Expedition is watching: call the recovery squad in immediately once the player is exposed.
+        this.hunterSquadCooldown = 0;
+        this.alertLevel = Math.max(this.alertLevel, 75);
+      }
+    }
+
+    // A little "● REC" floats over the camera operator.
+    this.campRecTimer = Math.max(0, this.campRecTimer - dt);
+    if (this.campRecTimer <= 0) {
+      this.campRecTimer = 1.4;
+      const v = this.enemies.find((e) => e.kind === 'vlogger' && e.aiState !== 'ko' && e.humanRecording);
+      if (v) this.spawnFloatingText(v.x, v.y, '● REC', '#fca5a5', 0.82, undefined, undefined, v.radius * 3.8);
+    }
+  }
+
+  private endLiveStream(reason: 'eaten' | 'signal'): void {
+    const s = this.liveStreamState;
+    if (!s || s.status === 'ended') return;
+    s.status = 'ended';
+    s.endedReason = reason;
+    s.cameras = 0;
+    s.endedTimer = LIVESTREAM_ENDED_LINGER;
+    s.chat.push(reason === 'signal' ? '…signal lost?' : 'no signal…');
+    if (s.chat.length > 8) s.chat = s.chat.slice(-8);
+    this.audio.playStreamEnd();
+    const p = this.player;
+    if (s.peak >= LIVESTREAM_CLIP_OUT_VIEWERS) {
+      s.clipOut = true;
+      this.alertLevel = clamp(this.alertLevel + LIVESTREAM_CLIP_OUT_ALERT, 0, 100);
+      this.spawnFloatingText(p.x, p.y, 'THE CLIP IS ALREADY OUT', '#f472b6', 1.12, '📱', 'alert');
+    } else {
+      this.spawnFloatingText(
+        p.x,
+        p.y,
+        reason === 'signal' ? 'SIGNAL LOST — NO ONE SAW IT' : 'FEED CUT — NO ONE SAW IT',
+        '#fda4af',
+        1.02,
+        '📴',
+        'alert'
+      );
+    }
+  }
+
+  /** Camper: potters & chats by the fire; bolts inside 200, cowers inside 72. */
+  private updateCamper(en: Enemy, dt: number, distToPlayer: number): void {
+    const p = this.player;
+    if (distToPlayer <= 440 && !this.bestiary[en.kind].discovered) this.tryUnlockBestiary(en.kind);
+    const spooked = distToPlayer < CAMPER_PANIC_RADIUS || en.hitFlash > 0;
+    const cornered = spooked && distToPlayer < CAMPER_CORNER_RADIUS;
+    const wasPanicked = en.residentPanic ?? false;
+    if (spooked && !wasPanicked) {
+      this.audio.playResearcherYelp();
+      en.humanChatTimer = Math.min(en.humanChatTimer ?? 0.2, 0.12);
+      this.campHumanVoiceCooldown = Math.min(this.campHumanVoiceCooldown, 0.2);
+    }
+    en.residentPanic = spooked;
+    if (spooked) {
+      if (cornered) {
+        en.aiState = 'recover';
+        en.humanMode = 'spook';
+        en.vx *= 0.8;
+        en.vy *= 0.8;
+        en.angle = lerpAngle(en.angle, Math.atan2(p.y - en.y, p.x - en.x), Math.min(1, dt * 7));
+      } else {
+        en.aiState = 'approach';
+        en.humanMode = 'spook';
+        const away = Math.atan2(en.y - p.y, en.x - p.x) + Math.sin(this.time * 3.2 + en.id * 1.7) * 0.36;
+        const speed = 168;
+        en.angle = lerpAngle(en.angle, away, Math.min(1, dt * 8));
+        en.vx = lerp(en.vx, Math.cos(away) * speed, Math.min(1, dt * 7));
+        en.vy = lerp(en.vy, Math.sin(away) * speed, Math.min(1, dt * 7));
+        en.humanChatTimer = (en.humanChatTimer ?? 0) - dt;
+        if ((en.humanChatTimer ?? 0) <= 0 && this.campHumanVoiceCooldown <= 0) {
+          this.playHumanLine(en, Math.random() < 0.6 ? 'alert' : 'hype', { gain: 1.08 });
+          en.humanChatTimer = 3.4 + Math.random() * 2.4;
+        }
+      }
+    } else {
+      en.aiState = 'patrol';
+      en.humanMode = 'calm';
+      this.humanPatrol(en, dt, 34, 72);
+      en.humanChatTimer = (en.humanChatTimer ?? 0) - dt;
+      if ((en.humanChatTimer ?? 0) <= 0 && distToPlayer < CAMP_CHATTER_RADIUS && this.campHumanVoiceCooldown <= 0) {
+        this.playHumanLine(en, 'idle', { gain: 0.95 });
+        en.humanChatTimer = 6.5 + Math.random() * 5.5;
+      }
+    }
+    en.x += en.vx * dt;
+    en.y += en.vy * dt;
+    en.gaitPhase += (Math.hypot(en.vx, en.vy) * dt) / 11;
+    en.aggroState = spooked ? 'combat' : 'patrol';
+    this.pushEnemyOutOfObstacles(en);
+  }
+
+  /** Vlogger: films the matriarch from a distance, backs away when she closes in; going live starts the stream. */
+  private updateVlogger(en: Enemy, dt: number, distToPlayer: number): void {
+    const p = this.player;
+    if (distToPlayer <= 440 && !this.bestiary[en.kind].discovered) this.tryUnlockBestiary(en.kind);
+    const sees = this.playerIsWeirdSighting() && distToPlayer <= CAMP_SIGHT_RADIUS;
+    const wasRecording = en.humanRecording ?? false;
+    en.humanRecording = sees;
+    if (sees) {
+      en.aiState = 'film';
+      en.humanMode = 'film';
+      if (!wasRecording) {
+        // First frame with the weird creature in the viewfinder: "Chat— chat, are you seeing this?!"
+        this.playHumanLine(en, 'alert', { gain: 1.14 });
+        en.humanChatTimer = 5.5 + Math.random() * 2.5;
+      }
+      const toPlayer = Math.atan2(p.y - en.y, p.x - en.x);
+      en.angle = lerpAngle(en.angle, toPlayer, Math.min(1, dt * 9));
+      let moveAngle = toPlayer + Math.PI * 0.5;
+      let speed = 30;
+      if (distToPlayer < VLOGGER_FILM_BACKOFF) {
+        // Keep filming, but scramble backwards as fast as possible.
+        moveAngle = toPlayer + Math.PI + Math.sin(this.time * 2.6 + en.id * 1.7) * 0.36;
+        speed = 152;
+      } else if (distToPlayer > VLOGGER_FILM_APPROACH) {
+        moveAngle = toPlayer;
+        speed = 62;
+      } else {
+        moveAngle = toPlayer + Math.PI * 0.5 * (en.orbitDir || 1);
+        speed = 30;
+      }
+      en.vx = lerp(en.vx, Math.cos(moveAngle) * speed, Math.min(1, dt * 6));
+      en.vy = lerp(en.vy, Math.sin(moveAngle) * speed, Math.min(1, dt * 6));
+      en.humanChatTimer = (en.humanChatTimer ?? 0) - dt;
+      if ((en.humanChatTimer ?? 0) <= 0 && this.campHumanVoiceCooldown <= 0 && wasRecording) {
+        this.playHumanLine(en, 'hype', { gain: 1.08 });
+        en.humanChatTimer = 6.0 + Math.random() * 4.5;
+      }
+    } else {
+      en.aiState = 'patrol';
+      en.humanMode = 'calm';
+      this.humanPatrol(en, dt, 34, 76);
+      en.humanChatTimer = (en.humanChatTimer ?? 0) - dt;
+      if ((en.humanChatTimer ?? 0) <= 0 && distToPlayer < CAMP_CHATTER_RADIUS && this.campHumanVoiceCooldown <= 0) {
+        this.playHumanLine(en, 'idle', { gain: 0.95 });
+        en.humanChatTimer = 6.5 + Math.random() * 6;
+      }
+    }
+    en.x += en.vx * dt;
+    en.y += en.vy * dt;
+    en.gaitPhase += (Math.hypot(en.vx, en.vy) * dt) / 11;
+    en.aggroState = sees ? 'combat' : 'patrol';
+    this.pushEnemyOutOfObstacles(en);
+  }
+
+  /** The moment an adventure hunter spots the weird creature: the whole hunting party turns. */
+  private humanDiscoversCreature(en: Enemy): void {
+    if (en.humanDiscovered) return;
+    const first = !this.campDiscovery;
+    this.campDiscovery = true;
+    for (const other of this.enemies) {
+      if (other.kind !== 'adventurer' || other.aiState === 'ko' || other.humanDiscovered) continue;
+      other.humanDiscovered = true;
+      other.humanMode = 'discover';
+      other.humanStateTimer = ADVENTURER_DISCOVER_DELAY + (other === en ? 0 : 0.45);
+      other.aiState = 'patrol';
+      other.vx = 0;
+      other.vy = 0;
+      other.humanRecording = false;
+    }
+    en.humanMode = 'discover';
+    en.humanStateTimer = ADVENTURER_DISCOVER_DELAY;
+    en.aiState = 'patrol';
+    en.vx = 0;
+    en.vy = 0;
+    if (first) {
+      this.alertLevel = clamp(this.alertLevel + ADVENTURER_DISCOVERY_ALERT, 0, 100);
+      // The "not on any animal show" line takes priority over camp chatter.
+      this.campHumanVoiceCooldown = 0;
+      this.playHumanLine(en, 'alert', { gain: 1.2 });
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y,
+        'THE HUNT TURNS — THEY FOUND THE WEIRD CREATURE',
+        '#fdba74',
+        1.1,
+        '🎯',
+        'alert'
+      );
+      this.audio.playTelegraph();
+    } else {
+      this.playHumanLine(en, 'alert', { gain: 1.12 });
+    }
+  }
+
+  /** One aimed rifle round from an adventure hunter. */
+  private fireAdventurerShot(en: Enemy): void {
+    const p = this.player;
+    const a = Math.atan2(p.y - en.y, p.x - en.x);
+    this.audio.playRifleShot();
+    this.spawnFloatingText(
+      en.x + Math.cos(a) * 26,
+      en.y + Math.sin(a) * 26,
+      '💥',
+      '#fca5a5',
+      0.9,
+      undefined,
+      undefined,
+      en.radius * 3.2
+    );
+    this.projectiles.push({
+      id: this.nextEntityId++,
+      x: en.x + Math.cos(a) * (en.radius + 8),
+      y: en.y + Math.sin(a) * (en.radius + 8),
+      vx: Math.cos(a) * ADVENTURER_SHOT_SPEED,
+      vy: Math.sin(a) * ADVENTURER_SHOT_SPEED,
+      radius: 4,
+      damage: ADVENTURER_SHOT_DAMAGE,
+      life: 1.15,
+      maxLife: 1.15,
+      kind: 'dart',
+      fromEnemy: true,
+      sourceName: 'Adventure Hunter',
+    });
+    this.emitAcousticRipple(en.x + Math.cos(a) * 36, en.y + Math.sin(a) * 36, 90, 38, '#fca5a5');
+    en.vx -= Math.cos(a) * 38;
+    en.vy -= Math.sin(a) * 38;
+  }
+
+  /**
+   * Adventure hunter: hunts deer/boar/dodos and ignores the matriarch completely until
+   * it spots the weird creature (or is hit). Then: a beat of disbelief, "call it in"
+   * (+alert, both hunters turn), and rifle fire while keeping its distance.
+   */
+  private updateAdventurer(en: Enemy, dt: number, distToPlayer: number): void {
+    const p = this.player;
+    if (distToPlayer <= 440 && !this.bestiary[en.kind].discovered) this.tryUnlockBestiary(en.kind);
+
+    // --- Before discovery: hunting normal game, paying the matriarch no mind ---
+    if (!en.humanDiscovered) {
+      const sighted = this.playerIsWeirdSighting() && distToPlayer <= ADVENTURER_SIGHT_RADIUS;
+      if (sighted || (this.campDiscovery && distToPlayer <= CAMP_SIGHT_RADIUS)) {
+        this.humanDiscoversCreature(en);
+      } else {
+        en.humanMode = 'hunt';
+        en.aiState = 'hunt';
+        this.humanPatrol(en, dt, 30, 150);
+        en.humanChatTimer = (en.humanChatTimer ?? 0) - dt;
+        if ((en.humanChatTimer ?? 0) <= 0 && distToPlayer < CAMP_CHATTER_RADIUS && this.campHumanVoiceCooldown <= 0) {
+          this.playHumanLine(en, 'idle', { gain: 0.95 });
+          en.humanChatTimer = 7.5 + Math.random() * 6;
+        }
+        en.x += en.vx * dt;
+        en.y += en.vy * dt;
+        en.gaitPhase += (Math.hypot(en.vx, en.vy) * dt) / 11;
+        en.aggroState = 'patrol';
+        this.pushEnemyOutOfObstacles(en);
+        return;
+      }
+    }
+
+    // --- The beat of disbelief: frozen, staring at the thing that has never been on TV ---
+    if (en.humanMode === 'discover') {
+      en.aiState = 'patrol';
+      en.vx *= 0.78;
+      en.vy *= 0.78;
+      en.angle = lerpAngle(en.angle, Math.atan2(p.y - en.y, p.x - en.x), Math.min(1, dt * 9));
+      en.humanStateTimer = (en.humanStateTimer ?? 0) - dt;
+      en.x += en.vx * dt;
+      en.y += en.vy * dt;
+      this.pushEnemyOutOfObstacles(en);
+      if ((en.humanStateTimer ?? 0) <= 0) {
+        en.humanMode = 'combat';
+        en.aiState = 'approach';
+        en.humanShotTimer = 0.2;
+        en.humanChatTimer = 0;
+      }
+      return;
+    }
+
+    // --- Combat: hold a firing distance, shoulder the rifle, shoot, reposition ---
+    en.humanMode = 'combat';
+    const toPlayer = Math.atan2(p.y - en.y, p.x - en.x);
+    const sees = this.playerIsWeirdSighting() && distToPlayer <= ADVENTURER_COMBAT_RANGE + 160;
+    en.humanShotTimer = Math.max(0, (en.humanShotTimer ?? 0) - dt);
+
+    if (en.aiState === 'aim') {
+      // Planted, aiming: the only tell before a round lands. Face the player; slow sway.
+      en.vx *= 0.7;
+      en.vy *= 0.7;
+      en.angle = lerpAngle(en.angle, toPlayer, Math.min(1, dt * 11));
+      en.humanStateTimer = (en.humanStateTimer ?? 0) - dt;
+      en.x += en.vx * dt;
+      en.y += en.vy * dt;
+      this.pushEnemyOutOfObstacles(en);
+      if ((en.humanStateTimer ?? 0) <= 0) {
+        this.fireAdventurerShot(en);
+        en.aiState = 'approach';
+        en.humanShotTimer = ADVENTURER_SHOT_COOLDOWN * (0.88 + Math.random() * 0.24);
+        en.humanChatTimer = Math.min(en.humanChatTimer ?? 0, 0.05);
+      }
+      return;
+    }
+
+    en.aiState = 'approach';
+    let moveAngle = toPlayer;
+    let speed = 0;
+    if (distToPlayer < ADVENTURER_KEEP_DISTANCE) {
+      moveAngle = toPlayer + Math.PI + Math.sin(this.time * 2.2 + en.id) * 0.42;
+      speed = 122;
+    } else if (distToPlayer > ADVENTURER_KEEP_DISTANCE + 95) {
+      moveAngle = toPlayer + Math.sin(this.time * 1.8 + en.id) * 0.35;
+      speed = 108;
+    } else {
+      moveAngle = toPlayer + Math.PI * 0.5 * (en.orbitDir || 1);
+      speed = 54;
+    }
+    if (!sees && distToPlayer > ADVENTURER_COMBAT_RANGE + 220) speed = 0;
+    en.angle = lerpAngle(en.angle, toPlayer, Math.min(1, dt * 8));
+    en.vx = lerp(en.vx, Math.cos(moveAngle) * speed, Math.min(1, dt * 6));
+    en.vy = lerp(en.vy, Math.sin(moveAngle) * speed, Math.min(1, dt * 6));
+    en.humanChatTimer = (en.humanChatTimer ?? 0) - dt;
+
+    // Start a shot when in range and off cooldown. The 0.55 s aim wind-up is the dodge window.
+    if (en.humanShotTimer <= 0 && sees && distToPlayer <= ADVENTURER_COMBAT_RANGE) {
+      en.aiState = 'aim';
+      en.humanStateTimer = ADVENTURER_SHOT_WINDUP;
+      this.spawnFloatingText(en.x, en.y, 'AIMING', '#fca5a5', 0.82, '🎯', undefined, en.radius * 3.8);
+      if (this.campHumanVoiceCooldown <= 0 && Math.random() < 0.55) {
+        this.playHumanLine(en, 'hype', { gain: 1.12 });
+      }
+    } else if ((en.humanChatTimer ?? 0) <= 0 && distToPlayer < CAMP_CHATTER_RADIUS && this.campHumanVoiceCooldown <= 0) {
+      this.playHumanLine(en, 'hype', { gain: 1.1 });
+      en.humanChatTimer = 4.2 + Math.random() * 2.6;
+    }
+
+    en.x += en.vx * dt;
+    en.y += en.vy * dt;
+    en.gaitPhase += (Math.hypot(en.vx, en.vy) * dt) / 11;
+    en.aggroState = 'combat';
+    this.pushEnemyOutOfObstacles(en);
+  }
+
+  private updateCampHuman(en: Enemy, dt: number, distToPlayer: number): void {
+    if (en.kind === 'camper') this.updateCamper(en, dt, distToPlayer);
+    else if (en.kind === 'vlogger') this.updateVlogger(en, dt, distToPlayer);
+    else this.updateAdventurer(en, dt, distToPlayer);
   }
 
   /** Spawns the Site-501 residents the first time the matriarch comes near the lab. */
@@ -6179,7 +6899,9 @@ export class GameEngine {
       const distToPlayer = Math.hypot(p.x - en.x, p.y - en.y);
       // Site residents stay put for the whole run (so the living Site-501 survives a cave trip).
       const isSiteResident = en.kind === 'dodo' || en.kind === 'researcher';
-      if (en.kind !== 'boss' && en.kind !== 'ultra' && !isSiteResident && distToPlayer > 1450) {
+      // The Jungle Campsite humans (campers, vloggers, adventure hunters) also persist.
+      const isCampHuman = this.isCampHuman(en);
+      if (en.kind !== 'boss' && en.kind !== 'ultra' && !isSiteResident && !isCampHuman && distToPlayer > 1450) {
         this.enemies.splice(i, 1);
         continue;
       }
@@ -6188,6 +6910,13 @@ export class GameEngine {
       // with their own calm / panic behaviour instead of the hostile AI below.
       if (isSiteResident) {
         this.updatePassiveResident(en, dt, distToPlayer);
+        continue;
+      }
+
+      // Jungle-camp humans: campers potter & bolt, vloggers film and go live,
+      // adventure hunters hunt game until they spot the weird creature.
+      if (isCampHuman) {
+        this.updateCampHuman(en, dt, distToPlayer);
         continue;
       }
 
@@ -7152,7 +7881,7 @@ export class GameEngine {
           pr.kind === 'mortar'
             ? (pr.sourceName ?? 'Apex Dreadgorgon')
             : pr.kind === 'dart' || pr.kind === 'net'
-              ? 'Expedition Tracker'
+              ? (pr.sourceName ?? 'Expedition Tracker')
               : pr.kind === 'spore'
                 ? 'Spore Spitter'
                 : 'Hazard Vine';
@@ -7571,6 +8300,25 @@ export class GameEngine {
       damage = 0;
       radius = 15;
       aiState = 'patrol';
+    } else if (kind === 'camper') {
+      hp = 42;
+      speed = 128;
+      damage = 0;
+      radius = 15;
+      aiState = 'patrol';
+    } else if (kind === 'vlogger') {
+      hp = 40;
+      speed = 132;
+      damage = 0;
+      radius = 15;
+      aiState = 'patrol';
+    } else if (kind === 'adventurer') {
+      hp = 62;
+      speed = 138;
+      damage = ADVENTURER_SHOT_DAMAGE;
+      radius = 17;
+      armor = 0.12;
+      aiState = 'hunt';
     }
 
     const patrolA = Math.random() * Math.PI * 2;
@@ -7591,14 +8339,14 @@ export class GameEngine {
       armor,
       speed,
       damage,
-      aggroState: kind === 'ultra' ? 'combat' : kind === 'dodo' || kind === 'researcher' ? 'patrol' : Math.random() < 0.35 ? 'idle' : 'patrol',
+      aggroState: kind === 'ultra' ? 'combat' : kind === 'dodo' || kind === 'researcher' || isCampHumanKind(kind) ? 'patrol' : Math.random() < 0.35 ? 'idle' : 'patrol',
       homeX: x,
       homeY: y,
       patrolTargetX: x + Math.cos(patrolA) * patrolD,
       patrolTargetY: y + Math.sin(patrolA) * patrolD,
-      territoryRadius: kind === 'ultra' ? 900 : kind === 'boss' ? 580 : kind === 'dodo' || kind === 'researcher' ? 240 : 450,
+      territoryRadius: kind === 'ultra' ? 900 : kind === 'boss' ? 580 : kind === 'dodo' || kind === 'researcher' || isCampHumanKind(kind) ? 240 : 450,
       aggroSightRadius:
-        kind === 'dodo' || kind === 'researcher'
+        kind === 'dodo' || kind === 'researcher' || isCampHumanKind(kind)
           ? 140
           : kind === 'boss'
             ? 320
@@ -8020,6 +8768,17 @@ export class GameEngine {
             name: bossEnemy.kind === 'ultra' ? 'GIGANTIC ULTRA' : 'Apex Dreadgorgon',
             hp: Math.max(0, Math.round(bossEnemy.hp)),
             maxHp: bossEnemy.maxHp,
+          }
+        : null,
+      liveStream: this.liveStreamState
+        ? {
+            status: this.liveStreamState.status,
+            viewers: Math.max(0, Math.round(this.liveStreamState.viewers)),
+            peak: Math.max(0, Math.round(this.liveStreamState.peak)),
+            cameras: this.liveStreamState.status === 'live' ? this.liveStreamState.cameras : 0,
+            title: this.liveStreamState.title,
+            chat: this.liveStreamState.chat.slice(-4),
+            clipOut: this.liveStreamState.clipOut,
           }
         : null,
       starving: p.hunger <= 0.1,

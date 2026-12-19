@@ -1293,6 +1293,66 @@ export const GameHud: React.FC<GameHudProps> = ({
             <span className="text-[#9ec2ad]">Press G to inspect</span>
           </div>
         )}
+
+        {hud.liveStream && (
+          <div
+            data-testid="hud-livestream"
+            className={`w-[320px] sm:w-[378px] rounded-lg border px-3 py-2 shadow-[0_10px_28px_rgba(0,0,0,0.65)] ${
+              hud.liveStream.status === 'live'
+                ? 'bg-[#1a0a14]/95 border-[#f472b6]/70'
+                : 'bg-[#120c10]/95 border-[#9ca3af]/45'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 font-display text-[11px] font-bold uppercase tracking-[0.16em]">
+                <span
+                  aria-hidden="true"
+                  className={`inline-block h-2 w-2 rounded-full ${
+                    hud.liveStream.status === 'live'
+                      ? 'bg-[#ef4444] animate-pulse'
+                      : hud.liveStream.status === 'lost'
+                        ? 'bg-[#fbbf24]'
+                        : 'bg-[#9ca3af]'
+                  }`}
+                />
+                <span className={hud.liveStream.status === 'live' ? 'text-[#fecdd3]' : 'text-[#d1d5db]'}>
+                  {hud.liveStream.status === 'live'
+                    ? 'LIVE · JUNGLE CAM'
+                    : hud.liveStream.status === 'lost'
+                      ? 'SIGNAL LOST'
+                      : hud.liveStream.clipOut
+                        ? 'STREAM ENDED · CLIP OUT'
+                        : 'STREAM ENDED'}
+                </span>
+              </span>
+              <span data-testid="hud-live-viewers" className="font-mono-tabular text-[11px] font-bold text-[#fda4af]">
+                👁 {hud.liveStream.viewers.toLocaleString('en-US')}
+              </span>
+            </div>
+            <div className="mt-1 flex items-center justify-between gap-2">
+              <span className="truncate text-[11px] font-semibold text-[#f5d0fe]">{hud.liveStream.title}</span>
+              <span className="shrink-0 font-mono-tabular text-[10px] text-[#f9a8d4]">
+                {hud.liveStream.status === 'live'
+                  ? `${hud.liveStream.cameras} CAM${hud.liveStream.cameras === 1 ? '' : 'S'}`
+                  : hud.liveStream.status === 'lost'
+                    ? 'NO CAMERA'
+                    : `PEAK ${hud.liveStream.peak.toLocaleString('en-US')}`}
+              </span>
+            </div>
+            {hud.liveStream.chat.length > 0 && (
+              <div
+                data-testid="hud-live-chat"
+                className="mt-1.5 space-y-0.5 border-t border-[#3a1526] pt-1.5 font-mono-tabular text-[10px] leading-tight text-[#fbcfe8]"
+              >
+                {hud.liveStream.chat.slice(-3).map((line, i) => (
+                  <div key={`${i}-${line}`} className="truncate">
+                    <span className="text-[#f472b6]/80">chat ›</span> {line}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Bottom-Center Sinkhole / Tunnel Traversal Prompt */}

@@ -1,5 +1,5 @@
 {
-  "_note": "Single source of truth for the professors' spoken lines. Captions show `text`; the neural voice speaks `say` (defaults to `text`). Edit lines here, then run `python scripts/generate-voices.py` to rebuild public/voices/*.mp3. See README ('Changing the professors' lines').",
+  "_note": "Single source of truth for the spoken lines: the professors (TTS lines + breakout screams), the Site-501 researchers, and the jungle-camp humans (vlogger, camper, adventure hunter). Captions show `text`; the neural voice speaks `say` (defaults to `text`). Edit lines here, then run `python scripts/generate-voices.py` to rebuild public/voices/*.mp3. See README ('Changing the professors' lines' and 'Jungle camp & livestream').",
   "version": 1,
   "professors": [
     {
@@ -293,6 +293,174 @@
     {
       "text": "AAARGH—!",
       "say": "Aaaargh! Aaaargh!"
+    }
+  ],
+  "humans": [
+    {
+      "id": "vlogger",
+      "name": "Livestreamer",
+      "kind": "vlogger",
+      "voice": "en-US-AriaNeural",
+      "rate": "+8%",
+      "pitch": "+4Hz",
+      "volume": "+4%",
+      "fallbackPitch": 190,
+      "idle": [
+        {
+          "text": "Chat, we are live from the Emerald Canopy!",
+          "say": "Chat, we are live from the Emerald Canopy!"
+        },
+        {
+          "text": "Okay chat, today we're looking for… anything that moves.",
+          "say": "Okay chat, today we're looking for... anything that moves."
+        }
+      ],
+      "alert": [
+        {
+          "text": "Chat— chat, are you seeing this?!",
+          "say": "Chat, chat, are you seeing this?!"
+        },
+        {
+          "text": "What… what IS that thing?!",
+          "say": "What... what is that thing?!"
+        }
+      ],
+      "hype": [
+        {
+          "text": "Clip it! Somebody clip it!",
+          "say": "Clip it! Somebody clip it!"
+        },
+        {
+          "text": "Chat is losing it— look at the size of it!",
+          "say": "Chat is losing it, look at the size of it!"
+        },
+        {
+          "text": "We're going viral, chat— don't stop filming!",
+          "say": "We're going viral, chat, don't stop filming!"
+        }
+      ],
+      "caught": [
+        {
+          "text": "Chat— I'm gonna—",
+          "say": "Chat, I'm gonna—"
+        },
+        {
+          "text": "Oh my god—!",
+          "say": "Oh my god!"
+        }
+      ]
+    },
+    {
+      "id": "camper",
+      "name": "Camper",
+      "kind": "camper",
+      "voice": "en-US-EricNeural",
+      "rate": "-2%",
+      "pitch": "-2Hz",
+      "volume": "+0%",
+      "fallbackPitch": 118,
+      "idle": [
+        {
+          "text": "Did you hear that?",
+          "say": "Did you hear that?"
+        },
+        {
+          "text": "Pass the beans, would you?",
+          "say": "Pass the beans, would you?"
+        },
+        {
+          "text": "I'm not going out there.",
+          "say": "I'm not going out there."
+        },
+        {
+          "text": "The tent's leaking again.",
+          "say": "The tent's leaking again."
+        }
+      ],
+      "alert": [
+        {
+          "text": "What is that—?!",
+          "say": "What is that?!"
+        },
+        {
+          "text": "Something's in the trees—!",
+          "say": "Something's in the trees!"
+        }
+      ],
+      "hype": [
+        {
+          "text": "Get back to the tent—!",
+          "say": "Get back to the tent!"
+        }
+      ],
+      "caught": [
+        {
+          "text": "No—!",
+          "say": "No!"
+        },
+        {
+          "text": "Help—!",
+          "say": "Help!"
+        }
+      ]
+    },
+    {
+      "id": "adventurer",
+      "name": "Adventure Hunter",
+      "kind": "adventurer",
+      "voice": "en-US-RogerNeural",
+      "rate": "-4%",
+      "pitch": "-4Hz",
+      "volume": "+2%",
+      "fallbackPitch": 102,
+      "idle": [
+        {
+          "text": "Tracks are fresh. Something big came through here.",
+          "say": "Tracks are fresh. Something big came through here."
+        },
+        {
+          "text": "Nothing but dodos. Keep moving.",
+          "say": "Nothing but dodos. Keep moving."
+        },
+        {
+          "text": "I'm telling you, it's a big cat.",
+          "say": "I'm telling you, it's a big cat."
+        }
+      ],
+      "alert": [
+        {
+          "text": "That's… not on any animal show.",
+          "say": "That's... not on any animal show."
+        },
+        {
+          "text": "Forget the boar. Look at THAT.",
+          "say": "Forget the boar. Look at that."
+        },
+        {
+          "text": "It's looking right at us. Call it in—!",
+          "say": "It's looking right at us. Call it in!"
+        }
+      ],
+      "hype": [
+        {
+          "text": "Open fire—!",
+          "say": "Open fire!"
+        },
+        {
+          "text": "Don't let it reach the trees—!",
+          "say": "Don't let it reach the trees!"
+        }
+      ],
+      "caught": [
+        {
+          "text": "No—!",
+          "say": "No!"
+        },
+        {
+          "text": "Get it off—!",
+          "say": "Get it off!"
+        }
+      ]
     }
   ]
 }

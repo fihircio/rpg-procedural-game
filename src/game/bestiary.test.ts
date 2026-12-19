@@ -29,10 +29,13 @@ test('recording kills discovers entry and increments kill count', () => {
   assert.equal(afterKill.brute.discovered, true);
   assert.equal(afterKill.brute.kills, 1);
   assert.equal(countDiscoveredFauna(afterKill), 1);
-  assert.equal(BESTIARY_ENTRIES.length, 13);
+  assert.equal(BESTIARY_ENTRIES.length, 16);
   assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === 'hunter'));
   assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === 'boss'));
   assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === 'ultra'), 'the Gigantic Ultra has a bestiary entry');
+  for (const kind of ['camper', 'vlogger', 'adventurer'] as const) {
+    assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === kind), `the ${kind} has a bestiary entry`);
+  }
   assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === 'cave_stalker'));
   assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === 'crystal_beetle'));
   assert.ok(BESTIARY_ENTRIES.some((e) => e.kind === 'sky_skimmer'));
@@ -58,6 +61,9 @@ test('the living Site-501 residents have their own bestiary entries', () => {
   assert.equal(initial.dodo.discovered, false);
   assert.equal(initial.researcher.discovered, false);
   assert.equal(initial.ultra.discovered, false);
+  assert.equal(initial.camper.discovered, false);
+  assert.equal(initial.vlogger.discovered, false);
+  assert.equal(initial.adventurer.discovered, false);
   // Encountering and killing one records normally.
   const met = recordFaunaEncounter(initial, 'dodo', 30);
   assert.equal(met.newlyUnlocked, true);

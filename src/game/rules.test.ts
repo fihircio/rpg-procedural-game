@@ -50,6 +50,32 @@ import {
   computeVoicePan,
   computeVoiceDistance,
   FOOD_HEAL_MULT,
+  CAMP_SPAWN_RADIUS,
+  CAMP_CHATTER_RADIUS,
+  CAMP_SIGHT_RADIUS,
+  CAMPER_PANIC_RADIUS,
+  CAMPER_CORNER_RADIUS,
+  VLOGGER_FILM_APPROACH,
+  VLOGGER_FILM_BACKOFF,
+  ADVENTURER_SIGHT_RADIUS,
+  ADVENTURER_DISCOVER_DELAY,
+  ADVENTURER_COMBAT_RANGE,
+  ADVENTURER_KEEP_DISTANCE,
+  ADVENTURER_SHOT_DAMAGE,
+  ADVENTURER_SHOT_SPEED,
+  ADVENTURER_SHOT_WINDUP,
+  ADVENTURER_SHOT_COOLDOWN,
+  ADVENTURER_DISCOVERY_ALERT,
+  LIVESTREAM_START_VIEWERS,
+  LIVESTREAM_VIEWERS_PER_CAMERA,
+  LIVESTREAM_VIEWER_GROWTH,
+  LIVESTREAM_VIEWER_MILESTONES,
+  LIVESTREAM_MILESTONE_ALERT,
+  LIVESTREAM_ALERT_PER_CAMERA_SEC,
+  LIVESTREAM_CLIP_OUT_VIEWERS,
+  LIVESTREAM_CLIP_OUT_ALERT,
+  LIVESTREAM_LOST_GRACE,
+  LIVESTREAM_ENDED_LINGER,
   HEALTH_REGEN_DELAY_SECONDS,
   HEALTH_REGEN_FLAT_PER_SECOND,
   HEALTH_REGEN_MIN_HUNGER,
@@ -479,4 +505,43 @@ test('vitality: out-of-combat regeneration, richer food and the Ultra', () => {
   assert.ok(ULTRA_SPAWN_RING > 300 && ULTRA_SPAWN_RING < 800, 'the Ultra appears at a boss-sized ring');
   assert.ok(ULTRA_SPAWN_LATE_SECONDS > 85, 'it is a late threat (after the Prime first spawns)');
   assert.ok(ULTRA_SPAWN_AFTER_PRIME_SECONDS >= 5 && ULTRA_SPAWN_AFTER_PRIME_SECONDS <= 30, 'a short pause after the Prime falls');
+});
+
+test('jungle-camp humans and the livestream are tuned as intended', () => {
+  // Camp distances nest: wake > chatter > sight > backoff / corner.
+  assert.ok(CAMP_SPAWN_RADIUS > CAMP_CHATTER_RADIUS && CAMP_CHATTER_RADIUS > CAMP_SIGHT_RADIUS);
+  assert.ok(CAMPER_PANIC_RADIUS > CAMPER_CORNER_RADIUS);
+  assert.ok(VLOGGER_FILM_BACKOFF > 0 && VLOGGER_FILM_APPROACH > VLOGGER_FILM_BACKOFF);
+  assert.ok(ADVENTURER_COMBAT_RANGE > ADVENTURER_SIGHT_RADIUS && ADVENTURER_SIGHT_RADIUS > ADVENTURER_KEEP_DISTANCE);
+  assert.ok(ADVENTURER_DISCOVER_DELAY > 0 && ADVENTURER_DISCOVER_DELAY < 2, 'a short beat of disbelief before they shoot');
+  assert.ok(ADVENTURER_SHOT_DAMAGE > 0 && ADVENTURER_SHOT_SPEED > 300);
+  assert.ok(ADVENTURER_SHOT_COOLDOWN > ADVENTURER_SHOT_WINDUP, 'there is a real window to dodge between shots');
+  assert.ok(ADVENTURER_DISCOVERY_ALERT > 0);
+
+  // The stream: milestones ascend and each pays more alert; a start audience below the first milestone.
+  assert.equal(LIVESTREAM_VIEWER_MILESTONES.length, LIVESTREAM_MILESTONE_ALERT.length);
+  for (let i = 1; i < LIVESTREAM_VIEWER_MILESTONES.length; i++) {
+    assert.ok(LIVESTREAM_VIEWER_MILESTONES[i] > LIVESTREAM_VIEWER_MILESTONES[i - 1]);
+  }
+  assert.ok(LIVESTREAM_START_VIEWERS < LIVESTREAM_VIEWER_MILESTONES[0]);
+  assert.ok(LIVESTREAM_MILESTONE_ALERT[0] > 0 && LIVESTREAM_MILESTONE_ALERT[2] > LIVESTREAM_MILESTONE_ALERT[0]);
+  assert.ok(LIVESTREAM_CLIP_OUT_VIEWERS <= LIVESTREAM_VIEWER_MILESTONES[0]);
+  assert.ok(LIVESTREAM_CLIP_OUT_ALERT > 0 && LIVESTREAM_LOST_GRACE > 0 && LIVESTREAM_ENDED_LINGER > 0);
+  assert.ok(LIVESTREAM_ALERT_PER_CAMERA_SEC > 0);
+
+  // A two-camera stream hits 1K viewers in a few seconds; a single camera takes longer.
+  let viewers = LIVESTREAM_START_VIEWERS;
+  let twoCamSecs = 0;
+  while (viewers < 1000 && twoCamSecs < 30) {
+    viewers += 2 * (LIVESTREAM_VIEWERS_PER_CAMERA + viewers * LIVESTREAM_VIEWER_GROWTH);
+    twoCamSecs += 1;
+  }
+  assert.ok(twoCamSecs >= 3 && twoCamSecs <= 10, `two cameras hit the first milestone quickly (took ${twoCamSecs}s)`);
+  viewers = LIVESTREAM_START_VIEWERS;
+  let oneCamSecs = 0;
+  while (viewers < 1000 && oneCamSecs < 40) {
+    viewers += LIVESTREAM_VIEWERS_PER_CAMERA + viewers * LIVESTREAM_VIEWER_GROWTH;
+    oneCamSecs += 1;
+  }
+  assert.ok(oneCamSecs > twoCamSecs && oneCamSecs <= 16, `one camera is slower to go viral (took ${oneCamSecs}s)`);
 });

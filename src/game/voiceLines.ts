@@ -9,6 +9,7 @@
  *   professor: `<profId>_murmur_<n>`, `<profId>_yell_<n>`, `<profId>_scream`, `<profId>_caught`, `<profId>_eaten`
  *   researcher: `lab_<line>_<slot>`, `panic_<line>_<slot>`, `die_<line>_<slot>` (slot = one of the three survivor voices)
  *   recorded scream layers (not TTS — the owner's recording): `rec_<profId>_shriek`, `rec_<profId>_scream`, `rec_<profId>_dying`
+ *   jungle-camp humans: `<humanId>_<idle|alert|hype|caught>_<n>` (vlogger / camper / adventurer)
  */
 import raw from './voice-lines.json';
 
@@ -59,8 +60,12 @@ export const LAB_VOICE_LINES: VoiceLine[] = raw.labLines as unknown as VoiceLine
 export const RESEARCHER_PANIC_LINES: VoiceLine[] = raw.panicLines as unknown as VoiceLine[];
 export const RESEARCHER_DEATH_LINES: VoiceLine[] = raw.researcherDeaths as unknown as VoiceLine[];
 
-/** Folder (site-root relative) that holds the generated mp3 clips. */
-export const VOICE_CLIP_DIR = '/voices';
+/**
+ * Folder (document-relative) that holds the generated mp3 clips. Kept relative
+ * (no leading slash) so the built game works from a subdirectory such as an
+ * itch.io HTML5 upload.
+ */
+export const VOICE_CLIP_DIR = './voices';
 
 export function voiceClipUrl(id: string): string {
   return `${VOICE_CLIP_DIR}/${id}.mp3`;
@@ -175,3 +180,64 @@ export function recordedScreamId(profId: string, type: RecordedScreamType): stri
 export const RECORDED_SCREAM_IDS: string[] = PROFESSOR_VOICES.flatMap((p) =>
   RECORDED_SCREAM_TYPES.map((type) => recordedScreamId(p.id, type))
 );
+
+/* -------------------------- jungle-camp humans --------------------------- */
+
+/**
+ * The campers, livestreamers and adventure hunters around the Jungle Campsite.
+ * Each speaker has four line groups, read in the speaker's own TTS voice:
+ *   idle   calm chatter around the tents / hunting small game
+ *   alert  startled (camper) / goes live (vlogger) / finds the weird creature (adventurer)
+ *   hype   streaming hype / shouting while firing
+ *   caught the line as they are eaten
+ * Clip ids: `<humanId>_<idle|alert|hype|caught>_<n>` (e.g. `vlogger_alert_1`).
+ */
+export type HumanVoiceGroup = 'idle' | 'alert' | 'hype' | 'caught';
+export const HUMAN_VOICE_GROUPS: HumanVoiceGroup[] = ['idle', 'alert', 'hype', 'caught'];
+
+export interface HumanVoicePack {
+  id: string;
+  name: string;
+  kind: 'vlogger' | 'camper' | 'adventurer';
+  voice: string;
+  rate?: string;
+  pitch?: string;
+  volume?: string;
+  /** Pitch (Hz) for the synthesised fallback when a clip cannot be loaded. */
+  fallbackPitch: number;
+  /** Calm chatter at the camp / while out hunting. */
+  idle: VoiceLine[];
+  /** Startled, going live, or finding the weird creature. */
+  alert: VoiceLine[];
+  /** Streaming hype / shouting while firing. */
+  hype: VoiceLine[];
+  /** The line as they are caught and eaten. */
+  caught: VoiceLine[];
+}
+
+export const HUMAN_VOICES: HumanVoicePack[] = raw.humans as unknown as HumanVoicePack[];
+
+export function humanVoicePack(id: string): HumanVoicePack | undefined {
+  return HUMAN_VOICES.find((h) => h.id === id);
+}
+
+export function humanClips(pack: HumanVoicePack, group: HumanVoiceGroup): ClippedVoiceLine[] {
+  return pack[group].map((line, i) => withId(`${pack.id}_${group}_${i + 1}`, line));
+}
+
+export function humanClip(pack: HumanVoicePack, group: HumanVoiceGroup, lineIndex: number): ClippedVoiceLine {
+  const lines = pack[group];
+  const i = wrapIndex(lineIndex, lines.length);
+  return withId(`${pack.id}_${group}_${i + 1}`, lines[i]);
+}
+
+/** Every clip id the jungle-camp humans use (3 speakers × idle/alert/hype/caught). */
+export function allHumanClipIds(): string[] {
+  const ids: string[] = [];
+  for (const pack of HUMAN_VOICES) {
+    for (const group of HUMAN_VOICE_GROUPS) {
+      for (const line of humanClips(pack, group)) ids.push(line.id);
+    }
+  }
+  return ids;
+}

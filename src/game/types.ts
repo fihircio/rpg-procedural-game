@@ -41,7 +41,10 @@ export type PropKind =
   | 'wind_spire'
   | 'lab_tube'
   | 'lab_tank'
-  | 'lab_console';
+  | 'lab_console'
+  | 'tent'
+  | 'campfire'
+  | 'camera_tripod';
 
 export type PickupKind =
   | 'berry'
@@ -69,7 +72,10 @@ export type EnemyKind =
   | 'crag_raptor'
   | 'dodo'
   | 'researcher'
-  | 'ultra';
+  | 'ultra'
+  | 'camper'
+  | 'vlogger'
+  | 'adventurer';
 
 export interface CaveEntrance {
   id: number;
@@ -94,7 +100,11 @@ export type EnemyAIState =
   | 'recover'
   | 'ko'
   | 'charge'
-  | 'barrage';
+  | 'barrage'
+  // Jungle-camp humans: vlogger filming, adventurer hunting game, adventurer aiming a shot.
+  | 'film'
+  | 'hunt'
+  | 'aim';
 
 export type EvolvedForm = 'base' | 'pyre_maw' | 'stalker_arachnid' | 'brood_matriarch';
 
@@ -184,6 +194,23 @@ export interface BossEntityRef {
   name: string;
   hp: number;
   maxHp: number;
+}
+
+/** The jungle campers' livestream of the matriarch: a live audience, chat and cameras. */
+export interface LiveStreamView {
+  status: 'live' | 'lost' | 'ended';
+  /** Current viewers watching the stream (0 once it has fully ended). */
+  viewers: number;
+  /** Highest viewer count the stream reached. */
+  peak: number;
+  /** How many vloggers are currently filming the matriarch (0 when lost/ended). */
+  cameras: number;
+  /** Stream title, e.g. "SOMETHING WEIRD IN THE JUNGLE". */
+  title: string;
+  /** Latest chat lines, oldest first (the HUD shows the last few). */
+  chat: string[];
+  /** True when the clip is out: enough people watched before the feed died. */
+  clipOut: boolean;
 }
 
 export interface WorldProp {
@@ -385,6 +412,16 @@ export interface Enemy {
   /** Site residents: last frame's panic / cornered state, for one-shot vocal cues. */
   residentPanic?: boolean;
   residentCowering?: boolean;
+  /** Jungle-camp humans: calm potter / spooked / vlogger filming / adventurer on the hunt, discovering, fighting. */
+  humanMode?: 'calm' | 'spook' | 'film' | 'hunt' | 'discover' | 'combat';
+  /** True while a vlogger is actively filming the matriarch for the livestream. */
+  humanRecording?: boolean;
+  /** Shared / per-human cadence timers for chatter, shots and state beats. */
+  humanChatTimer?: number;
+  humanShotTimer?: number;
+  humanStateTimer?: number;
+  /** Adventurer only: has seen the weird creature and turned hostile. */
+  humanDiscovered?: boolean;
 }
 
 export interface Projectile {
@@ -593,6 +630,8 @@ export interface HudSnapshot {
   larderMaxFood: number;
   nest: NestState | null;
   boss: BossEntityRef | null;
+  /** The campers' livestream, while one is live / fading out; null otherwise. */
+  liveStream: LiveStreamView | null;
   starving: boolean;
   muted: boolean;
   viewMode: ViewMode;

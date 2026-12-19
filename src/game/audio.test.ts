@@ -4,6 +4,8 @@ import { existsSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { getAmbientProfile } from './audio';
 import {
+  HUMAN_VOICES,
+  HUMAN_VOICE_GROUPS,
   LAB_VOICE_LINES,
   PROFESSOR_VOICES,
   RECORDED_SCREAM_IDS,
@@ -13,10 +15,13 @@ import {
   RESEARCHER_VOICES,
   VOICE_CLIP_DIR,
   allProfessorClipIds,
+  allHumanClipIds,
   allResearcherClipIds,
   allVoiceClipIds,
   caughtClip,
   eatenClip,
+  humanClip,
+  humanVoicePack,
   labClip,
   murmurClips,
   panicClip,
@@ -259,8 +264,8 @@ test('professor voice lines are well-formed and every clip ships', () => {
   assert.equal(caughtClip(professorVoicePack('lindqvist')!).id, 'lindqvist_caught');
   assert.equal(eatenClip(professorVoicePack('osei')!).id, 'osei_eaten');
   assert.equal(eatenClip(professorVoicePack('osei')!).text, 'NOOO—!');
-  assert.equal(voiceClipUrl('halden_scream'), '/voices/halden_scream.mp3');
-  assert.equal(VOICE_CLIP_DIR, '/voices');
+  assert.equal(voiceClipUrl('halden_scream'), './voices/halden_scream.mp3');
+  assert.equal(VOICE_CLIP_DIR, './voices');
   assert.equal(researcherSlot(0), 1);
   assert.ok(researcherSlot(1) >= 0 && researcherSlot(1) < RESEARCHER_VOICES.length);
   // Out-of-range indices wrap instead of producing a missing clip.
@@ -286,11 +291,35 @@ test('professor voice lines are well-formed and every clip ships', () => {
   }
   assert.equal(recordedScreamId('park', 'dying'), 'rec_park_dying');
 
+  // Jungle-camp humans: vlogger, camper and adventure hunter, each with idle / alert /
+  // hype / caught lines read in their own TTS voice; deterministic clip ids and files.
+  assert.equal(HUMAN_VOICES.length, 3);
+  assert.deepEqual(HUMAN_VOICES.map((h) => h.id).sort(), ['adventurer', 'camper', 'vlogger']);
+  assert.deepEqual([...HUMAN_VOICE_GROUPS].sort(), ['alert', 'caught', 'hype', 'idle']);
+  for (const human of HUMAN_VOICES) {
+    assert.ok(human.voice.startsWith('en-'), `${human.id} has an English TTS voice`);
+    assert.equal(humanVoicePack(human.id)?.name, human.name);
+    for (const group of ['idle', 'alert', 'hype', 'caught'] as const) {
+      assert.ok(human[group].length >= 1, `${human.id} has ${group} lines`);
+      for (const line of human[group]) {
+        assert.ok(line.text.trim().length > 0, `${human.id} ${group}: caption text`);
+        assert.ok((line.say ?? line.text).trim().length > 0, `${human.id} ${group}: spoken text`);
+      }
+    }
+    assert.equal(humanClip(human, 'alert', 0).id, `${human.id}_alert_1`);
+    assert.equal(humanClip(human, 'idle', human.idle.length).id, `${human.id}_idle_1`);
+  }
+  const humanIds = allHumanClipIds();
+  assert.equal(humanIds.length, HUMAN_VOICES.reduce((n, h) => n + h.idle.length + h.alert.length + h.hype.length + h.caught.length, 0));
+  assert.equal(new Set(humanIds).size, humanIds.length, 'human clip ids are unique');
+  for (const id of humanIds) assert.ok(!ids.includes(id) && !RECORDED_SCREAM_IDS.includes(id), 'human ids stay separate from the other sets');
+  assert.equal(humanVoicePack('nobody'), undefined);
+
   // Every clip the game can ask for ships in public/voices/ (TTS lines + recorded
-  // screams; the game falls back to the synthesised voice if one is missing, but
-  // tests guard the set).
+  // screams + human lines; the game falls back to the synthesised voice if one is
+  // missing, but tests guard the set).
   const dir = fileURLToPath(new URL('../../public/voices/', import.meta.url));
-  const allShippedIds = [...ids, ...RECORDED_SCREAM_IDS];
+  const allShippedIds = [...ids, ...RECORDED_SCREAM_IDS, ...humanIds];
   const missing = allShippedIds.filter((id) => !existsSync(`${dir}${id}.mp3`));
   assert.deepEqual(missing, [], `missing voice clips: ${missing.join(', ')}`);
   // ... and no stale clips are left behind after a line is renamed or removed.
@@ -300,6 +329,6 @@ test('professor voice lines are well-formed and every clip ships', () => {
   assert.deepEqual(
     shipped.filter((f) => !allShippedIds.includes(f)),
     [],
-    'stale voice clips not referenced by voice-lines.json or the recorded scream set'
+    'stale voice clips not referenced by voice-lines.json, the recorded scream set or the human cast'
   );
 });

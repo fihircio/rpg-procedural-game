@@ -84,6 +84,7 @@ const INITIAL_HUD: HudSnapshot = {
   larderMaxFood: NEST_MAX_FOOD,
   nest: null,
   boss: null,
+  liveStream: null,
   starving: false,
   muted: false,
   viewMode: 'first',
@@ -271,6 +272,9 @@ export default function App() {
     }
     if (params.get('boss') === '1') {
       engine.debugSpawnBoss();
+    }
+    if (params.get('camp') === '1') {
+      engine.debugTeleportToCamp();
     }
     if (params.get('ultra') === '1') {
       engine.debugSpawnUltra();

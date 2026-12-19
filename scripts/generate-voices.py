@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the professors' voice clips from src/game/voice-lines.json.
+"""Generate the voice clips (professors, researchers, jungle-camp humans) from src/game/voice-lines.json.
 
 The game ships pre-rendered neural-TTS mp3s under public/voices/ so the
 professors actually speak their lines (no browser voice needed, works offline).
@@ -46,6 +46,10 @@ KIND_BEND = {
     "lab": {"rate": 2, "pitch": 0, "volume": 0},
     "panic": {"rate": 14, "pitch": 4, "volume": 16},
     "death": {"rate": 32, "pitch": 11, "volume": 36},
+    # jungle-camp humans (idle = calm chatter, alert = startle / discovery, hype = streaming / firing)
+    "idle": {"rate": 0, "pitch": 0, "volume": 0},
+    "alert": {"rate": 10, "pitch": 5, "volume": 12},
+    "hype": {"rate": 18, "pitch": 7, "volume": 18},
 }
 
 
@@ -120,6 +124,16 @@ def build_clips(data: dict) -> list[dict]:
         for i, line in enumerate(data.get("researcherDeaths", []), start=1):
             rate, pitch, volume = combine(*base, "death")
             clips.append({"id": f"die_{i}_{slot}", "text": spoken(line), "voice": voice, "rate": rate, "pitch": pitch, "volume": volume})
+
+    # Jungle-camp humans: vlogger / camper / adventurer × idle / alert / hype / caught
+    for human in data.get("humans", []):
+        hid = human["id"]
+        base = (human.get("rate"), human.get("pitch"), human.get("volume"))
+        voice = human["voice"]
+        for group, bend in (("idle", "idle"), ("alert", "alert"), ("hype", "hype"), ("caught", "caught")):
+            for i, line in enumerate(human.get(group, []), start=1):
+                rate, pitch, volume = combine(*base, bend)
+                clips.append({"id": f"{hid}_{group}_{i}", "text": spoken(line), "voice": voice, "rate": rate, "pitch": pitch, "volume": volume})
 
     return clips
 
